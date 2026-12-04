@@ -1,0 +1,56 @@
+name: Windows
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  portable:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-binutils
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-gobject
+            mingw-w64-ucrt-x86_64-python-mutagen
+            mingw-w64-ucrt-x86_64-pyside6
+            mingw-w64-ucrt-x86_64-gstreamer
+            mingw-w64-ucrt-x86_64-gst-plugins-base
+            mingw-w64-ucrt-x86_64-gst-plugins-good
+            mingw-w64-ucrt-x86_64-gst-plugins-bad
+            mingw-w64-ucrt-x86_64-gst-libav
+            mingw-w64-ucrt-x86_64-ffmpeg
+      - name: Test on Windows
+        shell: msys2 {0}
+        run: |
+          export PYTHONPATH="$(cygpath -w "$PWD/src")"
+          export QT_QPA_PLATFORM=offscreen
+          python -m unittest discover -s tests -v
+      - name: Stage portable distribution
+        shell: msys2 {0}
+        run: |
+          set -e
+          python packaging/build-windows.py "$(cygpath -w "$MINGW_PREFIX")" dist/Sonora
+          gcc -municode -mwindows -Wall -Wextra -O2 packaging/windows-launcher.c -o dist/Sonora/Sonora.exe
+          ffmpeg -v error -f lavfi -i sine=frequency=440:sample_rate=48000:duration=2 -c:a flac dist/portable-test.flac
+      - name: Run packaged Windows desktop and FLAC smoke tests
+        shell: pwsh
+        run: |
+          $base = (Resolve-Path "dist/Sonora").Path
+          $env:PATH = "$base\runtime\bin;$env:SystemRoot\System32;$env:SystemRoot"
+          Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
+          Remove-Item Env:PYTHONHOME -ErrorAction SilentlyContinue
+          $app = Start-Process -FilePath "$base\Sonora.exe" -ArgumentList '--smoke-test', ('"' + (Resolve-Path 'dist/portable-test.flac').Path + '"') -Wait -PassThru
+          if ($app.ExitCode -ne 0) { throw "Portable Sonora exited with code $($app.ExitCode)" }
+          Compress-Archive -Path dist/Sonora -DestinationPath dist/Sonora-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sonora-Windows-x64
+          path: dist/Sonora-Windows-x64.zip
+          if-no-files-found: error

@@ -1964,15 +1964,57 @@ class Window(QMainWindow):
         super().closeEvent(event)
 
 
+
+def smoke_test(app, file):
+    """Open the native window and play an imported FLAC in an isolated profile."""
+    from tempfile import TemporaryDirectory
+
+    playback.Gst.init(None)
+    if sys.platform == "win32" and not any(AudioEngine.supports(name) for name in ("wasapi2sink", "wasapisink")):
+        return 3
+    sink = playback.Gst.ElementFactory.make("fakesink")
+    if sink is None:
+        return 4
+    sink.set_property("sync", True)
+    with TemporaryDirectory(prefix="sonora-smoke-") as temp:
+        window = Window(Catalog(temp), AudioEngine(sink))
+        window.show()
+
+        def play_import():
+            track = next(iter(window.db.tracks(limit=1)), None)
+            if track is None or track.codec != "FLAC":
+                finish(5)
+            else:
+                window.play_collection([track.id])
+
+        def finish(status):
+            window.close()
+            app.exit(status)
+
+        def check_audio():
+            if window.isVisible() and window.current and window.position >= 300:
+                finish(0)
+
+        check = QTimer(window)
+        check.timeout.connect(check_audio)
+        check.start(40)
+        QTimer.singleShot(20000, lambda: finish(6))
+        window.import_paths([str(file.resolve())], play_import)
+        return app.exec()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Sonora local music player")
     parser.add_argument("--data-dir", type=Path, help="Use a separate data directory")
+    parser.add_argument("--smoke-test", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("paths", nargs="*", help="Audio files or music folders to import")
     options = parser.parse_args(argv)
     app = QApplication([sys.argv[0]])
     app.setApplicationName("Sonora")
     app.setOrganizationName("Sonora")
     app.setStyle("Fusion")
+    if options.smoke_test:
+        return smoke_test(app, options.smoke_test)
     try:
         engine = AudioEngine()
         location = options.data_dir or Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation))

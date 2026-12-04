@@ -1,0 +1,64 @@
+#define UNICODE
+#define _UNICODE
+#include <windows.h>
+#include <wchar.h>
+#include <stdlib.h>
+
+static int fail(const wchar_t *message) {
+    MessageBoxW(NULL, message, L"Sonora", MB_OK | MB_ICONERROR);
+    return 1;
+}
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int show) {
+    (void)instance;
+    (void)previous;
+    (void)show;
+    wchar_t root[4096];
+    DWORD length = GetModuleFileNameW(NULL, root, ARRAYSIZE(root));
+    if (!length || length >= ARRAYSIZE(root)) return fail(L"Sonora could not locate its files.");
+    wchar_t *slash = wcsrchr(root, L'\\');
+    if (!slash) return fail(L"Sonora could not locate its files.");
+    *slash = L'\0';
+    wchar_t bin[4200], target[4200], config[4200], path[32768];
+    swprintf(bin, ARRAYSIZE(bin), L"%ls\\runtime\\bin", root);
+    swprintf(target, ARRAYSIZE(target), L"%ls\\pythonw.exe", bin);
+    swprintf(config, ARRAYSIZE(config), L"%ls\\runtime", root);
+    SetEnvironmentVariableW(L"PYTHONHOME", config);
+    SetEnvironmentVariableW(L"PYTHONNOUSERSITE", L"1");
+    SetEnvironmentVariableW(L"PYTHONPATH", NULL);
+    DWORD old_length = GetEnvironmentVariableW(L"PATH", path, ARRAYSIZE(path));
+    if (!old_length || old_length >= ARRAYSIZE(path)) path[0] = L'\0';
+    SetEnvironmentVariableW(L"PATH", bin);
+    swprintf(config, ARRAYSIZE(config), L"%ls\\runtime\\share\\qt6\\plugins", root);
+    SetEnvironmentVariableW(L"QT_PLUGIN_PATH", config);
+    swprintf(config, ARRAYSIZE(config), L"%ls\\runtime\\lib\\girepository-1.0", root);
+    SetEnvironmentVariableW(L"GI_TYPELIB_PATH", config);
+    swprintf(config, ARRAYSIZE(config), L"%ls\\runtime\\lib\\gstreamer-1.0", root);
+    SetEnvironmentVariableW(L"GST_PLUGIN_SYSTEM_PATH_1_0", config);
+    SetEnvironmentVariableW(L"GST_PLUGIN_PATH_1_0", NULL);
+    SetEnvironmentVariableW(L"GST_PLUGIN_PATH", NULL);
+    swprintf(config, ARRAYSIZE(config), L"%ls\\runtime\\libexec\\gstreamer-1.0\\gst-plugin-scanner.exe", root);
+    SetEnvironmentVariableW(L"GST_PLUGIN_SCANNER_1_0", config);
+    SetEnvironmentVariableW(L"GST_PLUGIN_SCANNER", config);
+    if (wcslen(bin) + wcslen(path) + 2 < ARRAYSIZE(path)) {
+        wchar_t combined[32768];
+        swprintf(combined, ARRAYSIZE(combined), L"%ls;%ls", bin, path);
+        SetEnvironmentVariableW(L"PATH", combined);
+    }
+
+    size_t size = wcslen(target) + wcslen(arguments) + 24;
+    wchar_t *command = malloc(size * sizeof(wchar_t));
+    if (!command) return fail(L"Sonora could not start.");
+    swprintf(command, size, L"\"%ls\" -m sonora %ls", target, arguments);
+    STARTUPINFOW startup = {.cb = sizeof(startup)};
+    PROCESS_INFORMATION process;
+    BOOL launched = CreateProcessW(target, command, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process);
+    free(command);
+    if (!launched) return fail(L"Sonora could not start. Extract the entire ZIP before opening Sonora.exe.");
+    CloseHandle(process.hThread);
+    WaitForSingleObject(process.hProcess, INFINITE);
+    DWORD result = 1;
+    GetExitCodeProcess(process.hProcess, &result);
+    CloseHandle(process.hProcess);
+    return (int)result;
+}
