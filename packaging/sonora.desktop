@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Sonora
+Comment=Play and organize your local music
+Exec=sonora %F
+Icon=sonora
+Terminal=false
+Type=Application
+Categories=AudioVideo;Audio;Player;
+MimeType=audio/flac;audio/mpeg;audio/ogg;audio/x-wav;audio/mp4;audio/x-aiff;audio/x-wavpack;audio/x-ms-wma;
+Keywords=music;audio;library;FLAC;playlist;
+StartupNotify=true

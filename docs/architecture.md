@@ -1,0 +1,46 @@
+# Architecture and research
+
+## Interfaces
+
+| Component | Responsibility |
+| --- | --- |
+| `app.py` | Qt window, routing, interactions, presentation of playback state and background scan coordination |
+| `ui.py` | Theme tokens, artwork cache, icons, keyboard-operable widgets and paginated table model |
+| `library.py` | SQLite schema, search, incremental indexing, metadata reads, playlists, and backups |
+| `playback.py` | GStreamer adapter, device enumeration, DSP configuration and transport-independent play queue |
+
+GStreamer keeps decoding, audio timing, and buffer delivery in its own streaming threads. Qt polls bus events on the GUI thread. A guarded handoff supplies the next URI to `playbin3` before the current track finishes. Rescans run on a dedicated worker thread. SQLite uses WAL and imports are committed in small batches. The table model requests 200 rows at a time and the in-memory artwork cache holds up to 64 rendered pixmaps.
+
+## Playback foundation
+
+| Candidate | Strengths | Integration decision |
+| --- | --- | --- |
+| Audacious | Mature gapless, ReplayGain, EQ, plug-in architecture and native frontends. Linux package launches headless and recognizes the reference FLAC. | A Sonora frontend could be an Audacious interface plug-in. Its overlapping playlist, metadata, configuration, and UI lifecycle would also become integration concerns. Revisit if native output or platform priorities change. |
+| DeaDBeeF | Modular player with broad format and DSP support and an existing API for plug-ins. | An upstream fork or GUI plug-in is viable. This would couple Sonora to a second application lifecycle and its component licenses. |
+| Strawberry | Qt frontend and GStreamer, mature collection features, strong local-library precedent. | Independent Sonora UI and catalog retain the useful GStreamer substrate without adopting an additional complete player. |
+| Qmmp | Lightweight Qt player with distinct decoder, output, and effects plug-ins. | Useful alternative for a native plug-in architecture. The GStreamer device monitor and application-level pipeline provided a simpler integration here. |
+| GStreamer | Embeddable, independent clock and pipeline, dynamic decoders and outputs, controllable DSP and gapless handoff. | Selected. Tests exercised indexed metadata, 96 kHz playback, exact decoded samples, seeking, transitions, and DSP through this API. |
+| FFmpeg | Broad decoding, robust probes and media conversion, LGPL/GPL according to configuration. | Used for test fixtures. GStreamer can use platform-packaged gst-libav decoders while retaining device and DSP integration. |
+
+Sources: [Audacious project and feature list](https://github.com/audacious-media-player/audacious), [DeaDBeeF project](https://deadbeef.sourceforge.io/about.html), [Strawberry project](https://github.com/strawberrymusicplayer/strawberry), [Qmmp project](https://qmmp.ylsoftware.com/), [GStreamer playbin3](https://gstreamer.freedesktop.org/documentation/playback/playbin3.html), [GStreamer gapless playback design](https://gstreamer.freedesktop.org/documentation/additional/design/playbin.html), [FFmpeg licensing](https://ffmpeg.org/legal.html).
+
+A C++ Qt 6 frontend could reduce interpreter and binding overhead. Qt Quick would be appropriate for heavier transitions and animation, at the cost of another scene graph and application layer. The first implementation uses native Qt Widgets via PySide6 to validate the complete request path and keep keyboard and windowing behavior in Qt. Rust would still need the same native toolkit and audio stack. The current implementation has no web runtime.
+
+## Reference study and design decisions
+
+| Reference | Observations and implications |
+| --- | --- |
+| Juxtopposed Spotify Redesign | Reviewed the published Figma cover and frames across the 19:27 supplied video. The tour emphasizes navigation ownership, album and artist hierarchy, compact table rows, artwork-led history, an optional right panel, consistent icons, and progress and playback feedback. The community page and its cover were accessible. The editable Figma canvas and node data were unavailable from the supplied community link. |
+| Spotify desktop | The supplied video includes the actual Spotify desktop UI alongside the proposed redesign. Spotify’s published desktop update documents library navigation, Now Playing, and keeping a larger browsing area available. Interaction with an installed Spotify client was unavailable. |
+| Winamp | Reviewed all 19 supplied image references, including library taxonomy, artwork and creator pages, compact transport, dense list views, blue structural surfaces and the visual distinction between navigation and content. Sonora adapts those strengths to a local collection. |
+| Audacious and DeaDBeeF | Their documentation favors quick local access, persistent playback controls and straightforward output/effects selection. Audacious 4.4.2 also ran headless with the FLAC fixture. |
+| foobar2000 and AIMP | Their public documentation makes ReplayGain, output settings and codec support explicit. Sonora reports source metadata and negotiated sink input separately. |
+| Strawberry, Qmmp and MusicBee | Project documentation emphasizes library organization, metadata and compact browsing, informing the Songs, Albums, Artists, Genres and Folders views and track context menu. |
+
+Sources: [Figma community reference](https://www.figma.com/community/file/1376999463181735262/spotify-redesign), [design walkthrough](https://www.youtube.com/watch?v=suhEIUapSJQ), [Spotify desktop update](https://newsroom.spotify.com/2023-06-20/spotify-desktop-experience-redesign-your-library-now-playing-views-customize/), [foobar2000](https://www.foobar2000.org/), [AIMP](https://www.aimp.ru/), [MusicBee](https://www.getmusicbee.com/).
+
+Sonora uses a dark slate neutral scale, a mint accent, 4/8/16/24 px spacing, a compact sidebar, and a restrained tint sampled from the featured album. Panel widths can be adjusted and hidden. Album and artist navigation is driven by the user’s files rather than curated content. The five-bar wordmark and icons were drawn for Sonora. Screenshots show the implemented typography, artwork, states, and control behavior.
+
+## Licensing and attribution
+
+Sonora uses the system GLib, GStreamer, GStreamer plug-ins, and PyGObject. Qt and the PySide6 bindings are installed separately under their upstream terms. Python, SQLite, and Mutagen retain their respective upstream licensing. The Debian package and wheel contain Sonora source and the Sonora icon. They refer to external dependencies and do not ship binaries or source from the alternate players evaluated above. GStreamer plug-ins can have different licenses, and distribution builders should check those shipped in their environment.

@@ -1,0 +1,465 @@
+"""SQLite catalog, local metadata and incremental discovery."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import time
+from collections.abc import Callable, Iterable
+from contextlib import closing
+from dataclasses import dataclass, fields
+from pathlib import Path
+
+import mutagen
+
+AUDIO = frozenset(".flac .wav .wave .alac .aiff .aif .aifc .ape .wv .mp3 .m4a .aac .ogg .oga .opus .wma .mka .mpc .dsf".split())
+PAGE = 200
+ART_LIMIT = 8 * 1024 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class Track:
+    id: int
+    path: str
+    title: str
+    artist: str
+    album: str
+    album_artist: str
+    genre: str
+    year: str
+    disc: int
+    number: int
+    duration: int
+    codec: str
+    rate: int
+    depth: int
+    channels: int
+    bitrate: int
+    artwork: str
+    favorite: int
+    plays: int
+    last_played: int
+    added: int
+    missing: int
+
+    @property
+    def credit(self):
+        return self.artist or "Unknown artist"
+
+    @property
+    def record(self):
+        return self.album or "Unknown album"
+
+
+def clock(milliseconds):
+    seconds = max(0, int(milliseconds)) // 1000
+    minutes, seconds = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours}:{minutes:02}:{seconds:02}"
+    return f"{minutes}:{seconds:02}"
+
+
+def track_values(file, discover, artwork_dir):
+    info = discover.discover_uri(file.as_uri())
+    streams = info.get_audio_streams()
+    if not streams:
+        raise ValueError("No supported audio stream")
+    stream = streams[0]
+    caps = stream.get_caps()
+    codec = caps.get_structure(0).get_name().removeprefix("audio/x-").removeprefix("audio/").upper()
+    tags = stream.get_tags()
+
+    def tag(name, fallback=""):
+        if tags:
+            found, value = tags.get_string(name)
+            if found:
+                return value.strip()
+        return fallback
+
+    def number(value, fallback=0):
+        match = re.search(r"\d+", value)
+        return int(match[0]) if match else fallback
+
+    metadata = {}
+    artwork = ""
+    try:
+        easy = mutagen.File(file, easy=True)
+        if easy:
+            metadata = dict(easy.tags or {})
+        art = embedded_art(file)
+        if not art:
+            for name in ("cover.jpg", "cover.png", "folder.jpg", "Folder.jpg", "front.jpg"):
+                image = file.with_name(name)
+                if image.is_file() and image.stat().st_size <= ART_LIMIT:
+                    art = image.read_bytes()
+                    break
+        if art and len(art) <= ART_LIMIT:
+            key = hashlib.sha256(art).hexdigest()
+            target = artwork_dir / key
+            if not target.exists():
+                target.write_bytes(art)
+            artwork = key
+    except (OSError, ValueError, mutagen.MutagenError):
+        pass
+
+    def first(key, fallback=""):
+        values = metadata.get(key, [])
+        return str(values[0]).strip() if values else tag(key, fallback)
+
+    def joined(key):
+        return " · ".join(dict.fromkeys(metadata.get(key, []))) or tag(key)
+
+    duration = info.get_duration()
+    return dict(
+        title=first("title", file.stem), artist=joined("artist"), album=first("album"),
+        album_artist=first("albumartist", tag("album-artist")), genre=joined("genre"),
+        year=first("date")[:4],
+        disc=number(first("discnumber"), tags.get_uint("album-disc-number")[1] if tags else 0),
+        number=number(first("tracknumber"), tags.get_uint("track-number")[1] if tags else 0),
+        duration=duration // 1_000_000 if 0 < duration < 2**63 else 0,
+        codec="AAC" if codec == "MPEG" and caps.get_structure(0).get_value("mpegversion") in (2, 4)
+        else ("PCM" if codec == "RAW" else ("MP3" if codec == "MPEG" else codec)),
+        rate=stream.get_sample_rate(),
+        depth=stream.get_depth() if codec in ("FLAC", "ALAC", "RAW", "WAVPACK", "APE", "AIFF") else 0,
+        channels=stream.get_channels(), bitrate=stream.get_bitrate(), artwork=artwork,
+    )
+
+
+def embedded_art(file):
+    media = mutagen.File(file)
+    if media is None:
+        return None
+    pictures = getattr(media, "pictures", ())
+    if pictures:
+        return next((p.data for p in pictures if p.type == 3), pictures[0].data)
+    tags = media.tags
+    if tags is None:
+        return None
+    if hasattr(tags, "getall"):
+        images = tags.getall("APIC")
+        if images:
+            return next((p.data for p in images if p.type == 3), images[0].data)
+    if tags.get("covr"):
+        return bytes(tags["covr"][0])
+    for key in ("metadata_block_picture", "METADATA_BLOCK_PICTURE"):
+        if tags.get(key):
+            import base64
+            from mutagen.flac import Picture
+            picture = tags[key][0]
+            if isinstance(picture, str) and len(picture) < ART_LIMIT * 2:
+                return Picture(base64.b64decode(picture)).data
+    return None
+
+
+TRACK_COLUMNS = ", ".join("t." + field.name for field in fields(Track))
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS tracks (
+    id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, mtime INTEGER NOT NULL, size INTEGER NOT NULL,
+    title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL, album_artist TEXT NOT NULL,
+    genre TEXT NOT NULL, year TEXT NOT NULL, disc INTEGER NOT NULL, number INTEGER NOT NULL,
+    duration INTEGER NOT NULL, codec TEXT NOT NULL, rate INTEGER NOT NULL, depth INTEGER NOT NULL,
+    channels INTEGER NOT NULL, bitrate INTEGER NOT NULL, artwork TEXT NOT NULL,
+    favorite INTEGER NOT NULL DEFAULT 0, plays INTEGER NOT NULL DEFAULT 0,
+    last_played INTEGER NOT NULL DEFAULT 0, added INTEGER NOT NULL, missing INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS album_order ON tracks(album, album_artist, disc, number);
+CREATE INDEX IF NOT EXISTS by_added ON tracks(added DESC, id DESC);
+CREATE INDEX IF NOT EXISTS by_played ON tracks(last_played DESC);
+CREATE TABLE IF NOT EXISTS playlists (id INTEGER PRIMARY KEY, name TEXT NOT NULL, rules TEXT);
+CREATE TABLE IF NOT EXISTS playlist_tracks (
+    id INTEGER PRIMARY KEY, playlist INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+    track INTEGER NOT NULL REFERENCES tracks(id), position INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS playlist_order ON playlist_tracks(playlist, position);
+CREATE TABLE IF NOT EXISTS roots(path TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+"""
+SEARCH_SCHEMA = """
+CREATE VIRTUAL TABLE IF NOT EXISTS track_search USING fts5(
+    title, artist, album, album_artist, genre, path, content='tracks', content_rowid='id', tokenize='trigram'
+);
+CREATE TRIGGER IF NOT EXISTS search_insert AFTER INSERT ON tracks BEGIN
+    INSERT INTO track_search(rowid,title,artist,album,album_artist,genre,path)
+    VALUES (new.id,new.title,new.artist,new.album,new.album_artist,new.genre,new.path);
+END;
+CREATE TRIGGER IF NOT EXISTS search_update AFTER UPDATE OF title,artist,album,album_artist,genre,path ON tracks BEGIN
+    INSERT INTO track_search(track_search,rowid,title,artist,album,album_artist,genre,path)
+    VALUES ('delete',old.id,old.title,old.artist,old.album,old.album_artist,old.genre,old.path);
+    INSERT INTO track_search(rowid,title,artist,album,album_artist,genre,path)
+    VALUES (new.id,new.title,new.artist,new.album,new.album_artist,new.genre,new.path);
+END;
+"""
+SORT = {
+    "title": "t.title COLLATE NOCASE, t.id",
+    "artist": "t.artist COLLATE NOCASE, t.album COLLATE NOCASE, t.disc, t.number, t.id",
+    "album": "t.album COLLATE NOCASE, t.disc, t.number, t.title COLLATE NOCASE, t.id",
+    "added": "t.added DESC, t.id DESC",
+    "played": "t.last_played DESC, t.id",
+    "popular": "t.plays DESC, t.last_played DESC, t.id",
+    "duration": "t.duration, t.id",
+}
+RULES = {"artist", "album", "genre", "year", "codec", "rate", "plays", "favorite", "duration", "added", "last_played", "bitrate"}
+
+
+class Catalog:
+    def __init__(self, data_dir):
+        self.directory = Path(data_dir)
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.artwork = self.directory / "artwork"
+        self.artwork.mkdir(exist_ok=True)
+        self.database = self.directory / "library.sqlite3"
+        with closing(self.connect()) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.executescript(SCHEMA)
+            try:
+                before = db.execute("SELECT 1 FROM sqlite_master WHERE name='track_search'").fetchone()
+                db.executescript(SEARCH_SCHEMA)
+                if before is None:
+                    db.execute("INSERT INTO track_search(track_search) VALUES ('rebuild')")
+                db.commit()
+                self.fts = True
+            except sqlite3.OperationalError as exc:
+                if "no such module" not in str(exc) and "no such tokenizer" not in str(exc):
+                    raise
+                self.fts = False
+
+    def connect(self):
+        db = sqlite3.connect(self.database, timeout=10)
+        db.execute("PRAGMA foreign_keys=ON")
+        return db
+
+    def query(self, sql, params=()):
+        with closing(self.connect()) as db:
+            return db.execute(sql, params).fetchall()
+
+    def write(self, sql, params=()):
+        with closing(self.connect()) as db, db:
+            return db.execute(sql, params).lastrowid
+
+    def track(self, key):
+        row = self.query(f"SELECT {TRACK_COLUMNS} FROM tracks t WHERE t.id=?", (key,))
+        return Track(*row[0]) if row else None
+
+    def track_map(self, keys):
+        if not keys:
+            return {}
+        slots = ", ".join("?" for _ in keys)
+        return {row[0]: Track(*row) for row in self.query(f"SELECT {TRACK_COLUMNS} FROM tracks t WHERE t.id IN ({slots})", keys)}
+
+    def tracks(self, *, view="", group=None, search="", sort="title", playlist=None, offset=0, limit=PAGE):
+        tests = ["t.missing=0"]
+        params = []
+        join = ""
+        order = SORT.get(sort, SORT["title"])
+        if playlist is not None:
+            details = self.query("SELECT rules FROM playlists WHERE id=?", (playlist,))
+            if not details:
+                return []
+            if details[0][0]:
+                for field, operator, value in json.loads(details[0][0]):
+                    if field in RULES and operator in ("=", ">=", "<=", "contains"):
+                        if operator == "contains":
+                            tests.append(f"instr(lower(t.{field}),lower(?)) > 0")
+                        else:
+                            tests.append(f"t.{field} {operator} ?")
+                        params.append(value)
+            else:
+                join = "JOIN playlist_tracks p ON p.track=t.id AND p.playlist=?"
+                params.append(playlist)
+                order = "p.position, p.id"
+        if view == "Favorites":
+            tests.append("t.favorite=1")
+        elif view == "Recently played":
+            tests.append("t.last_played>0")
+        elif view == "Frequent":
+            tests.append("t.plays>0")
+        elif view == "Missing":
+            tests[0] = "t.missing=1"
+        if group:
+            field, value = group
+            if field == "album":
+                tests.append("t.album=? AND COALESCE(NULLIF(t.album_artist,''),t.artist)=?")
+                params.extend(value)
+            elif field == "folder":
+                tests.append("substr(t.path,1,length(?))=? AND instr(substr(t.path,length(?)+1),?)=0")
+                folder = value.rstrip(os.sep) + os.sep
+                params.extend((folder, folder, folder, os.sep))
+            elif field in ("artist", "genre"):
+                tests.append(f"t.{field}=?")
+                params.append(value)
+        terms = search.strip().split()
+        long_terms = [term for term in terms if len(term) >= 3]
+        if self.fts and long_terms:
+            tests.append("t.id IN (SELECT rowid FROM track_search WHERE track_search MATCH ?)")
+            params.append(" AND ".join('"' + term.replace('"', '""') + '"' for term in long_terms))
+            terms = [term for term in terms if len(term) < 3]
+        for term in terms:
+            tests.append("instr(lower(t.title||' '||t.artist||' '||t.album||' '||t.album_artist||' '||t.genre||' '||t.path),lower(?))>0")
+            params.append(term)
+        params.extend((limit, offset))
+        sql = f"SELECT {TRACK_COLUMNS} FROM tracks t {join} WHERE {' AND '.join(tests)} ORDER BY {order} LIMIT ? OFFSET ?"
+        return [Track(*row) for row in self.query(sql, params)]
+
+    def albums(self, limit=8, offset=0, search="", sort="added"):
+        order = {
+            "added": "max(added) DESC, max(id) DESC",
+            "title": "album COLLATE NOCASE, credit COLLATE NOCASE",
+            "popular": "sum(plays) DESC, max(last_played) DESC",
+        }.get(sort, "max(added) DESC, max(id) DESC")
+        return self.query(f"""
+            SELECT album, COALESCE(NULLIF(album_artist,''),artist) AS credit, max(artwork), count(*)
+            FROM tracks WHERE missing=0 AND album<>'' AND instr(lower(album||' '||artist||' '||album_artist),lower(?))>0
+            GROUP BY album,credit ORDER BY {order} LIMIT ? OFFSET ?
+        """, (search, limit, offset))
+
+    def groups(self, field, limit=PAGE, offset=0):
+        if field == "folder":
+            # Strip the basename without imposing a filesystem query per indexed track.
+            with closing(self.connect()) as db:
+                db.create_function("dirname", 1, os.path.dirname, deterministic=True)
+                return db.execute("""SELECT dirname(path), count(*) FROM tracks WHERE missing=0
+                    GROUP BY 1 ORDER BY 1 COLLATE NOCASE LIMIT ? OFFSET ?""", (limit, offset)).fetchall()
+        if field not in ("artist", "genre"):
+            return []
+        return self.query(f"""SELECT {field}, count(*) FROM tracks WHERE missing=0 GROUP BY {field}
+            ORDER BY {field} COLLATE NOCASE LIMIT ? OFFSET ?""", (limit, offset))
+
+    def playlist_items(self, key):
+        return self.query("""SELECT p.id,p.track,t.title,t.artist,t.missing FROM playlist_tracks p
+            JOIN tracks t ON t.id=p.track WHERE playlist=? ORDER BY position,p.id""", (key,))
+
+    def playlist_add(self, playlist, track_ids):
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            position = db.execute("SELECT coalesce(max(position)+1,0) FROM playlist_tracks WHERE playlist=?", (playlist,)).fetchone()[0]
+            db.executemany("INSERT INTO playlist_tracks(playlist,track,position) VALUES(?,?,?)",
+                           ((playlist, key, position + index) for index, key in enumerate(track_ids)))
+
+    def playlist_reorder(self, playlist, item_ids, remove=()):
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.executemany("DELETE FROM playlist_tracks WHERE playlist=? AND id=?", ((playlist, key) for key in remove))
+            db.executemany("UPDATE playlist_tracks SET position=? WHERE playlist=? AND id=?",
+                           ((index, playlist, key) for index, key in enumerate(item_ids)))
+
+    def mark_played(self, track_id):
+        self.write("UPDATE tracks SET plays=plays+1,last_played=? WHERE id=?", (time.time_ns(), track_id))
+
+    def configure(self, key, value):
+        self.write("INSERT INTO settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                   (key, json.dumps(value)))
+
+    def setting(self, key, default=None):
+        values = self.query("SELECT value FROM settings WHERE key=?", (key,))
+        return json.loads(values[0][0]) if values else default
+
+    def export(self, destination):
+        with closing(self.connect()) as db, closing(sqlite3.connect(destination)) as backup:
+            db.backup(backup)
+
+
+def scan(catalog: Catalog, paths: Iterable[str], gst, notify: Callable, stopped: Callable):
+    """Use a single background writer. Traversal errors never mark indexed files missing."""
+    gst.Gst.init(None)
+    discover = gst.GstPbutils.Discoverer.new(5 * gst.Gst.SECOND)
+    added = unchanged = failed = 0
+    errors = []
+    pending = []
+    now = time.time_ns()
+    imported = set()
+    with closing(catalog.connect()) as db:
+        def flush():
+            if not pending:
+                return
+            keys = tuple(pending[0])
+            columns = ",".join(keys)
+            values = ",".join(":" + key for key in keys)
+            updates = ",".join(f"{key}=excluded.{key}" for key in keys if key not in ("path", "added"))
+            with db:
+                db.executemany(f"INSERT INTO tracks ({columns}) VALUES ({values}) ON CONFLICT(path) DO UPDATE SET {updates}", pending)
+            pending.clear()
+
+        def index(path):
+            nonlocal added, unchanged, failed
+            path = path.absolute()
+            if path in imported or path.suffix.lower() not in AUDIO:
+                return
+            imported.add(path)
+            try:
+                stat = path.stat()
+                existing = db.execute("SELECT mtime,size,missing FROM tracks WHERE path=?", (str(path),)).fetchone()
+                if existing and existing[:2] == (stat.st_mtime_ns, stat.st_size):
+                    if existing[2]:
+                        with db:
+                            db.execute("UPDATE tracks SET missing=0 WHERE path=?", (str(path),))
+                    unchanged += 1
+                    return
+                values = track_values(path, discover, catalog.artwork)
+                pending.append(dict(path=str(path), mtime=stat.st_mtime_ns, size=stat.st_size, added=now, missing=0, **values))
+                added += 1
+                if len(pending) >= 32:
+                    flush()
+                if added % 8 == 0:
+                    notify(added, unchanged, failed)
+            except (OSError, ValueError, gst.GLib.Error) as exc:
+                failed += 1
+                if len(errors) < 10:
+                    errors.append(f"{path.name}: {exc}")
+
+        for name in paths:
+            if stopped():
+                break
+            path = Path(name).expanduser().resolve()
+            if path.is_dir():
+                traversal_errors = []
+                for root, directories, names in os.walk(path, onerror=traversal_errors.append):
+                    directories.sort()
+                    for name in sorted(names):
+                        if stopped():
+                            break
+                        index(Path(root) / name)
+                    if stopped():
+                        break
+                flush()
+                failed += len(traversal_errors)
+                errors.extend(str(error) for error in traversal_errors[: max(0, 10 - len(errors))])
+                if not traversal_errors and not stopped():
+                    prefix = str(path).rstrip(os.sep) + os.sep
+                    with db:
+                        db.executemany("UPDATE tracks SET missing=1 WHERE path=?", (
+                            (file,) for (file,) in db.execute("SELECT path FROM tracks WHERE substr(path,1,length(?))=?", (prefix, prefix))
+                            if not Path(file).exists()
+                        ))
+            elif path.is_file():
+                index(path)
+            else:
+                failed += 1
+                if len(errors) < 10:
+                    errors.append(f"{path.name}: location unavailable")
+        flush()
+    return added, unchanged, failed, errors
+
+
+def read_playlist(file):
+    paths = []
+    file = Path(file).resolve()
+    for raw in file.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", "[")):
+            continue
+        if file.suffix.lower() == ".pls":
+            key, _, line = line.partition("=")
+            if not re.fullmatch(r"File\d+", key, re.IGNORECASE):
+                continue
+        if "://" in line:
+            from urllib.parse import unquote, urlsplit
+            url = urlsplit(line)
+            if url.scheme != "file" or url.netloc not in ("", "localhost"):
+                continue
+            line = unquote(url.path)
+        path = Path(line).expanduser()
+        paths.append(str((file.parent / path).resolve()))
+    return paths

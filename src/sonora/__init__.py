@@ -1,0 +1,1 @@
+"""Sonora desktop music player."""

@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from sonora.library import Catalog, clock, read_playlist
+from sonora.playback import PlayQueue
+
+
+class CatalogTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db = Catalog(self.tmp.name)
+        self.first = self.add("Afterhours", "Grace Hall", 1, 0)
+        self.second = self.add("Passage", "Grace Hall", 2, 1)
+
+    def add(self, title, artist, number, plays):
+        path = f"/Music/Seasons/track-{number}.flac"
+        return self.db.write("""INSERT INTO tracks (path,mtime,size,title,artist,album,album_artist,genre,
+            year,disc,number,duration,codec,rate,depth,channels,bitrate,artwork,added,plays)
+            VALUES (?,1,1,?,?,'Seasons','Various Artists','Ambient','2024',1,?,12300,'FLAC',96000,24,2,0,'',1,?)""",
+            (path, title, artist, number, plays))
+
+    def test_substring_search_update_and_grouping(self):
+        self.assertEqual([t.id for t in self.db.tracks(search="fter Hall")], [self.first])
+        self.assertEqual([t.id for t in self.db.tracks(search="ge")], [self.second])
+        self.assertEqual(len(self.db.tracks(group=("folder", "/Music/Seasons"))), 2)
+        self.db.write("UPDATE tracks SET title='Changed' WHERE id=?", (self.first,))
+        self.assertFalse(self.db.tracks(search="Afterhours"))
+        self.assertEqual(self.db.tracks(search="hang")[0].id, self.first)
+        self.assertEqual(self.db.albums(), [("Seasons", "Various Artists", "", 2)])
+        self.assertFalse(self.db.tracks(search='" OR host*'))
+
+    def test_playlist_duplicates_reorder_remove_and_smart(self):
+        pid = self.db.write("INSERT INTO playlists(name) VALUES ('Collected')")
+        self.db.playlist_add(pid, [self.first, self.second, self.first])
+        self.assertEqual([t.id for t in self.db.tracks(playlist=pid)], [self.first, self.second, self.first])
+        a, b, c = (row[0] for row in self.db.playlist_items(pid))
+        self.db.playlist_reorder(pid, [b, a], remove=[c])
+        self.assertEqual([t.id for t in self.db.tracks(playlist=pid)], [self.second, self.first])
+        smart = self.db.write("INSERT INTO playlists(name,rules) VALUES(?,?)",
+                              ("Played", '[["codec", "=", "FLAC"], ["plays", ">=", 1]]'))
+        self.assertEqual([t.id for t in self.db.tracks(playlist=smart)], [self.second])
+        self.db.mark_played(self.first)
+        self.assertEqual([t.id for t in self.db.tracks(playlist=smart)], [self.first, self.second])
+
+    def test_local_m3u_and_pls(self):
+        root = Path(self.tmp.name)
+        for name, content in [
+            ("a.m3u8", "#EXTM3U\nsub/Audio #1.flac\nhttps://example.org/a.mp3\n"),
+            ("b.pls", "[playlist]\nFile1=sub/Audio #1.flac\nNumberOfEntries=1\n"),
+        ]:
+            playlist = root / name
+            playlist.write_text(content, encoding="utf-8")
+            self.assertEqual(read_playlist(playlist), [str(root / "sub/Audio #1.flac")])
+
+    def test_backup_and_setting(self):
+        path = Path(self.tmp.name) / "copy" / "library.sqlite3"
+        path.parent.mkdir()
+        self.db.configure("session", {"offset": 1000})
+        self.db.export(path)
+        restored = Catalog(path.parent)
+        self.assertEqual(restored.setting("session"), {"offset": 1000})
+        self.assertEqual(restored.track(self.first).title, "Afterhours")
+
+
+class QueueTests(unittest.TestCase):
+    def test_history_repeat_and_state(self):
+        queue = PlayQueue()
+        queue.start([1, 2, 3], 1)
+        self.assertEqual(queue.current, 2)
+        self.assertEqual(queue.advance(), 3)
+        self.assertIsNone(queue.advance())
+        queue.repeat = 1
+        self.assertEqual(queue.advance(), 1)
+        queue.repeat = 2
+        self.assertEqual(queue.advance(), 1)
+        self.assertEqual(queue.advance(automatic=False), 2)
+        restored = PlayQueue(queue.dump())
+        self.assertEqual(restored.back(), 1)
+
+    def test_clock(self):
+        self.assertEqual(clock(-1), "0:00")
+        self.assertEqual(clock(3698001), "1:01:38")
