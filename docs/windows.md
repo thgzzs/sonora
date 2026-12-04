@@ -10,8 +10,20 @@ The Windows archive includes Python, Qt, GStreamer, and the libraries needed by 
 
 ## Build and verification
 
-The [Windows workflow](https://github.com/thgzzs/sonora/actions/workflows/windows.yml) uses a Windows x64 runner and MSYS2 UCRT64 dependencies. It runs the catalog, audio, and desktop tests on Windows, stages the portable runtime, and launches the packaged executable. The packaged smoke check opens a native Qt window, imports a test FLAC, and verifies that decoded audio both advances through a software sink and produces a waveform. The check also requires a WASAPI plug-in to be present. Sound through a physical Windows audio device is outside the CI environment.
+The [Windows workflow](https://github.com/thgzzs/sonora/actions/workflows/windows.yml) uses a Windows x64 runner and MSYS2 UCRT64 dependencies. It builds the Windows media-session bridge with the Windows SDK, then runs the packaged executable against FLAC, WAV, AIFF, MP3, AAC, Vorbis and Opus fixtures. The smoke check requires a native media session, an available WASAPI plug-in, a progressing software sink and a waveform. Sound through a physical Windows audio device is outside the CI environment.
 
 The release workflow generates the 7z from the tested ZIP and extracts both archives to compare their contents byte for byte before publishing.
 
 See [the Sonora repository](https://github.com/thgzzs/sonora) for source code and build scripts. The portable bundle includes the MSYS2 package manifest and accompanying dependency notices.
+
+## Physical verification matrix
+
+| Check | Method | Status |
+| --- | --- | --- |
+| Windows system controls | Check metadata and artwork in Windows Now Playing. Exercise keyboard and headset transport buttons while minimized, with another media app open, and after closing Sonora. | Native session initialization tested in CI. Physical controls and shell presentation pending. |
+| USB DAC | Play known sample rates and bit depths. Switch output, disconnect it while playing, and reconnect it. Compare continuity and the DAC’s actual rate with the source and Sonora’s negotiated sink input. | Physical DAC and reconnect tests pending. |
+| Bluetooth | Try a headset and a speaker. Check disconnect, reconnect, profile changes and transport commands. | Physical Bluetooth tests pending. |
+| WASAPI Exclusive | Confirm that the packaged endpoint can open in exclusive mode at supported rates and formats. Test an occupied endpoint, unsupported format and explicit shared-mode recovery. | The legacy GStreamer WASAPI sink exposes an exclusive property. Reliable endpoint behavior must be validated before enabling an app setting. |
+| Bit-perfect output | Disable DSP, normalization and resampling. Set software volume to unity. Compare with a digital capture at the output or another valid endpoint measurement. | Exact decoded PCM observed at a software sink. Physical output verification pending. |
+
+The format shown in Sonora is the negotiated input to a GStreamer sink. The Windows mixer, driver, endpoint or DSP can change the downstream signal.
