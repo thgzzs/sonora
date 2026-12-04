@@ -6,6 +6,8 @@ Sonora is a native desktop player for a local music collection. It uses Qt 6 for
 
 ![Sonora library with the playback inspector](docs/sonora-library.png)
 
+[0.3.0 release notes](docs/release-0.3.0.md) · [Portrait layout](docs/sonora-portrait.png) · [Light theme](docs/sonora-light.png)
+
 ## Run on Windows x64
 
 Open the latest successful [Windows build](https://github.com/thgzzs/sonora/actions/workflows/windows.yml) and download the **Sonora-Windows-x64** artifact. Extract the artifact, then extract the included `Sonora-Windows-x64.zip`. Open `Sonora/Sonora.exe` and leave the `runtime` folder next to it. The build bundles Python, Qt, and GStreamer. See [Windows packaging](docs/windows.md) for the build and smoke-test details.
@@ -15,7 +17,7 @@ Open the latest successful [Windows build](https://github.com/thgzzs/sonora/acti
 Build the Debian package from a checkout with `./packaging/build-deb.sh`, then install it with:
 
 ```sh
-sudo apt install ./dist/sonora_0.2.1_all.deb
+sudo apt install ./dist/sonora_0.3.0_all.deb
 sonora
 ```
 
@@ -43,7 +45,7 @@ Use the system Python when creating the environment so it can see the distributi
 - Use the plus button beside **Playlists** to create a manual or rules-based collection. **Manage playlist** lets you rename, duplicate, export, or reorder a manual playlist.
 - The right pane switches between **Playing**, **Queue**, and **Lyrics**. Sonora reads matching local `.lrc` and `.txt` files or supported embedded plain-text lyrics.
 - **Settings** manages themes, density, accent, keyboard shortcuts, devices, ReplayGain, EQ, spectrum, balance, and preamp. The displayed source properties describe the indexed file. When available, sink caps describe what GStreamer negotiated at its sink input. They do not establish what the audio server or hardware delivers.
-- The floating transport has an output menu and a full-screen view. Click its track title to open the full song page, including local lyrics and file details. Settings also opens a mini player. Playback session, position, queue, and the volume are restored on restart. Playback waits for the listener to press Play.
+- The floating transport has an output menu and a full-screen view. Click its track title to open the full song page, including local lyrics and file details. The compact transport groups additional controls in the overflow menu. Settings also opens a mini player. Playback session, position, queue, and the volume are restored on restart. Playback waits for the listener to press Play.
 
 ## Test and build
 

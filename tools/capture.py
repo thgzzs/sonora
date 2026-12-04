@@ -45,6 +45,7 @@ def main():
         sink = Gst.ElementFactory.make("fakesink")
         sink.set_property("sync", True)
         window = Window(db, AudioEngine(sink))
+        window.resize(1440, 900)
         window.show()
         capture(window, destination / "sonora-first-launch.png")
         window.import_paths([str(args.fixtures.resolve())])
@@ -79,6 +80,14 @@ def main():
         window.resize(900, 650)
         window.navigate("Songs")
         capture(window, destination / "sonora-compact.png")
+        window.resize(480, 840)
+        window.navigate("Albums")
+        capture(window, destination / "sonora-portrait.png")
+        window.resize(1680, 940)
+        window.settings.update(theme="Light", scale=115)
+        window.build()
+        window.navigate("Home")
+        capture(window, destination / "sonora-light.png")
         window.close()
 
 

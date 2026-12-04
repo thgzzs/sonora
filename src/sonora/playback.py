@@ -36,6 +36,12 @@ class AudioEngine:
         self.filters = {}
         self.pipeline.connect("about-to-finish", self._about_to_finish)
 
+    def configure_buffer(self, milliseconds):
+        duration = int(milliseconds) * Gst.MSECOND if milliseconds else -1
+        self.pipeline.set_property("buffer-duration", duration)
+        flags = int(self.pipeline.get_property("flags"))
+        self.pipeline.set_property("flags", flags | 256 if milliseconds else flags & ~256)
+
     def close(self):
         self.stop()
         if self.monitor:
@@ -158,7 +164,7 @@ class AudioEngine:
     def supports(name):
         return bool(Gst.ElementFactory.find(name))
 
-    def configure_dsp(self, *, replaygain=False, bands=(), preamp=0, balance=0, spectrum=False):
+    def configure_dsp(self, *, replaygain=False, bands=(), preamp=0, balance=0, spectrum=False, spectrum_bands=32):
         self.stop()
         filters = []
         self.filters = {}
@@ -182,7 +188,7 @@ class AudioEngine:
         if "rgvolume" in self.filters:
             self.filters["rgvolume"].set_property("album-mode", False)
         if "spectrum" in self.filters:
-            self.filters["spectrum"].set_property("bands", 32)
+            self.filters["spectrum"].set_property("bands", spectrum_bands if spectrum_bands in (16, 32, 64) else 32)
             self.filters["spectrum"].set_property("interval", 100_000_000)
         if not filters:
             self.pipeline.set_property("audio-filter", None)

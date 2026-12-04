@@ -2,21 +2,54 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from collections import OrderedDict
 from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractTableModel, QEasingCurve, QModelIndex, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QVariantAnimation
+from PySide6.QtCore import QAbstractTableModel, QEvent, QEasingCurve, QModelIndex, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QVariantAnimation
 from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QGuiApplication, QIcon, QImageReader, QLinearGradient, QRadialGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
-from PySide6.QtWidgets import QAbstractItemView, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy, QSlider, QStyle, QStyleOptionButton, QStylePainter, QTableView, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractItemView, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy, QSlider, QStyle, QStyleOptionButton, QStylePainter, QTableView, QVBoxLayout, QWidget
 
 from .library import PAGE, clock
 
 THEMES = {
-    "Dark": dict(bg="#101118", rail="#12131d", panel="#191b27", raised="#242637", hover="#2d3045", line="#34364b", text="#f3f3fb", dim="#adb1c7", accent="#c4b6ff", on_accent="#1a1531"),
-    "Light": dict(bg="#f4f3f8", rail="#edeaf5", panel="#fbfaff", raised="#eeebf7", hover="#e5def5", line="#d3cde3", text="#211c30", dim="#565069", accent="#6141a5", on_accent="#ffffff"),
-    "OLED": dict(bg="#000000", rail="#09090e", panel="#11111a", raised="#1b1b28", hover="#252536", line="#2e2d40", text="#f4f3fd", dim="#b6b1c8", accent="#c4b6ff", on_accent="#1a1531"),
+    "Dark": dict(bg="#0d0e16", rail="#151725", panel="#1b1d2e", raised="#262941", hover="#353953",
+                 line="#3f435e", text="#f7f7ff", dim="#bac1d7", accent="#c1adff", on_accent="#191127",
+                 tint="#7859ee", canvas="#281e4b", rim="#c7bdff"),
+    "Light": dict(bg="#f3f1fc", rail="#eae7f8", panel="#fcfbff", raised="#ebe7f7", hover="#e1daf6",
+                  line="#cdc5e3", text="#221936", dim="#514864", accent="#5636ac", on_accent="#ffffff",
+                  tint="#734bdb", canvas="#e4dbff", rim="#ffffff"),
+    "OLED": dict(bg="#000000", rail="#0a0910", panel="#120f1b", raised="#211b30", hover="#2e2542",
+                 line="#3b3250", text="#f6f3ff", dim="#c2b8d0", accent="#cdbaff", on_accent="#1a122a",
+                 tint="#8969f3", canvas="#000000", rim="#b0a0d9"),
 }
+
+
+def _luminance(value):
+    color = QColor(value)
+    linear = [c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4
+              for c in (color.redF(), color.greenF(), color.blueF())]
+    return sum(c * w for c, w in zip(linear, (.2126, .7152, .0722)))
+
+
+def contrast(first, second):
+    low, high = sorted((_luminance(first), _luminance(second)))
+    return (high + .05) / (low + .05)
+
+
+def theme_palette(theme, accent=""):
+    colors = THEMES.get(theme, THEMES["Dark"]).copy()
+    if QColor(accent).isValid():
+        colors["tint"] = accent
+        goal = "#000000" if theme == "Light" else "#ffffff"
+        for step in range(21):
+            candidate = blend(accent, goal, step / 20).name()
+            if min(contrast(candidate, colors[surface]) for surface in ("bg", "panel", "raised", "hover")) >= 4.5:
+                colors["accent"] = candidate
+                break
+    colors["on_accent"] = max(("#160e22", "#ffffff"), key=lambda ink: contrast(ink, colors["accent"]))
+    return colors
 
 
 @lru_cache(maxsize=1)
@@ -35,13 +68,13 @@ def register_fonts():
     return frozenset(loaded)
 
 
-def stylesheet(colors, density="Cozy"):
+def stylesheet(colors, density="Cozy", text_scale=100):
     c = colors
     scale = 9 if density == "Compact" else 11
     soft_line = blend(c["bg"], c["line"], .68).name()
     surface_edge = blend(c["line"], c["text"], .11).name()
     control_top = blend(c["raised"], c["accent"], .045).name()
-    return f"""
+    sheet = f"""
     QWidget {{ color:{c['text']}; font-family:'Geist','Inter','Segoe UI','DejaVu Sans'; font-size:13px; }}
     QMainWindow {{ background:{c['bg']}; }}
     QWidget#body, QWidget#content, QScrollArea {{ background:transparent; }}
@@ -101,6 +134,7 @@ def stylesheet(colors, density="Cozy"):
     QSlider:disabled::handle {{ background:{c['line']}; }}
     QToolTip {{ background:{c['panel']}; color:{c['text']}; border:1px solid {c['line']}; padding:5px; }}
     """
+    return re.sub(r"font-size:(\d+)px", lambda m: f"font-size:{round(int(m[1]) * text_scale / 100)}px", sheet) if text_scale != 100 else sheet
 
 
 def blend(base, tint, strength):
@@ -125,7 +159,7 @@ class Canvas(QWidget):
             return
         radius = max(bounds.width() * .68, 1)
         wash = QRadialGradient(QPointF(bounds.width() * .45, -bounds.height() * .06), radius)
-        wash.setColorAt(0, blend(base, self.colors["accent"], .11))
+        wash.setColorAt(0, QColor(self.colors["canvas"]))
         wash.setColorAt(1, base)
         painter.fillRect(bounds, wash)
 
@@ -179,7 +213,7 @@ class GlassPanel(QFrame):
         self.bright = bright
         self.vertical = vertical
         self.floating = floating
-        self.tint = QColor(colors["accent"])
+        self.tint = QColor(colors["tint"])
         self.target_tint = self.tint
         self.tint_motion = None
 
@@ -237,7 +271,7 @@ class GlassPanel(QFrame):
             light.setColorAt(1, highlight)
             painter.fillPath(edge, light)
         outline = QLinearGradient(box.topLeft(), box.bottomRight())
-        outline.setColorAt(0, blend(self.colors["line"], self.colors["text"], .41 if self.bright else .26))
+        outline.setColorAt(0, blend(self.colors["line"], self.colors["rim"], .51 if self.bright else .33))
         outline.setColorAt(.35, blend(self.colors["line"], self.tint, .24))
         outline.setColorAt(.66, QColor(self.colors["line"]))
         outline.setColorAt(1, blend(self.colors["line"], self.colors["bg"], .30))
@@ -414,25 +448,28 @@ class Artwork:
         self.directory = directory
         self.cache = OrderedDict()
 
-    def get(self, key, title, size):
-        token = key, title if not key else "", size
+    def get(self, key, title, size, ratio=1.0):
+        physical = max(1, round(size * ratio))
+        token = key, title if not key else "", physical, ratio
         if token in self.cache:
             self.cache.move_to_end(token)
             return self.cache[token]
-        pixmap = self._render(key, title, size)
-        self.cache[token] = pixmap
-        if len(self.cache) > 64:
+        pixmap = self._render(key, title, physical, ratio)
+        pixmap.setDevicePixelRatio(ratio)
+        if pixmap.width() ** 2 * 4 <= 8_388_608:
+            self.cache[token] = pixmap
+        while len(self.cache) > 128 or sum(item.width() ** 2 * 4 for item in self.cache.values()) > 25_165_824:
             self.cache.popitem(last=False)
         return pixmap
 
-    def _render(self, key, title, size):
+    def _render(self, key, title, size, ratio):
         pixmap = QPixmap(size, size)
         pixmap.fill(Qt.GlobalColor.transparent)
         p = QPainter(pixmap)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         path = QPainterPath()
-        path.addRoundedRect(QRectF(0, 0, size, size), min(9, size / 8), min(9, size / 8))
+        path.addRoundedRect(QRectF(0, 0, size, size), min(10 * ratio, size / 8), min(10 * ratio, size / 8))
         p.setClipPath(path)
         image = None
         if key:
@@ -485,10 +522,74 @@ class Artwork:
         return picture
 
     def widget(self, key="", title="", size=40):
-        result = label()
-        result.setPixmap(self.get(key, title, size))
-        result.setFixedSize(size, size)
+        return CoverLabel(self, key, title, size)
+
+
+class CoverLabel(QLabel):
+    def __init__(self, artwork, key, title, size):
+        super().__init__()
+        self.artwork = artwork
+        self.key = key
+        self.title = title
+        self.rendered = None
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setFixedSize(size, size)
+
+    def set_cover(self, key, title):
+        self.key, self.title = key, title
+        self.refresh_cover()
+
+    def set_square(self, size):
+        self.setFixedSize(size, size)
+
+    def refresh_cover(self):
+        state = self.key, self.title, min(self.width(), self.height()), self.devicePixelRatioF()
+        if state != self.rendered and state[2] > 0:
+            self.rendered = state
+            self.setPixmap(self.artwork.get(*state))
+
+    def event(self, event):
+        result = super().event(event)
+        if hasattr(self, "rendered") and event.type() in (QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.DevicePixelRatioChange):
+            self.refresh_cover()
         return result
+
+
+class AlbumGrid(QWidget):
+    def __init__(self, tiles, preferred):
+        super().__init__()
+        self.tiles = tiles
+        self.preferred = preferred
+        self.columns = 0
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setSpacing(9)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        self.reflow(0)
+
+    def minimumSizeHint(self):
+        return QSize(0, self.grid.minimumSize().height())
+
+    def reflow(self, width):
+        gap = self.grid.spacing()
+        columns = min(len(self.tiles), 12, max(1, (width + gap) // (self.preferred + gap)))
+        if columns != self.columns:
+            for tile, _ in self.tiles:
+                self.grid.removeWidget(tile)
+            for index in range(max(columns, self.columns)):
+                self.grid.setColumnStretch(index, int(index < columns))
+            for index, (tile, _) in enumerate(self.tiles):
+                self.grid.addWidget(tile, index // columns, index % columns)
+            self.columns = columns
+        edge = max(48, min(192, (width - gap * (columns - 1)) // columns - 16))
+        edge = edge // 8 * 8
+        for tile, cover in self.tiles:
+            cover.set_square(edge)
+            tile.setMinimumHeight(edge + 24 + tile.fontMetrics().height() * 2)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.reflow(event.size().width())
 
 
 class JumpSlider(QSlider):
@@ -533,11 +634,16 @@ class TrackModel(QAbstractTableModel):
         self.colors = colored
         self.limit = limit
         self.active = active
-        self.rows = self.reader(0, limit or PAGE)
-        self.more = limit is None and len(self.rows) == PAGE
+        self.pages = OrderedDict()
+        if limit is not None:
+            first = self.reader(0, limit)
+            self.pages[0] = first
+            self.total = len(first)
+        else:
+            self.total = self.reader(0, 0, count=True)
 
     def rowCount(self, parent=QModelIndex()):
-        return 0 if parent.isValid() else len(self.rows)
+        return 0 if parent.isValid() else self.total
 
     def columnCount(self, parent=QModelIndex()):
         return len(self.columns)
@@ -547,24 +653,24 @@ class TrackModel(QAbstractTableModel):
             return self.columns[section]
         return None
 
-    def canFetchMore(self, parent=QModelIndex()):
-        return not parent.isValid() and self.more
-
-    def fetchMore(self, parent=QModelIndex()):
-        if not self.canFetchMore(parent):
-            return
-        start = len(self.rows)
-        batch = self.reader(start, PAGE)
-        if batch:
-            self.beginInsertRows(QModelIndex(), start, start + len(batch) - 1)
-            self.rows.extend(batch)
-            self.endInsertRows()
-        self.more = len(batch) == PAGE
+    def track_at(self, row):
+        if not 0 <= row < self.total:
+            return None
+        page = row // PAGE
+        if page not in self.pages:
+            self.pages[page] = self.reader(page * PAGE, PAGE)
+            if len(self.pages) > 6:
+                self.pages.popitem(last=False)
+        self.pages.move_to_end(page)
+        tracks = self.pages[page]
+        return tracks[row % PAGE] if row % PAGE < len(tracks) else None
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         if not index.isValid():
             return None
-        track = self.rows[index.row()]
+        track = self.track_at(index.row())
+        if track is None:
+            return None
         col = index.column()
         if role == Qt.ItemDataRole.DisplayRole:
             return ("▶" if track.id == self.active else str(index.row() + 1), track.title, track.credit, track.record, clock(track.duration))[col]
@@ -583,16 +689,22 @@ class TrackModel(QAbstractTableModel):
     def set_active(self, key):
         old = self.active
         self.active = key
-        for i, track in enumerate(self.rows):
-            if track.id in (old, key):
-                self.dataChanged.emit(self.index(i, 0), self.index(i, 1))
+        if old == key:
+            return
+        changed = [page * PAGE + i for page, tracks in self.pages.items()
+                   for i, track in enumerate(tracks) if track.id in (old, key)]
+        for row in changed:
+            self.dataChanged.emit(self.index(row, 0), self.index(row, 1))
 
 
 class TrackTable(QTableView):
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.setColumnHidden(3, self.viewport().width() < 560)
-        self.setColumnHidden(2, self.viewport().width() < 335)
+        width = self.viewport().width()
+        self.setColumnHidden(3, width < 630)
+        self.setColumnHidden(2, width < 340)
+        self.horizontalHeader().resizeSection(2, round(width * (.23 if width >= 630 else .32)))
+        self.horizontalHeader().resizeSection(3, round(width * .25))
 
 
 def table(model, compact):
@@ -607,10 +719,11 @@ def table(model, compact):
     widget.setIconSize(QSize(29, 29))
     widget.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
     widget.verticalHeader().setVisible(False)
-    widget.verticalHeader().setDefaultSectionSize(38 if compact else 44)
+    widget.verticalHeader().setDefaultSectionSize(max(38 if compact else 44, widget.fontMetrics().height() + 15))
     header = widget.horizontalHeader()
-    for col in (1, 2, 3):
-        header.setSectionResizeMode(col, QHeaderView.ResizeMode.Stretch)
+    header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+    for col in (2, 3):
+        header.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
     for col, width in ((0, 42), (4, 62)):
         header.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
         header.resizeSection(col, width)

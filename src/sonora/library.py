@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable, Iterable
 from contextlib import closing
 from dataclasses import dataclass, fields
+from difflib import get_close_matches
 from pathlib import Path
 
 import mutagen
@@ -43,6 +44,7 @@ class Track:
     last_played: int
     added: int
     missing: int
+    rating: int = 0
 
     @property
     def credit(self):
@@ -154,7 +156,8 @@ def embedded_art(file):
     return None
 
 
-TRACK_COLUMNS = ", ".join("t." + field.name for field in fields(Track))
+TRACK_COLUMNS = ", ".join("COALESCE(NULLIF(t.custom_artwork, ''), t.artwork)" if field.name == "artwork"
+                          else "t." + field.name for field in fields(Track))
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tracks (
     id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, mtime INTEGER NOT NULL, size INTEGER NOT NULL,
@@ -168,6 +171,7 @@ CREATE TABLE IF NOT EXISTS tracks (
 CREATE INDEX IF NOT EXISTS album_order ON tracks(album, album_artist, disc, number);
 CREATE INDEX IF NOT EXISTS by_added ON tracks(added DESC, id DESC);
 CREATE INDEX IF NOT EXISTS by_played ON tracks(last_played DESC);
+CREATE INDEX IF NOT EXISTS visible_title ON tracks(title COLLATE NOCASE,id) WHERE missing=0;
 CREATE TABLE IF NOT EXISTS playlists (id INTEGER PRIMARY KEY, name TEXT NOT NULL, rules TEXT);
 CREATE TABLE IF NOT EXISTS playlist_tracks (
     id INTEGER PRIMARY KEY, playlist INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
@@ -176,6 +180,11 @@ CREATE TABLE IF NOT EXISTS playlist_tracks (
 CREATE INDEX IF NOT EXISTS playlist_order ON playlist_tracks(playlist, position);
 CREATE TABLE IF NOT EXISTS roots(path TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS listening_events(
+    id INTEGER PRIMARY KEY, track INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    played_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS listening_recent ON listening_events(played_at DESC, id DESC);
 """
 SEARCH_SCHEMA = """
 CREATE VIRTUAL TABLE IF NOT EXISTS track_search USING fts5(
@@ -200,8 +209,9 @@ SORT = {
     "played": "t.last_played DESC, t.id",
     "popular": "t.plays DESC, t.last_played DESC, t.id",
     "duration": "t.duration, t.id",
+    "rating": "t.rating DESC, t.title COLLATE NOCASE, t.id",
 }
-RULES = {"artist", "album", "genre", "year", "codec", "rate", "plays", "favorite", "duration", "added", "last_played", "bitrate"}
+RULES = {"artist", "album", "genre", "year", "codec", "rate", "plays", "favorite", "duration", "added", "last_played", "bitrate", "rating"}
 
 
 class Catalog:
@@ -211,9 +221,25 @@ class Catalog:
         self.artwork = self.directory / "artwork"
         self.artwork.mkdir(exist_ok=True)
         self.database = self.directory / "library.sqlite3"
+        self.initialize()
+
+    def initialize(self):
         with closing(self.connect()) as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                for table, columns in {
+                    "tracks": {"rating": "INTEGER NOT NULL DEFAULT 0 CHECK(rating BETWEEN 0 AND 5)",
+                               "custom_artwork": "TEXT NOT NULL DEFAULT ''", "content_hash": "TEXT NOT NULL DEFAULT ''"},
+                    "playlists": {"folder": "TEXT NOT NULL DEFAULT ''", "cover": "TEXT NOT NULL DEFAULT ''"},
+                }.items():
+                    available = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+                    for column, declaration in columns.items():
+                        if column not in available:
+                            db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}")
+                db.execute("CREATE INDEX IF NOT EXISTS by_size ON tracks(size) WHERE missing=0")
+                db.execute("CREATE INDEX IF NOT EXISTS by_hash ON tracks(content_hash) WHERE content_hash<>'' AND missing=0")
             try:
                 before = db.execute("SELECT 1 FROM sqlite_master WHERE name='track_search'").fetchone()
                 db.executescript(SEARCH_SCHEMA)
@@ -249,7 +275,7 @@ class Catalog:
         slots = ", ".join("?" for _ in keys)
         return {row[0]: Track(*row) for row in self.query(f"SELECT {TRACK_COLUMNS} FROM tracks t WHERE t.id IN ({slots})", keys)}
 
-    def tracks(self, *, view="", group=None, search="", sort="title", playlist=None, offset=0, limit=PAGE):
+    def tracks(self, *, view="", group=None, search="", sort="title", playlist=None, offset=0, limit=PAGE, ids=False, count=False):
         tests = ["t.missing=0"]
         params = []
         join = ""
@@ -257,7 +283,7 @@ class Catalog:
         if playlist is not None:
             details = self.query("SELECT rules FROM playlists WHERE id=?", (playlist,))
             if not details:
-                return []
+                return 0 if count else []
             if details[0][0]:
                 for field, operator, value in json.loads(details[0][0]):
                     if field in RULES and operator in ("=", ">=", "<=", "contains"):
@@ -278,6 +304,10 @@ class Catalog:
             tests.append("t.plays>0")
         elif view == "Missing":
             tests[0] = "t.missing=1"
+        elif view == "Duplicates":
+            tests.append("""t.content_hash<>'' AND t.content_hash IN
+                (SELECT content_hash FROM tracks WHERE content_hash<>'' AND missing=0 GROUP BY content_hash HAVING count(*)>1)""")
+            order = "t.content_hash,t.path"
         if group:
             field, value = group
             if field == "album":
@@ -288,9 +318,20 @@ class Catalog:
                 folder = value.rstrip(os.sep) + os.sep
                 params.extend((folder, folder, folder, os.sep))
             elif field in ("artist", "genre"):
-                tests.append(f"t.{field}=?")
+                tests.append(f"instr(' · '||t.{field}||' · ', ' · '||?||' · ') > 0")
                 params.append(value)
-        terms = search.strip().split()
+        terms, filters = parse_search(search)
+        for field, value in filters:
+            if field == "rating":
+                operator = ">=" if value.endswith("+") else "="
+                tests.append(f"t.rating {operator} ?")
+                params.append(int(value.rstrip("+")))
+            elif field in ("year", "codec"):
+                tests.append(f"lower(t.{field})=lower(?)")
+                params.append(value)
+            else:
+                tests.append(f"instr(lower(t.{field}),lower(?))>0")
+                params.append(value)
         long_terms = [term for term in terms if len(term) >= 3]
         if self.fts and long_terms:
             tests.append("t.id IN (SELECT rowid FROM track_search WHERE track_search MATCH ?)")
@@ -299,9 +340,26 @@ class Catalog:
         for term in terms:
             tests.append("instr(lower(t.title||' '||t.artist||' '||t.album||' '||t.album_artist||' '||t.genre||' '||t.path),lower(?))>0")
             params.append(term)
+        where = " AND ".join(tests)
+        if count:
+            return self.query(f"SELECT count(*) FROM tracks t {join} WHERE {where}", params)[0][0]
         params.extend((limit, offset))
-        sql = f"SELECT {TRACK_COLUMNS} FROM tracks t {join} WHERE {' AND '.join(tests)} ORDER BY {order} LIMIT ? OFFSET ?"
-        return [Track(*row) for row in self.query(sql, params)]
+        columns = "t.id" if ids else TRACK_COLUMNS
+        rows = self.query(f"SELECT {columns} FROM tracks t {join} WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?", params)
+        return [row[0] for row in rows] if ids else [Track(*row) for row in rows]
+
+    def suggest_title(self, search):
+        words, filters = parse_search(search)
+        if filters or len(words) != 1 or len(words[0]) < 4:
+            return ""
+        word = words[0].casefold()
+        candidates = {}
+        for fragment in dict.fromkeys((word[:3], word[-3:])):
+            for track in self.tracks(search=fragment, limit=30):
+                for part in track.title.split():
+                    candidates.setdefault(part.casefold(), part)
+        matches = get_close_matches(word, candidates.keys(), n=1, cutoff=.73)
+        return candidates[matches[0]] if matches and matches[0] != word else ""
 
     def albums(self, limit=8, offset=0, search="", sort="added", artist=None):
         order = {
@@ -310,9 +368,9 @@ class Catalog:
             "popular": "sum(plays) DESC, max(last_played) DESC",
         }.get(sort, "max(added) DESC, max(id) DESC")
         return self.query(f"""
-            SELECT album, COALESCE(NULLIF(album_artist,''),artist) AS credit, max(artwork), count(*)
+            SELECT album, COALESCE(NULLIF(album_artist,''),artist) AS credit, max(COALESCE(NULLIF(custom_artwork,''),artwork)), count(*)
             FROM tracks WHERE missing=0 AND album<>'' AND instr(lower(album||' '||artist||' '||album_artist),lower(?))>0
-              AND (? IS NULL OR artist=? OR album_artist=?)
+              AND (? IS NULL OR instr(' · '||artist||' · ', ' · '||?||' · ')>0 OR album_artist=?)
             GROUP BY album,credit ORDER BY {order} LIMIT ? OFFSET ?
         """, (search, artist, artist, artist, limit, offset))
 
@@ -325,8 +383,15 @@ class Catalog:
                     GROUP BY 1 ORDER BY 1 COLLATE NOCASE LIMIT ? OFFSET ?""", (limit, offset)).fetchall()
         if field not in ("artist", "genre"):
             return []
-        return self.query(f"""SELECT {field}, count(*) FROM tracks WHERE missing=0 GROUP BY {field}
-            ORDER BY {field} COLLATE NOCASE LIMIT ? OFFSET ?""", (limit, offset))
+        return self.query(f"""WITH RECURSIVE tokens(id, name, rest) AS (
+                SELECT id, '', {field}||' · ' FROM tracks WHERE missing=0
+                UNION ALL
+                SELECT id, substr(rest,1,instr(rest,' · ')-1), substr(rest,instr(rest,' · ')+3)
+                FROM tokens WHERE rest<>''
+            )
+            SELECT name, count(DISTINCT id) FROM tokens
+            WHERE name<>'' OR rest='' AND id IN (SELECT id FROM tracks WHERE {field}='')
+            GROUP BY name ORDER BY name COLLATE NOCASE LIMIT ? OFFSET ?""", (limit, offset))
 
     def playlist_items(self, key):
         return self.query("""SELECT p.id,p.track,t.title,t.artist,t.missing FROM playlist_tracks p
@@ -347,7 +412,106 @@ class Catalog:
                            ((index, playlist, key) for index, key in enumerate(item_ids)))
 
     def mark_played(self, track_id):
-        self.write("UPDATE tracks SET plays=plays+1,last_played=? WHERE id=?", (time.time_ns(), track_id))
+        now = time.time_ns()
+        with closing(self.connect()) as db, db:
+            found = db.execute("UPDATE tracks SET plays=plays+1,last_played=? WHERE id=?", (now, track_id))
+            if found.rowcount:
+                db.execute("INSERT INTO listening_events(track,played_at) VALUES(?,?)", (track_id, now))
+
+    def listening_history(self, offset=0, limit=PAGE):
+        rows = self.query(f"""SELECT {TRACK_COLUMNS},e.played_at
+            FROM listening_events e JOIN tracks t ON t.id=e.track
+            ORDER BY e.played_at DESC,e.id DESC LIMIT ? OFFSET ?""", (limit, offset))
+        return [(Track(*row[:-1]), row[-1]) for row in rows]
+
+    def rate(self, track_id, rating):
+        if type(rating) is not int or not 0 <= rating <= 5:
+            raise ValueError("Rating must be from zero to five.")
+        self.write("UPDATE tracks SET rating=? WHERE id=?", (rating, track_id))
+
+    def cache_artwork(self, source):
+        with Path(source).open("rb") as image:
+            data = image.read(ART_LIMIT + 1)
+        if not data or len(data) > ART_LIMIT:
+            raise ValueError("Choose an image no larger than 8 MiB.")
+        key = hashlib.sha256(data).hexdigest()
+        target = self.artwork / key
+        if not target.exists():
+            target.write_bytes(data)
+        return key
+
+    def find_duplicates(self, stopped):
+        # Only read files whose lengths match another indexed track.
+        candidates = self.query("""SELECT id,path,size,mtime,content_hash FROM tracks
+            WHERE missing=0 AND size IN (SELECT size FROM tracks WHERE missing=0 GROUP BY size HAVING count(*)>1)""")
+        with closing(self.connect()) as db:
+            for key, name, size, mtime, digest in candidates:
+                if stopped():
+                    break
+                path = Path(name)
+                try:
+                    before = path.stat()
+                    if (before.st_size, before.st_mtime_ns) != (size, mtime):
+                        if digest:
+                            with db:
+                                db.execute("UPDATE tracks SET content_hash='' WHERE id=? AND content_hash=?", (key, digest))
+                        continue
+                    if digest:
+                        continue
+                    checksum = hashlib.sha256()
+                    with path.open("rb") as stream:
+                        while not stopped() and (chunk := stream.read(1_048_576)):
+                            checksum.update(chunk)
+                    after = path.stat()
+                    if not stopped() and (after.st_size, after.st_mtime_ns) == (size, mtime):
+                        with db:
+                            db.execute("UPDATE tracks SET content_hash=? WHERE id=? AND size=? AND mtime=?",
+                                       (checksum.hexdigest(), key, size, mtime))
+                except OSError:
+                    if digest:
+                        with db:
+                            db.execute("UPDATE tracks SET content_hash='' WHERE id=? AND content_hash=?", (key, digest))
+        return self.tracks(view="Duplicates", count=True)
+
+    def verify_files(self, stopped):
+        changed = 0
+        for key, filename, missing in self.query("SELECT id,path,missing FROM tracks"):
+            if stopped():
+                break
+            path = Path(filename)
+            try:
+                path.stat()
+                state = 0
+            except FileNotFoundError:
+                if not path.parent.is_dir():
+                    continue
+                state = 1
+            except OSError:
+                continue
+            if state != missing:
+                self.write("UPDATE tracks SET missing=? WHERE id=? AND missing=?", (state, key, missing))
+                changed += 1
+        return changed
+
+    def prune_artwork(self, stopped):
+        referenced = {key for (key,) in self.query("""SELECT artwork FROM tracks WHERE artwork<>''
+            UNION SELECT custom_artwork FROM tracks WHERE custom_artwork<>''
+            UNION SELECT cover FROM playlists WHERE cover<>''""")}
+        saved = count = 0
+        cutoff = time.time() - 86400
+        for path in self.artwork.iterdir():
+            if stopped():
+                break
+            if path.name not in referenced and re.fullmatch(r"[a-f0-9]{64}", path.name):
+                try:
+                    stat = path.stat()
+                    if stat.st_mtime < cutoff and path.is_file():
+                        path.unlink()
+                        saved += stat.st_size
+                        count += 1
+                except FileNotFoundError:
+                    continue
+        return count, saved
 
     def configure(self, key, value):
         self.write("INSERT INTO settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -360,6 +524,26 @@ class Catalog:
     def export(self, destination):
         with closing(self.connect()) as db, closing(sqlite3.connect(destination)) as backup:
             db.backup(backup)
+
+
+SEARCH_TOKEN = re.compile(r'(?:[^\s"]+|"[^"]*")+')
+FILTERS = {"artist", "album", "genre", "title", "codec", "year", "rating"}
+
+
+def parse_search(search):
+    terms, filters = [], []
+    for token in SEARCH_TOKEN.findall(search):
+        field, separator, value = token.partition(":")
+        field = field.casefold()
+        if separator and field in FILTERS and value:
+            value = value.strip('"')
+            if field == "rating" and not re.fullmatch(r"[0-5]\+?", value):
+                terms.append(token)
+            elif value:
+                filters.append((field, value))
+        else:
+            terms.extend(token.strip('"').split())
+    return terms, filters
 
 
 def scan(catalog: Catalog, paths: Iterable[str], gst, notify: Callable, stopped: Callable):
@@ -399,7 +583,7 @@ def scan(catalog: Catalog, paths: Iterable[str], gst, notify: Callable, stopped:
                     unchanged += 1
                     return
                 values = track_values(path, discover, catalog.artwork)
-                pending.append(dict(path=str(path), mtime=stat.st_mtime_ns, size=stat.st_size, added=now, missing=0, **values))
+                pending.append(dict(path=str(path), mtime=stat.st_mtime_ns, size=stat.st_size, added=now, missing=0, content_hash="", **values))
                 added += 1
                 if len(pending) >= 32:
                     flush()

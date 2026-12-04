@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QApplication
 from sonora.app import Window
 from sonora.library import Catalog
 from sonora.playback import AudioEngine, Gst
+from sonora.ui import AlbumGrid, THEMES, contrast, theme_palette
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg creates integration fixtures")
@@ -37,6 +38,51 @@ class WindowTests(unittest.TestCase):
             time.sleep(.025)
         note = diagnostic() if diagnostic else ""
         self.fail(f"Timed out waiting for the desktop workflow. {note}")
+
+    def test_palette_legibility(self):
+        for theme in THEMES:
+            for accent in ("", "#112222", "#ffffff", "#cc0077", "#ffff00"):
+                palette = theme_palette(theme, accent)
+                for role in ("text", "dim", "accent"):
+                    for surface in ("bg", "panel", "raised", "hover"):
+                        self.assertGreaterEqual(contrast(palette[role], palette[surface]), 4.5)
+                self.assertGreaterEqual(contrast(palette["accent"], palette["on_accent"]), 4.5)
+
+    def test_album_grid_reflows_without_rebuilding_the_screen(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = Catalog(temp)
+            for i in range(12):
+                db.write("""INSERT INTO tracks
+                    (path,mtime,size,title,artist,album,album_artist,genre,year,disc,number,duration,codec,rate,depth,channels,bitrate,artwork,added)
+                    VALUES (?,1,1,'Title','Artist',?,'Artist','','',1,1,1000,'FLAC',48000,16,2,0,'',1)""",
+                         (str(Path(temp, f"{i}.flac")), f"Album {i}"))
+            Gst.init(None)
+            window = Window(db, AudioEngine(Gst.ElementFactory.make("fakesink")))
+            try:
+                window.resize(1440, 900)
+                window.show()
+                window.navigate("Albums")
+                grid = window.active_scroll.widget().findChild(AlbumGrid)
+                self.wait_for(lambda: grid.columns >= 5)
+                wide = grid.columns
+                window.resize(480, 840)
+                self.wait_for(lambda: grid.columns < wide)
+                self.assertTrue(all(tile.height() > cover.height() and cover.width() == cover.height()
+                                    for tile, cover in grid.tiles))
+                self.assertTrue(window.player_more.isVisible())
+                window.show_inspector("Queue")
+                self.assertTrue(window.inspector.isVisible())
+                self.assertFalse(window.center.isVisible())
+                window.toggle_inspector()
+                self.assertTrue(grid.isVisible())
+                window.toggle_sidebar()
+                self.assertTrue(window.close_navigation.isVisible())
+                self.assertFalse(window.center.isVisible())
+                window.navigate("Home")
+                self.assertTrue(window.center.isVisible())
+                self.assertFalse(window.rail.isVisible())
+            finally:
+                window.close()
 
     def test_import_search_play_queue_and_restore(self):
         with tempfile.TemporaryDirectory() as temp, ExitStack() as cleanup:

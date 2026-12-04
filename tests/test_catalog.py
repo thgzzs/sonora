@@ -33,6 +33,35 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(self.db.albums(), [("Seasons", "Various Artists", "", 2)])
         self.assertFalse(self.db.tracks(search='" OR host*'))
 
+    def test_ratings_history_and_scoped_search(self):
+        self.db.rate(self.second, 4)
+        self.db.write("UPDATE tracks SET artist='Grace Hall · Pat Chen',genre='Ambient · Jazz' WHERE id=?", (self.second,))
+        self.assertEqual(self.db.tracks(search='artist:"Pat Chen" codec:FLAC rating:4+', ids=True), [self.second])
+        self.assertEqual(self.db.tracks(search='year:2024 rating:4', count=True), 1)
+        self.assertEqual(self.db.tracks(group=("genre", "Jazz"), ids=True), [self.second])
+        self.assertIn(("Pat Chen", 1), self.db.groups("artist"))
+        self.assertEqual(self.db.suggest_title("Passge"), "Passage")
+        self.db.mark_played(self.second)
+        self.db.mark_played(self.first)
+        self.db.mark_played(self.second)
+        self.assertEqual([track.id for track, _ in self.db.listening_history()], [self.second, self.first, self.second])
+
+    def test_duplicate_scan_and_custom_artwork(self):
+        for key in (self.first, self.second):
+            path = Path(self.db.track(key).path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"same audio fixture")
+            stat = path.stat()
+            self.db.write("UPDATE tracks SET mtime=?,size=? WHERE id=?", (stat.st_mtime_ns, stat.st_size, key))
+        self.assertEqual(self.db.find_duplicates(lambda: False), 2)
+        self.assertEqual(set(self.db.tracks(view="Duplicates", ids=True)), {self.first, self.second})
+        cover = self.db.cache_artwork(path)
+        self.db.write("UPDATE tracks SET custom_artwork=? WHERE id=?", (cover, self.first))
+        self.assertEqual(self.db.track(self.first).artwork, cover)
+        path.unlink()
+        self.assertEqual(self.db.verify_files(lambda: False), 1)
+        self.assertTrue(self.db.track(self.second).missing)
+
     def test_playlist_duplicates_reorder_remove_and_smart(self):
         pid = self.db.write("INSERT INTO playlists(name) VALUES ('Collected')")
         self.db.playlist_add(pid, [self.first, self.second, self.first])
