@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QAbstractTableModel, QEvent, QEasingCurve, QModelIndex, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QVariantAnimation
 from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QGuiApplication, QIcon, QImageReader, QLinearGradient, QRadialGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
-from PySide6.QtWidgets import QAbstractItemView, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy, QSlider, QStyle, QStyleOptionButton, QStylePainter, QTableView, QToolTip, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractItemView, QApplication, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy, QSlider, QStyle, QStyleOptionButton, QStylePainter, QTableView, QToolTip, QVBoxLayout, QWidget
 
 from .library import PAGE, clock
 
@@ -108,6 +108,7 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QPushButton#flat:hover, QPushButton#nav:hover, QPushButton#tab:hover, QPushButton#icon:hover, QPushButton#album:hover {{ background:{c['hover']}; color:{c['text']}; }}
     QPushButton#flat:focus, QPushButton#nav:focus, QPushButton#tab:focus, QPushButton#icon:focus, QPushButton#album:focus {{ border-color:{c['accent']}; }}
     QPushButton#icon {{ padding:0; }}
+    QPushButton#icon[windowClose="true"]:hover {{ background:{'#f8cbd5' if c['bg'] == '#f3f1fc' else '#602940'}; }}
     QPushButton#round {{ background:qlineargradient(x1:0,y1:0,x2:.75,y2:1,stop:0 {blend(c['accent'], '#ffffff', .16).name()},stop:1 {c['accent']}); border:1px solid {blend(c['accent'], '#ffffff', .21).name()}; padding:0; border-radius:20px; }}
     QPushButton#round:hover, QPushButton#round:focus {{ border-color:{c['text']}; }}
     QPushButton#round:disabled {{ background:{c['raised']}; }}
@@ -298,6 +299,9 @@ LINES = {
     "lyrics": [[(5,4),(19,4),(19,17),(11,17),(7,21),(7,17),(5,17),(5,4)],[(8,8),(16,8)],[(8,12),(16,12)]],
     "plus": [[(12,5),(12,19)],[(5,12),(19,12)]],
     "close": [[(6,6),(18,18)],[(18,6),(6,18)]],
+    "minimize": [[(6,12),(18,12)]],
+    "maximize": [[(6,6),(18,6),(18,18),(6,18),(6,6)]],
+    "restore": [[(5,9),(15,9),(15,19),(5,19),(5,9)],[(9,9),(9,5),(19,5),(19,15),(15,15)]],
     "back": [[(15,5),(8,12),(15,19)]],
     "forward": [[(9,5),(16,12),(9,19)]],
     "leftpanel": [[(3,5),(21,5),(21,19),(3,19),(3,5)],[(9,5),(9,19)]],
@@ -440,6 +444,115 @@ def stack(parent=None, *, horizontal=False, margins=0, spacing=0):
     layout.setContentsMargins(*margins)
     layout.setSpacing(spacing)
     return layout
+
+
+class ResizeGrip(QWidget):
+    def __init__(self, parent, edges, cursor):
+        super().__init__(parent)
+        self.edges = edges
+        self.setCursor(cursor)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.window().windowHandle().startSystemResize(self.edges):
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+
+class WindowChrome(QWidget):
+    """App-level window controls and native drag and resize targets."""
+
+    def __init__(self, window, canvas):
+        super().__init__(canvas)
+        self.host = window
+        self.drag_start = None
+        row = stack(self, horizontal=True, margins=(0, 0, 6, 0), spacing=2)
+        row.addStretch()
+        self.minimize = window.control("Minimize window", "minimize", window.showMinimized, size=30)
+        self.maximize = window.control("Maximize window", "maximize", self.toggle_maximize, size=30)
+        self.close_button = window.control("Close window", "close", window.close, size=30)
+        self.close_button.setProperty("windowClose", True)
+        for item in (self.minimize, self.maximize, self.close_button):
+            row.addWidget(item)
+
+        edge = Qt.Edge
+        cursor = Qt.CursorShape
+        self.grips = [
+            ResizeGrip(canvas, edges, shape) for edges, shape in (
+                (edge.LeftEdge, cursor.SizeHorCursor), (edge.RightEdge, cursor.SizeHorCursor),
+                (edge.TopEdge, cursor.SizeVerCursor), (edge.BottomEdge, cursor.SizeVerCursor),
+                (edge.TopEdge | edge.LeftEdge, cursor.SizeFDiagCursor),
+                (edge.TopEdge | edge.RightEdge, cursor.SizeBDiagCursor),
+                (edge.BottomEdge | edge.LeftEdge, cursor.SizeBDiagCursor),
+                (edge.BottomEdge | edge.RightEdge, cursor.SizeFDiagCursor),
+            )
+        ]
+        canvas.installEventFilter(self)
+
+    def toggle_maximize(self):
+        if self.host.isMaximized():
+            self.host.showNormal()
+        else:
+            self.host.showMaximized()
+
+    def sync(self):
+        fullscreen = self.host.isFullScreen()
+        maximized = self.host.isMaximized()
+        self.setVisible(not fullscreen)
+        name = "Restore window" if maximized else "Maximize window"
+        self.maximize.setIcon(icon("restore" if maximized else "maximize", self.host.colors()["text"]))
+        self.maximize.setAccessibleName(name)
+        self.maximize.setToolTip(name)
+        for grip in self.grips:
+            grip.setVisible(not (fullscreen or maximized))
+        self.place_grips()
+
+    def place_grips(self):
+        width, height = self.parentWidget().size().toTuple()
+        edge, corner = 6, 13
+        areas = (
+            (0, corner, edge, height - 2 * corner), (width - edge, corner, edge, height - 2 * corner),
+            (corner, 0, width - 2 * corner, edge), (corner, height - edge, width - 2 * corner, edge),
+            (0, 0, corner, corner), (width - corner, 0, corner, corner),
+            (0, height - corner, corner, corner), (width - corner, height - corner, corner, corner),
+        )
+        for grip, area in zip(self.grips, areas):
+            grip.setGeometry(*area)
+            grip.raise_()
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.Resize:
+            self.place_grips()
+        return super().eventFilter(watched, event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.drag_start = event.globalPosition().toPoint()
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.drag_start is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            offset = event.globalPosition().toPoint() - self.drag_start
+            if offset.manhattanLength() >= QApplication.startDragDistance():
+                self.drag_start = None
+                self.host.windowHandle().startSystemMove()
+            event.accept()
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self.drag_start = None
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.drag_start = None
+            self.toggle_maximize()
+            event.accept()
+        else:
+            super().mouseDoubleClickEvent(event)
 
 
 class Artwork:

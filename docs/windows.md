@@ -4,6 +4,8 @@ Extract the portable ZIP or the smaller 7z archive and open `Sonora.exe` from th
 
 The Windows package is unsigned. It bundles the runtime and loads it from the directory containing Sonora.exe, so no separate setup for Python, Qt, or GStreamer is needed. The application is portable. By default your catalog and preferences are stored under the current user’s application data directory. Use `--data-dir` to choose another storage location.
 
+Minimize, maximize or restore, and close are in the upper-right corner of Sonora. Drag the open area beside them to move the window, double-click it to maximize or restore, or drag an outside edge to resize. The full-screen button stays at the right end of the playback controls.
+
 The Windows archive includes Python, Qt, GStreamer, and the libraries needed by their plug-ins. The Debian package declares these as system dependencies. The 7z archive uses solid compression and extracts to the same files and disk footprint as the ZIP.
 
 ## Build and verification

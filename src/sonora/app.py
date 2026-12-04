@@ -25,7 +25,7 @@ from .lyrics import load_lyrics
 from .playback import AudioEngine, PlayQueue
 from .ui import (
     AlbumGrid, Artwork, Canvas, Crossfade, ElidedLabel, GlassPanel,
-    Spectrum, THEMES, TrackModel, TransportSlider, button, chosen, icon, label,
+    Spectrum, THEMES, TrackModel, TransportSlider, WindowChrome, button, chosen, icon, label,
     register_fonts, rule, stack, stylesheet, table, theme_palette,
 )
 from .waveform import WaveformLoader
@@ -75,8 +75,14 @@ class MaintenanceThread(QThread):
 
 
 class Window(QMainWindow):
+    custom_chrome = sys.platform == "win32"
+
     def __init__(self, catalog, engine):
         super().__init__()
+        self.chrome = None
+        self.fullscreen_was_maximized = False
+        if self.custom_chrome:
+            self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
         register_fonts()
         self.db = catalog
         self.engine = engine
@@ -284,7 +290,12 @@ class Window(QMainWindow):
         player = QWidget()
         stack(player, margins=(0, 0, 0, 0)).addWidget(self.transport())
         base.addWidget(player)
+        if self.custom_chrome:
+            self.chrome = WindowChrome(self, main)
+            base.insertWidget(0, self.chrome)
         self.setCentralWidget(main)
+        if self.chrome:
+            self.chrome.sync()
         self.update_transport()
         self.update_inspector()
         if self.mode:
@@ -1061,11 +1072,12 @@ class Window(QMainWindow):
         self.volume_readout = label("", "mono")
         self.volume_readout.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         extra_row.addWidget(self.volume_readout)
-        extra_row.addWidget(self.control("Enter or leave full-screen player", "full", self.toggle_fullscreen, size=29))
         self.player_tools = extra
         self.player_extras = [extra_row.itemAt(i).widget() for i in range(1, extra_row.count())]
         self.player_more = self.control("More player controls", "more", self.player_menu)
         extra_row.addWidget(self.player_more)
+        self.fullscreen_button = self.control("Enter or leave full-screen player", "full", self.toggle_fullscreen, size=29)
+        extra_row.addWidget(self.fullscreen_button)
         self.update_transport_layout()
         return frame
 
@@ -1093,7 +1105,6 @@ class Window(QMainWindow):
         menu.addAction("Queue", lambda: self.show_inspector("Queue"))
         menu.addAction("Lyrics", lambda: self.show_inspector("Lyrics"))
         menu.addAction("Audio output", self.output_menu)
-        menu.addAction("Full screen", self.toggle_fullscreen)
         menu.addAction("Focus view", lambda: self.set_mode("Focus"))
         menu.exec(self.player_more.mapToGlobal(self.player_more.rect().bottomLeft()))
 
@@ -1628,6 +1639,8 @@ class Window(QMainWindow):
     def set_mode(self, mode):
         old = self.mode
         self.mode = mode
+        if mode == "Full screen" and old != mode:
+            self.fullscreen_was_maximized = self.isMaximized()
         if mode and not old:
             self.regular_size = self.size()
         mode_container = getattr(self, "mode_container", None)
@@ -1650,12 +1663,15 @@ class Window(QMainWindow):
             self.mode_track = QWidget()
             stack(self.mode_track, spacing=9)
             layout.addWidget(self.mode_track, 1)
-            self.centralWidget().layout().insertWidget(0, self.mode_container, 1)
+            self.centralWidget().layout().insertWidget(1 if self.chrome else 0, self.mode_container, 1)
             self.refresh_mode()
         if mode == "Full screen":
             self.showFullScreen()
         elif old == "Full screen":
-            self.showNormal()
+            if self.fullscreen_was_maximized:
+                self.showMaximized()
+            else:
+                self.showNormal()
         if mode == "Mini player":
             self.setMinimumSize(455, 195)
             self.resize(840, 240)
@@ -2574,6 +2590,11 @@ class Window(QMainWindow):
         self.update_toolbar()
         if self.mode and getattr(self, "mode_art", None):
             self.mode_art.set_square(self.mode_cover_size())
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange and getattr(self, "chrome", None):
+            self.chrome.sync()
 
     def eventFilter(self, target, event):
         if event.type() == QEvent.Type.Resize:

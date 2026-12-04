@@ -71,6 +71,7 @@ class WindowTests(unittest.TestCase):
                                     for tile, cover in grid.tiles))
                 self.assertTrue(window.player_more.isVisible())
                 self.assertTrue(window.volume_bar.isVisible())
+                self.assertTrue(window.fullscreen_button.isVisible())
                 window.show_inspector("Queue")
                 self.assertTrue(window.inspector.isVisible())
                 self.assertFalse(window.center.isVisible())
@@ -82,6 +83,39 @@ class WindowTests(unittest.TestCase):
                 window.navigate("Home")
                 self.assertTrue(window.center.isVisible())
                 self.assertFalse(window.rail.isVisible())
+            finally:
+                window.close()
+
+    def test_window_controls_and_fullscreen_restore(self):
+        class FramelessWindow(Window):
+            custom_chrome = True
+
+        with tempfile.TemporaryDirectory() as temp:
+            Gst.init(None)
+            window = FramelessWindow(Catalog(temp), AudioEngine(Gst.ElementFactory.make("fakesink")))
+            try:
+                window.show()
+                self.assertTrue(window.windowFlags() & Qt.WindowType.FramelessWindowHint)
+                self.assertTrue(window.chrome.close_button.isVisible())
+                self.assertTrue(all(grip.isVisible() for grip in window.chrome.grips))
+                QTest.mouseClick(window.chrome.minimize, Qt.MouseButton.LeftButton)
+                self.assertTrue(window.isMinimized())
+                window.showNormal()
+                QTest.mouseClick(window.chrome.maximize, Qt.MouseButton.LeftButton)
+                self.assertTrue(window.isMaximized())
+                self.assertEqual(window.chrome.maximize.accessibleName(), "Restore window")
+                self.assertTrue(all(not grip.isVisible() for grip in window.chrome.grips))
+                QTest.mouseClick(window.fullscreen_button, Qt.MouseButton.LeftButton)
+                self.assertTrue(window.isFullScreen())
+                self.assertFalse(window.chrome.isVisible())
+                self.assertTrue(window.fullscreen_button.isVisible())
+                QTest.mouseClick(window.fullscreen_button, Qt.MouseButton.LeftButton)
+                self.assertTrue(window.isMaximized())
+                QTest.mouseDClick(window.chrome, Qt.MouseButton.LeftButton, pos=QPoint(40, 15))
+                self.assertFalse(window.isMaximized())
+                self.assertTrue(all(grip.isVisible() for grip in window.chrome.grips))
+                QTest.mouseClick(window.chrome.close_button, Qt.MouseButton.LeftButton)
+                self.assertTrue(window.closed)
             finally:
                 window.close()
 
