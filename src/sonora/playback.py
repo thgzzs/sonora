@@ -250,23 +250,40 @@ class AudioEngine:
         return Gst.PadProbeReturn.OK
 
     def signal_format(self):
-        sinks = self.pipeline.iterate_sinks()
-        for _ in range(8):
+        configured = self.pipeline.get_property("audio-sink")
+        if configured:
+            caps = self.sink_audio_caps(configured)
+            if caps:
+                return self.describe_audio(caps)
+        sinks = self.pipeline.iterate_recurse()
+        for _ in range(64):
             result, sink = sinks.next()
             if result == Gst.IteratorResult.RESYNC:
                 sinks.resync()
                 continue
             if result != Gst.IteratorResult.OK:
                 break
-            pad = sink.get_static_pad("sink")
-            caps = pad.get_current_caps() if pad else None
-            if caps and caps.get_size():
-                fields = caps.get_structure(0)
-                if fields.get_name().startswith("audio/x-raw"):
-                    return " · ".join(str(fields.get_value(key)) + suffix for key, suffix in (
-                        ("format", ""), ("rate", " Hz"), ("channels", " ch"),
-                    ) if fields.has_field(key))
+            factory = sink.get_factory()
+            if factory and "Sink" in (factory.get_metadata("klass") or "").split("/"):
+                caps = self.sink_audio_caps(sink)
+                if caps:
+                    return self.describe_audio(caps)
         return ""
+
+    @staticmethod
+    def sink_audio_caps(sink):
+        pad = sink.get_static_pad("sink")
+        caps = pad.get_current_caps() if pad else None
+        if caps and caps.get_size() and caps.get_structure(0).get_name() == "audio/x-raw":
+            return caps
+        return None
+
+    @staticmethod
+    def describe_audio(caps):
+        fields = caps.get_structure(0)
+        return " · ".join(str(fields.get_value(key)) + suffix for key, suffix in (
+            ("format", ""), ("rate", " Hz"), ("channels", " ch"),
+        ) if fields.has_field(key))
 
 
 class PlayQueue:

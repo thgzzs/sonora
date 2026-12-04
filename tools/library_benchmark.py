@@ -1,0 +1,107 @@
+"""Measure large-library scrolling, real-file rescans and clocked desktop playback on Linux."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import statistics
+import tempfile
+import time
+from pathlib import Path
+
+from PySide6.QtWidgets import QApplication
+
+from benchmark import rss, search
+from sonora import playback
+from sonora.app import Window
+from sonora.library import Catalog, scan
+from sonora.playback import AudioEngine, Gst
+
+
+def timing(samples):
+    return {"p50_ms": round(statistics.median(samples), 2),
+            "p95_ms": round(statistics.quantiles(samples, n=20, method="inclusive")[18], 2)}
+
+
+def scroll(window, app):
+    window.navigate("Songs")
+    app.processEvents()
+    table = window.active_table
+    bar = table.verticalScrollBar()
+    durations = []
+    for index in range(1, 41):
+        start = time.perf_counter()
+        bar.setValue(bar.maximum() * ((index * 7) % 41) // 40)
+        app.processEvents()
+        table.viewport().grab()
+        durations.append((time.perf_counter() - start) * 1000)
+    return timing(durations)
+
+
+def observe(app, seconds, window):
+    start_cpu = time.process_time()
+    end = time.monotonic() + seconds
+    memory = []
+    last = 0
+    wraps = 0
+    while time.monotonic() < end:
+        app.processEvents()
+        memory.append(rss(os.getpid()))
+        wraps += window.position + 500 < last and window.is_playing
+        last = window.position
+        time.sleep(.05)
+    return {"cpu_ms": round((time.process_time() - start_cpu) * 1000, 1),
+            "median_mib": round(statistics.median(memory), 1), "track_restarts": wraps, "seconds": seconds}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("fixture", type=Path)
+    parser.add_argument("--rows", type=int, default=100_000)
+    parser.add_argument("--files", type=int, default=500)
+    parser.add_argument("--play-seconds", type=int, default=32)
+    args = parser.parse_args()
+    fixture = args.fixture.resolve(strict=True)
+    app = QApplication([])
+    app.setStyle("Fusion")
+    Gst.init(None)
+    with tempfile.TemporaryDirectory(prefix="sonora-bench-") as name:
+        root = Path(name)
+        results = {"search": search(root / "synthetic", args.rows)}
+        catalog = Catalog(root / "synthetic")
+        widget = Window(catalog, AudioEngine(Gst.ElementFactory.make("fakesink")))
+        widget.resize(1280, 800)
+        widget.show()
+        results["scroll_redraw"] = scroll(widget, app)
+        storage = root / "music"
+        storage.mkdir()
+        for index in range(args.files):
+            shutil.copyfile(fixture, storage / f"song{index:05d}{fixture.suffix}")
+        music = Catalog(root / "real_files")
+        for name in ("import", "rescan"):
+            start = time.perf_counter()
+            counts = scan(music, [str(storage)], playback, lambda *_: None, lambda: False)[:3]
+            elapsed = time.perf_counter() - start
+            assert not counts[2] and counts[0] + counts[1] == args.files
+            results[name] = {"files": args.files, "seconds": round(elapsed, 3),
+                             "files_per_second": round(args.files / elapsed, 1)}
+        widget.close()
+        app.processEvents()
+        sink = Gst.ElementFactory.make("fakesink")
+        sink.set_property("sync", True)
+        widget = Window(music, AudioEngine(sink))
+        widget.resize(1280, 800)
+        widget.show()
+        results["idle"] = observe(app, 5, widget)
+        widget.play_collection([track.id for track in music.tracks(limit=2)])
+        widget.queue.repeat = 1
+        widget.prepare_following()
+        results["playback"] = observe(app, args.play_seconds, widget)
+        assert widget.is_playing, widget.notice
+        widget.close()
+    print(json.dumps(results, indent=2))
+
+
+if __name__ == "__main__":
+    main()

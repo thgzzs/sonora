@@ -275,9 +275,8 @@ class Catalog:
     def initialize(self):
         with closing(self.connect()) as db:
             db.execute("PRAGMA journal_mode=WAL")
-            db.executescript(SCHEMA)
             with db:
-                db.execute("BEGIN IMMEDIATE")
+                db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
                 for table, columns in {
                     "tracks": {"rating": "INTEGER NOT NULL DEFAULT 0 CHECK(rating BETWEEN 0 AND 5)",
                                "custom_artwork": "TEXT NOT NULL DEFAULT ''", "content_hash": "TEXT NOT NULL DEFAULT ''",
@@ -296,13 +295,21 @@ class Catalog:
                 db.execute("CREATE INDEX IF NOT EXISTS by_known_hash_size ON tracks(size) WHERE content_hash<>''")
                 db.execute("CREATE INDEX IF NOT EXISTS by_cue ON tracks(cue_path,number) WHERE cue_path<>''")
             try:
+                db.execute("BEGIN IMMEDIATE")
                 before = db.execute("SELECT 1 FROM sqlite_master WHERE name='track_search'").fetchone()
-                db.executescript(SEARCH_SCHEMA)
+                # executescript would commit any active transaction before executing its SQL.
+                statement = ""
+                for line in SEARCH_SCHEMA.splitlines(keepends=True):
+                    statement += line
+                    if sqlite3.complete_statement(statement):
+                        db.execute(statement)
+                        statement = ""
                 if before is None:
                     db.execute("INSERT INTO track_search(track_search) VALUES ('rebuild')")
                 db.commit()
                 self.fts = True
             except sqlite3.OperationalError as exc:
+                db.rollback()
                 if "no such module" not in str(exc) and "no such tokenizer" not in str(exc):
                     raise
                 self.fts = False
@@ -323,6 +330,14 @@ class Catalog:
     def track(self, key):
         row = self.query(f"SELECT {TRACK_COLUMNS} FROM tracks t WHERE t.id=?", (key,))
         return Track(*row[0]) if row else None
+
+    def file_track_ids(self, path):
+        if Path(path).suffix.casefold() == ".cue":
+            rows = self.query("SELECT id FROM tracks WHERE cue_path=? AND cue_path<>'' AND missing=0 ORDER BY number,id",
+                              (path,))
+        else:
+            rows = self.query("SELECT id FROM tracks WHERE path=? AND missing=0", (path,))
+        return [key for (key,) in rows]
 
     def track_map(self, keys):
         if not keys:

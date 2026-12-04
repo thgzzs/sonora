@@ -1,4 +1,5 @@
 """CUE indexing and actual bounded PCM playback."""
+import shutil
 import struct
 import tempfile
 import time
@@ -53,6 +54,7 @@ FILE "Album.wav" WAVE
         first, second = tracks
         self.assertEqual((first.segment_end, second.segment_start), (266666666, 266666666))
         self.assertEqual(db.tracks(playlist=playlist), tracks)
+        self.assertEqual(db.file_track_ids(str(self.cue)), [track.id for track in tracks])
         scan(db, [str(self.root)], playback, lambda *_: None, lambda: False)
         self.assertEqual(db.tracks(playlist=playlist), tracks)
 
@@ -97,3 +99,18 @@ FILE "Album.wav" WAVE
         self.cue.write_text(sheet.replace("Other.wav", "../outside.wav"), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "stay within"):
             read_cue(self.cue)
+
+    def test_relink_sheet_and_source_from_another_location(self):
+        original, replacement = self.root / "Old", self.root / "New"
+        original.mkdir()
+        self.cue.rename(original / self.cue.name)
+        self.audio.rename(original / self.audio.name)
+        db = Catalog(self.root / "database")
+        db.write("INSERT INTO roots VALUES (?)", (str(original),))
+        scan(db, [str(original)], playback, lambda *_: None, lambda: False)
+        ids = db.file_track_ids(str(original / self.cue.name))
+        shutil.copytree(original, replacement)
+        shutil.rmtree(original)
+        self.assertEqual(db.remap_root(original, replacement, lambda: False), (3, 0, False))
+        self.assertEqual(db.file_track_ids(str(replacement / self.cue.name)), ids)
+        self.assertEqual(db.query("SELECT path FROM roots"), [(str(replacement),)])

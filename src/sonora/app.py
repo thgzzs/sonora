@@ -2193,9 +2193,7 @@ class Window(QMainWindow):
         def finish():
             ids = []
             for filename in files:
-                match = self.db.query("SELECT id FROM tracks WHERE path=? AND missing=0", (filename,))
-                if match:
-                    ids.append(match[0][0])
+                ids.extend(self.db.file_track_ids(filename))
             if ids:
                 pid = self.db.write("INSERT INTO playlists(name) VALUES (?)", (Path(path).stem,))
                 self.db.playlist_add(pid, ids)
@@ -2218,7 +2216,8 @@ class Window(QMainWindow):
             content = ["#EXTM3U"] + [Path(track.path).as_uri() for track in tracks]
         try:
             export.write_text("\n".join(content) + "\n", encoding="utf-8")
-            self.notify(f"Playlist exported to {export.name}.")
+            cue_notice = " CUE entries reference their source files." if any(track.cue_path for track in tracks) else ""
+            self.notify(f"Playlist exported to {export.name}.{cue_notice}")
         except OSError as error:
             self.notify(str(error))
 
@@ -2996,10 +2995,7 @@ def main(argv=None):
             file_ids = []
             for path in paths:
                 if path.is_file():
-                    result = window.db.query("""SELECT id FROM tracks WHERE (path=? OR cue_path=?) AND missing=0
-                                              ORDER BY number,id""", (str(path), str(path)))
-                    if result:
-                        file_ids.append(result[0][0])
+                    file_ids.extend(window.db.file_track_ids(str(path)))
             if file_ids:
                 window.play_collection(file_ids)
 

@@ -169,6 +169,7 @@ class PlaybackTests(unittest.TestCase):
         engine, _ = self.make_engine()
         self.assertTrue(engine.load(self.file, playing=False, offset=110))
         self.until(engine, lambda _events: 95 <= engine.position() < 170 and engine.pending_seek is None)
+        self.until(engine, lambda _events: "96000 Hz" in engine.signal_format())
         self.assertTrue(engine.seek(50))
         self.until(engine, lambda _events: 45 <= engine.position() < 80)
         engine.set_playing(True)
