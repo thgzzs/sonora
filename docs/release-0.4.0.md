@@ -12,6 +12,6 @@
 
 ## Packages
 
-The portable Windows x64 ZIP includes Sonora.exe and the required runtime. Extract the archive before launching the executable. The release also includes a Debian package, a Python wheel and a source archive. The Windows executable is unsigned.
+The portable Windows x64 ZIP and the smaller 7z archive both include Sonora.exe and the same runtime. Extract either archive before launching the executable. The release also includes a Debian package, a Python wheel and a source archive. The Windows executable is unsigned.
 
 Release CI checks native Windows launch, FLAC playback and waveform analysis, and runs the Linux test suite. Physical audio output and exclusive or bit-perfect modes remain outside these checks.

@@ -10,7 +10,7 @@ Sonora is a native desktop player for a local music collection. It uses Qt 6 for
 
 ## Run on Windows x64
 
-Download the Windows x64 ZIP from the [latest release](https://github.com/thgzzs/sonora/releases/latest), extract it, and open `Sonora/Sonora.exe`. Leave the `runtime` folder next to it. The build bundles Python, Qt, and GStreamer. See [Windows packaging](docs/windows.md) for the build and smoke-test details.
+Download the Windows x64 ZIP or the smaller 7z archive from the [latest release](https://github.com/thgzzs/sonora/releases/latest). Extract it and open `Sonora/Sonora.exe`. Leave the `runtime` folder next to it. Both downloads contain the same bundled Python, Qt, and GStreamer runtime. See [Windows packaging](docs/windows.md) for extraction and build details.
 
 ## Install on Debian 13
 
