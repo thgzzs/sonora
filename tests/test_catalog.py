@@ -145,3 +145,19 @@ class QueueTests(unittest.TestCase):
     def test_clock(self):
         self.assertEqual(clock(-1), "0:00")
         self.assertEqual(clock(3698001), "1:01:38")
+
+    def test_shuffle_repeat_and_manual_skip_after_restore(self):
+        queue = PlayQueue()
+        queue.start([1, 2, 3, 4])
+        queue.shuffle(True)
+        self.assertCountEqual(queue.upcoming, [2, 3, 4])
+        queue.repeat = 2
+        restored = PlayQueue(queue.dump())
+        self.assertEqual(restored.upcoming, queue.upcoming)
+        self.assertTrue(restored.shuffled)
+        self.assertEqual(restored.advance(), 1)
+        first = queue.upcoming[0]
+        self.assertEqual(restored.advance(automatic=False), first)
+        self.assertEqual(restored.advance(), first)
+        restored.shuffle(False)
+        self.assertEqual(restored.upcoming, sorted(set([2, 3, 4]) - {first}))

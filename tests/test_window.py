@@ -116,6 +116,12 @@ class WindowTests(unittest.TestCase):
                 QTest.mouseDClick(window.chrome, Qt.MouseButton.LeftButton, pos=QPoint(40, 15))
                 self.assertFalse(window.isMaximized())
                 self.assertTrue(all(grip.isVisible() for grip in window.chrome.grips))
+                window.set_mode("Mini player")
+                self.wait_for(window.mode_container.isVisible)
+                self.assertFalse(window.split.isVisible())
+                self.assertTrue(window.play_button.isVisible())
+                window.set_mode("")
+                self.assertTrue(window.split.isVisible())
                 QTest.mouseClick(window.chrome.close_button, Qt.MouseButton.LeftButton)
                 self.assertTrue(window.closed)
             finally:

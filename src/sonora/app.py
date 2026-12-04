@@ -2458,7 +2458,8 @@ class Window(QMainWindow):
     def scan_album_gain(self, track):
         album = track.album, track.album_artist or track.artist
         if track.cue_path:
-            unavailable = self.db.query("SELECT 1 FROM tracks WHERE cue_path=? AND missing<>0 LIMIT 1", (track.cue_path,))
+            unavailable = self.db.query("SELECT 1 FROM tracks WHERE cue_path=? AND cue_path<>'' AND missing<>0 LIMIT 1",
+                                        (track.cue_path,))
             keys = self.db.file_track_ids(track.cue_path)
             found = self.db.track_map(keys)
             tracks = [found[key] for key in keys if key in found]

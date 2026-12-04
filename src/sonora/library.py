@@ -644,7 +644,10 @@ class Catalog:
         if self.query("SELECT 1 FROM tracks WHERE path=?", (str(target),)):
             raise ValueError("This path already has a library entry. Both entries were kept.")
         before = fingerprint(target)
-        digest, = self.query("SELECT content_hash FROM tracks WHERE id=?", (key,))[0]
+        known = self.query("SELECT content_hash FROM tracks WHERE id=?", (key,))
+        if not known:
+            raise ValueError("The library entry changed during review. Open a new preview.")
+        digest, = known[0]
         if digest and file_digest(target, target.stat(), stopped) != digest:
             if stopped():
                 return None
@@ -665,10 +668,11 @@ class Catalog:
 
     def apply_relink(self, preview):
         track, target = preview.track, preview.target
+        if path_status(Path(track.path)) == AVAILABLE or fingerprint(target) != preview.snapshot:
+            raise ValueError("The file changed during review. Open a new preview.")
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            if (path_status(Path(track.path)) == AVAILABLE or fingerprint(target) != preview.snapshot
-                    or db.execute("SELECT 1 FROM tracks WHERE path=?", (str(target),)).fetchone()):
+            if db.execute("SELECT 1 FROM tracks WHERE path=?", (str(target),)).fetchone():
                 raise ValueError("The file or library changed during review. Open a new preview.")
             device, inode, size, mtime, _ = preview.snapshot
             identity = f"{device:x}:{inode:x}" if inode else ""

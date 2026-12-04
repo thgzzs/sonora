@@ -137,13 +137,12 @@ class PlaybackTests(unittest.TestCase):
         """Measure actual decoded frames and markers near both ends of an odd-length source."""
         frames = 23_457
         original = self.root / "markers.wav"
+        reference = b"".join(struct.pack("<h", round(18000 * math.sin(i * .071)))
+                             if 40 < i < 450 or frames - 480 < i < frames - 40 else b"\0\0"
+                             for i in range(frames))
         with wave.open(str(original), "wb") as audio:
             audio.setparams((1, 2, 48_000, 0, "NONE", ""))
-            audio.writeframes(b"".join(
-                struct.pack("<h", round(18000 * math.sin(i * .071)))
-                if 40 < i < 450 or frames - 480 < i < frames - 40 else b"\0\0"
-                for i in range(frames)
-            ))
+            audio.writeframes(reference)
         cases = (("mp3-ffmpeg", "mp3", "libmp3lame", ("-q:a", "2")),
                  ("mp3-lame", "mp3", "libmp3lame", ("-q:a", "2")),
                  ("m4a", "m4a", "aac", ("-b:a", "192k")), ("opus", "opus", "libopus", ("-b:a", "128k")))
@@ -174,9 +173,14 @@ class PlaybackTests(unittest.TestCase):
                     return Gst.FlowReturn.OK
 
                 sink.connect("new-sample", capture)
-                self.assertTrue(engine.load(target))
-                self.until(engine, lambda events: ("ended", None) in events)
+                following = original if extension == "opus" else None
+                self.assertTrue(engine.load(target, following=following))
+                events = self.until(engine, lambda events: ("ended", None) in events)
                 pcm = b"".join(chunks)
+                if following:
+                    self.assertEqual(events.count(("advance", following.as_uri())), 1)
+                    self.assertEqual(pcm[len(reference):], reference)
+                    pcm = pcm[:len(reference)]
                 audible = [i for i, (value,) in enumerate(struct.iter_unpack("<h", pcm)) if abs(value) > 3000]
                 self.assertTrue(audible)
                 actual = len(pcm) // 2
@@ -357,6 +361,13 @@ class PlaybackTests(unittest.TestCase):
             run = lambda: scan(db, [str(original)], playback, lambda *_: None, lambda: False)
             run()
             track = db.tracks()[0]
+            db.rate(track.id, 4)
+            db.mark_played(track.id)
+            db.write("UPDATE tracks SET custom_artwork='stored-cover' WHERE id=?", (track.id,))
+            playlist = db.write("INSERT INTO playlists(name) VALUES ('Removable collection')")
+            db.playlist_add(playlist, [track.id])
+            session = {"current": track.id, "offset": 500, "upcoming": [track.id]}
+            db.configure("session", session)
             target = root / "Replacement"
             # A byte-for-byte copy can have another filesystem identity.
             shutil.copytree(original, target)
@@ -365,7 +376,16 @@ class PlaybackTests(unittest.TestCase):
             run()
             self.assertEqual(db.track(track.id).missing, OFFLINE)
             self.assertEqual(db.tracks(view="Missing")[0].id, track.id)
+            shutil.copytree(target, original)
+            run()
+            self.assertEqual(db.track(track.id).missing, 0)
+            shutil.rmtree(original)
+            run()
             self.assertEqual(db.remap_root(original, target, lambda: True), (0, 0, True))
             self.assertEqual(db.remap_root(original, target, lambda: False), (1, 0, False))
-            self.assertEqual(Path(db.track(track.id).path), target / source.name)
+            restored = db.track(track.id)
+            self.assertEqual(Path(restored.path), target / source.name)
+            self.assertEqual((restored.rating, restored.plays, restored.artwork), (4, 1, "stored-cover"))
+            self.assertEqual(db.tracks(playlist=playlist, ids=True), [track.id])
+            self.assertEqual(db.setting("session"), session)
             self.assertEqual(db.query("SELECT path FROM roots"), [(str(target),)])
