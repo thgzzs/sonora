@@ -52,3 +52,43 @@ QT_QPA_PLATFORM=offscreen PYTHONPATH="$checkout/src" .venv/bin/python tools/benc
 QT_QPA_PLATFORM=offscreen PYTHONPATH="$checkout/src" .venv/bin/python tools/library_benchmark.py \
   "/tmp/sonora-fixtures/After the Rain/01 Silver Distance.flac" --rows 100000 --files 1000 --play-seconds 32
 ```
+
+## Mixed-format continuation
+
+The before revision was the draft at `42725a0`. The same AMD EPYC 9V45 sandbox ran Debian 13, Python 3.13.5, PySide6 6.12.1 and GStreamer 1.26.2. The harness used 100,000 generated catalog rows and imported 1,000 files copied from seven recordings in six formats. Each playback run looped the seven originals for 180 seconds through a clocked software sink with Qt offscreen. The startup harness sampled fresh processes on a warm cache. Each startup value below is the range of two seven-launch medians.
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| Startup to first paint | 232.6–247.8 ms | 177.1–206.3 ms |
+| Initial desktop RSS | 82.8 MiB | 83.7 MiB |
+| Indexed search at 100,000 rows, p50 / p95 | 0.42 / 0.62 ms | 0.38 / 0.58 ms |
+| Viewport redraw at 100,000 rows, p50 / p95 | 7.89 / 10.91 ms | 7.63 / 10.45 ms |
+| Import of 1,000 mixed-format files | 1.608 s | 1.585 s |
+| Unchanged-file rescan | 18 ms | 16 ms |
+| Five-second idle, CPU time / median RSS | 145.9 ms / 113.7 MiB | 37.5 ms / 114.4 MiB |
+| 180-second playback, CPU time / median RSS | 11,467.7 ms / 124.1 MiB | 11,142.3 ms / 124.2 MiB |
+| Track changes | 20 | 20 |
+| Longest observed wait for UI position or track change | 69 ms | 110 ms |
+
+A second candidate sample measured redraw p95 at 11.70 ms. Startup and five-second idle also varied across runs. The measurements do not establish a sustained speedup. RSS rose slightly, and both runs completed the same number of track changes. The reported wait is sampled UI progress and does not measure silent samples or audio underruns. Native cold startup and a real collection with at least 100,000 tracks and artwork remain unmeasured.
+
+Pass each recording after the first with `--also`. For example, use two FLAC recordings from `tools/fixtures.py` and one each of MP3 (44.1 kHz VBR), Opus (48 kHz), AAC/M4A (48 kHz), Vorbis (44.1 kHz) and AIFF (96 kHz 24-bit).
+
+```sh
+QT_QPA_PLATFORM=offscreen PYTHONPATH="$checkout/src" .venv/bin/python tools/library_benchmark.py \
+  first.flac --also second.flac --also clip.mp3 --also clip.opus --also clip.m4a \
+  --also clip.ogg --also clip.aiff --rows 100000 --files 1000 --play-seconds 180
+```
+
+## Encoder delay and padding
+
+The decoder check generates a 23,457-frame, 48 kHz mono reference with an audible marker at each end. It measures decoded PCM at the software sink. The MP3 cases use the same Xing delay/padding fields with the original FFmpeg identifier and with a LAME identifier substituted in the test fixture. The Opus handoff also checks exact bytes for the following WAV.
+
+| Fixture | Linux GStreamer 1.26.2 | Packaged Windows GStreamer 1.28.9 |
+| --- | --- | --- |
+| VBR MP3, LAME identifier | 23,457 frames, both markers aligned | 23,457 frames, both markers aligned |
+| VBR MP3, FFmpeg identifier | 25,344 frames, leading marker at frame 1,146 | 25,344 frames, leading marker at frame 1,146 |
+| AAC in M4A | 22,528 frames, opening marker missing | 23,458 frames, both markers aligned |
+| Opus | 23,457 frames, both markers aligned | 23,457 frames, both markers aligned |
+
+The packaged Windows command runs against the bundled plug-ins. Codec expectations apply to these fixtures and backends. Gapless CUE wall-clock timing, additional encoder variants, and physical-output continuity require separate measurements.

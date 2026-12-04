@@ -41,34 +41,52 @@ def scroll(window, app):
 
 def observe(app, seconds, window):
     start_cpu = time.process_time()
-    end = time.monotonic() + seconds
+    last_progress = time.monotonic()
+    end = last_progress + seconds
     memory = []
     last = 0
     wraps = 0
+    transitions = 0
+    longest_stall = 0
+    previous_track = window.current.id if window.current else None
     while time.monotonic() < end:
         app.processEvents()
         memory.append(rss(os.getpid()))
         wraps += window.position + 500 < last and window.is_playing
+        track = window.current.id if window.current else None
+        now = time.monotonic()
+        if track != previous_track:
+            transitions += 1
+        if window.position != last or track != previous_track:
+            last_progress = now
+        elif track is not None:
+            longest_stall = max(longest_stall, now - last_progress)
+        previous_track = track
         last = window.position
         time.sleep(.05)
     return {"cpu_ms": round((time.process_time() - start_cpu) * 1000, 1),
-            "median_mib": round(statistics.median(memory), 1), "track_restarts": wraps, "seconds": seconds}
+            "median_mib": round(statistics.median(memory), 1), "track_restarts": wraps,
+            "track_changes": transitions, "max_no_progress_ms": round(longest_stall * 1000), "seconds": seconds}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixture", type=Path)
+    parser.add_argument("--also", action="append", type=Path, default=[], help="Add another audio fixture to the corpus")
     parser.add_argument("--rows", type=int, default=100_000)
     parser.add_argument("--files", type=int, default=500)
     parser.add_argument("--play-seconds", type=int, default=32)
     args = parser.parse_args()
-    fixture = args.fixture.resolve(strict=True)
+    sources = [source.resolve(strict=True) for source in [args.fixture, *args.also]]
+    if args.files < max(2, len(sources)) or args.play_seconds < 1:
+        parser.error("Supply at least two files, at least one copy per fixture and a positive playback duration.")
     app = QApplication([])
     app.setStyle("Fusion")
     Gst.init(None)
     with tempfile.TemporaryDirectory(prefix="sonora-bench-") as name:
         root = Path(name)
-        results = {"search": search(root / "synthetic", args.rows)}
+        results = {"search": search(root / "synthetic", args.rows),
+                   "media": {"fixtures": len(sources), "extensions": sorted({source.suffix for source in sources})}}
         catalog = Catalog(root / "synthetic")
         widget = Window(catalog, AudioEngine(Gst.ElementFactory.make("fakesink")))
         widget.resize(1280, 800)
@@ -76,8 +94,13 @@ def main():
         results["scroll_redraw"] = scroll(widget, app)
         storage = root / "music"
         storage.mkdir()
+        sample_paths = []
         for index in range(args.files):
-            shutil.copyfile(fixture, storage / f"song{index:05d}{fixture.suffix}")
+            source = sources[index % len(sources)]
+            destination = storage / f"song{index:05d}{source.suffix}"
+            shutil.copyfile(source, destination)
+            if index < max(2, len(sources)):
+                sample_paths.append(destination)
         music = Catalog(root / "real_files")
         for name in ("import", "rescan"):
             start = time.perf_counter()
@@ -94,7 +117,7 @@ def main():
         widget.resize(1280, 800)
         widget.show()
         results["idle"] = observe(app, 5, widget)
-        widget.play_collection([track.id for track in music.tracks(limit=2)])
+        widget.play_collection([music.file_track_ids(str(path))[0] for path in sample_paths])
         widget.queue.repeat = 1
         widget.prepare_following()
         results["playback"] = observe(app, args.play_seconds, widget)
