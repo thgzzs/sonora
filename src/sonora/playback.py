@@ -84,6 +84,17 @@ class AudioEngine:
         if self.pending_seek is None:
             self.pipeline.set_state(self.wanted)
 
+    def continue_segment(self, start, end):
+        """After EOS, reuse the decoder for the next adjacent segment of this stream."""
+        if self.wanted != Gst.State.PLAYING or not self.segment_end or self.segment_end != start:
+            return False
+        previous = self.segment_start, self.segment_end
+        self.segment_start, self.segment_end = start, end
+        if self.seek(0):
+            return True
+        self.segment_start, self.segment_end = previous
+        return False
+
     def seek(self, milliseconds):
         if self.pending_seek is not None:
             self.pending_seek = max(0, int(milliseconds))

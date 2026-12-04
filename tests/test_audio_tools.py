@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from mutagen.flac import FLAC
+from mutagen.oggvorbis import OggVorbis
 
 from sonora import playback
 from sonora.library import Catalog, scan
@@ -67,3 +68,20 @@ class AudioToolsTests(unittest.TestCase):
         self.assertAlmostEqual(first[3], first[1], delta=.001)
         self.assertEqual(analyze(catalog, tracks, True, lambda: False, lambda *_: None), (0, 2, [], False))
         self.assertNotIn("replaygain_track_gain", FLAC(self.first))
+
+    def test_vorbis_replaygain_preserves_audio_and_other_tags(self):
+        target = self.root / "ReplayGain.ogg"
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(self.first), "-c:a", "libvorbis", str(target)], check=True)
+        media = OggVorbis(target)
+        media["comment"] = ["Keep this editorial note"]
+        media.save()
+        decode = ["ffmpeg", "-v", "error", "-i", str(target), "-f", "s16le", "-"]
+        pcm = subprocess.check_output(decode)
+        changes = {"replaygain_track_gain": ("-5.00 dB",), "replaygain_track_peak": ("0.6",)}
+        edits, errors, canceled = prepare_tags([str(target)], changes, lambda: False, lambda *_: None)
+        self.assertEqual((len(edits), errors, canceled), (1, [], False))
+        self.assertNotIn("replaygain_track_gain", OggVorbis(target))
+        self.assertEqual(apply_tags(edits, lambda: False, lambda *_: None), ([str(target)], [], False))
+        self.assertEqual(OggVorbis(target)["replaygain_track_gain"], ["-5.00 dB"])
+        self.assertEqual(OggVorbis(target)["comment"], ["Keep this editorial note"])
+        self.assertEqual(subprocess.check_output(decode), pcm)

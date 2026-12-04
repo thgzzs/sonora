@@ -17,6 +17,7 @@ from pathlib import Path
 import mutagen
 
 from .cue import read_cue
+from .tags import fingerprint
 
 AUDIO = frozenset(".flac .wav .wave .alac .aiff .aif .aifc .ape .wv .mp3 .mp2 .m4a .m4b .mp4 .aac .ogg .oga .opus .wma .mka .mpc .dsf".split())
 PAGE = 200
@@ -60,6 +61,17 @@ class Track:
     @property
     def record(self):
         return self.album or "Unknown album"
+
+
+@dataclass(frozen=True, slots=True)
+class RelinkPreview:
+    track: Track
+    target: Path
+    snapshot: tuple
+    title: str
+    artist: str
+    duration: int
+    matched_hash: bool
 
 
 def clock(milliseconds):
@@ -622,6 +634,52 @@ class Catalog:
                         db.execute("DELETE FROM roots WHERE path=?", (str(original),))
         return changed, skipped, stopped()
 
+    def prepare_relink(self, key, replacement, gst, stopped):
+        track = self.track(key)
+        if not track or not track.missing or track.cue_path or path_status(Path(track.path)) == AVAILABLE:
+            raise ValueError("Select an unavailable file track. Use folder relinking for CUE albums.")
+        target = Path(replacement).resolve(strict=True)
+        if target.suffix.lower() not in AUDIO or path_status(target) != AVAILABLE:
+            raise ValueError("Choose a readable local audio file.")
+        if self.query("SELECT 1 FROM tracks WHERE path=?", (str(target),)):
+            raise ValueError("This path already has a library entry. Both entries were kept.")
+        before = fingerprint(target)
+        digest, = self.query("SELECT content_hash FROM tracks WHERE id=?", (key,))[0]
+        if digest and file_digest(target, target.stat(), stopped) != digest:
+            if stopped():
+                return None
+            raise ValueError("The replacement does not match the previously verified file contents.")
+        gst.Gst.init(None)
+        try:
+            values = track_values(target, gst.GstPbutils.Discoverer.new(5 * gst.Gst.SECOND), self.artwork)
+        except gst.GLib.Error as exc:
+            raise ValueError(exc.message) from exc
+        if stopped():
+            return None
+        if before != fingerprint(target):
+            raise ValueError("The replacement changed during review. Open a new preview.")
+        if (track.rate, track.channels, track.codec) != (values["rate"], values["channels"], values["codec"]) or (
+                not track.duration or abs(track.duration - values["duration"]) > 50):
+            raise ValueError("The replacement's codec, sample rate, channels, or duration differ from the original.")
+        return RelinkPreview(track, target, before, values["title"], values["artist"], values["duration"], bool(digest))
+
+    def apply_relink(self, preview):
+        track, target = preview.track, preview.target
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if (path_status(Path(track.path)) == AVAILABLE or fingerprint(target) != preview.snapshot
+                    or db.execute("SELECT 1 FROM tracks WHERE path=?", (str(target),)).fetchone()):
+                raise ValueError("The file or library changed during review. Open a new preview.")
+            device, inode, size, mtime, _ = preview.snapshot
+            identity = f"{device:x}:{inode:x}" if inode else ""
+            updated = db.execute("""UPDATE tracks SET path=?,file_key=?,size=?,mtime=?,missing=0
+                WHERE id=? AND path=? AND missing<>0 AND cue_path=''""",
+                (str(target), identity, size, mtime, track.id, track.path))
+            if not updated.rowcount:
+                raise ValueError("The library entry changed during review. Open a new preview.")
+            if not preview.matched_hash:
+                db.execute("DELETE FROM replaygain WHERE track=?", (track.id,))
+
     def prune_artwork(self, stopped):
         referenced = {key for (key,) in self.query("""SELECT artwork FROM tracks WHERE artwork<>''
             UNION SELECT custom_artwork FROM tracks WHERE custom_artwork<>''
@@ -707,6 +765,8 @@ def moved_track(db, path, info, identity, stopped):
         if same_file:
             if len(same_file) == 1 and path_status(Path(same_file[0][1])) != AVAILABLE:
                 return same_file[0]
+            if sum(path_status(Path(name)) != AVAILABLE for _, name in same_file) > 1:
+                return ()
             return None
     known = db.execute("""SELECT id,path,content_hash FROM tracks
         WHERE size=? AND content_hash<>'' LIMIT 33""", (info.st_size,)).fetchall()
@@ -717,7 +777,7 @@ def moved_track(db, path, info, identity, stopped):
         return None
     digest = file_digest(path, info, stopped)
     matches = [(key, name) for key, name, original in candidates if digest == original]
-    return matches[0] if len(matches) == 1 else None
+    return matches[0] if len(matches) == 1 else (() if matches else None)
 
 
 def scan(catalog: Catalog, paths: Iterable[str], gst, notify: Callable, stopped: Callable):
@@ -772,6 +832,8 @@ def scan(catalog: Catalog, paths: Iterable[str], gst, notify: Callable, stopped:
                     return
                 if existing is None:
                     moved = moved_track(db, path, stat, identity, stopped)
+                    if moved == ():
+                        raise ValueError("Multiple unavailable tracks match. Use Review replacement on the correct entry in Missing files.")
                     if moved:
                         with db:
                             updated = db.execute("""UPDATE OR IGNORE tracks SET path=?,file_key=?,mtime=?,missing=0

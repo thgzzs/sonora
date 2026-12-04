@@ -25,7 +25,7 @@ from .library import OFFLINE, PAGE, RULES, Catalog, clock, parse_search, read_pl
 from .loudness import analyze, fallback_gain
 from .lyrics import load_lyrics
 from .playback import AudioEngine, PlayQueue
-from .tags import FIELDS, MULTIPLE, apply_tags, prepare_tags, validate_tags
+from .tags import FIELDS, MULTIPLE, REPLAYGAIN_FORMATS, apply_tags, prepare_tags, validate_tags
 from .ui import (
     AlbumGrid, Artwork, Canvas, Crossfade, ElidedLabel, GlassPanel,
     Spectrum, THEMES, TrackModel, TransportSlider, WindowChrome, button, chosen, icon, label,
@@ -928,6 +928,8 @@ class Window(QMainWindow):
             selected = [track]
         ids = [item.id for item in selected]
         menu = QMenu(self)
+        if track.missing and not track.cue_path:
+            menu.addAction("Review replacement…", lambda: self.review_replacement(track))
         menu.addAction("Play", lambda: self.play_table_track(reader, model, index.row()))
         menu.addAction("Track details", lambda: self.navigate("Track", track.id))
         menu.addAction("Rate track…", lambda: self.rate_track(track))
@@ -947,7 +949,7 @@ class Window(QMainWindow):
         gain_menu.addAction("Analyze selected tracks", lambda: self.scan_gain(selected))
         album_action = gain_menu.addAction("Analyze this album", lambda: self.scan_album_gain(track))
         album_action.setEnabled(bool(track.album))
-        gain_menu.addAction("Preview writing results to FLAC tags…", lambda: self.preview_gain_tags(selected))
+        gain_menu.addAction("Preview writing ReplayGain tags…", lambda: self.preview_gain_tags(selected))
         menu.addAction("Open containing folder", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(track.path).parent))))
         menu.exec(widget.viewport().mapToGlobal(point))
 
@@ -1385,7 +1387,7 @@ class Window(QMainWindow):
             self.queue.start(ids, offset)
             self.open_track(ids[offset])
 
-    def open_track(self, key, *, playing=True, offset=0):
+    def open_track(self, key, *, playing=True, offset=0, after_eos=False):
         self.queue_dirty = True
         track = self.db.track(key)
         try:
@@ -1403,6 +1405,7 @@ class Window(QMainWindow):
             self.update_transport()
             self.update_inspector()
             return
+        previous = self.current
         self.queue.current = key
         self.current = track
         self.position = offset
@@ -1414,9 +1417,13 @@ class Window(QMainWindow):
         if upcoming and (upcoming.missing or upcoming.cue_path or track.cue_path):
             upcoming = None
         self.prepared_key = upcoming.id if upcoming else None
-        if not self.engine.load(track.path, playing=playing, offset=offset,
+        gain = self.track_gain(track)
+        continued = (after_eos and previous and track.cue_path and previous.cue_path == track.cue_path
+                     and previous.path == track.path and self.track_gain(previous) == gain
+                     and self.engine.continue_segment(track.segment_start, track.segment_end))
+        if not continued and not self.engine.load(track.path, playing=playing, offset=offset,
                                 following=upcoming.path if upcoming else None,
-                                gain=self.track_gain(track), following_gain=self.track_gain(upcoming),
+                                gain=gain, following_gain=self.track_gain(upcoming),
                                 segment=(track.segment_start, track.segment_end)):
             self.is_playing = False
             self.notify("Playback could not start. Check the audio device and installed decoders.")
@@ -1448,7 +1455,7 @@ class Window(QMainWindow):
             elif event == "ended":
                 target = self.queue.advance()
                 if target is not None:
-                    self.open_track(target)
+                    self.open_track(target, after_eos=True)
                 else:
                     self.is_playing = False
                     self.engine.stop()
@@ -1903,6 +1910,47 @@ class Window(QMainWindow):
             self.scan_thread = None
         if self.pending_imports and not self.closing:
             self.start_scan()
+
+    def review_replacement(self, track):
+        target, _ = QFileDialog.getOpenFileName(self, "Choose the replacement audio file")
+        if not target:
+            return
+
+        def review(preview):
+            if preview is None:
+                self.notify("Replacement review canceled.")
+                return
+            dialog = QMessageBox(self)
+            dialog.setWindowTitle("Review replacement")
+            dialog.setTextFormat(Qt.TextFormat.PlainText)
+            evidence = ("The saved content hash matches." if preview.matched_hash
+                        else "The audio format and duration match. Check that these are the same recording.")
+            dialog.setText(f"Original\n{track.title} · {track.credit} · {clock(track.duration)}\n{track.path}\n\n"
+                           f"Replacement\n{preview.title} · {preview.artist or 'Unknown artist'} · "
+                           f"{clock(preview.duration)}\n{preview.target}\n\n{evidence}")
+            confirm = dialog.addButton("Relink track", QMessageBox.ButtonRole.AcceptRole)
+            dialog.setDefaultButton(dialog.addButton(QMessageBox.StandardButton.Cancel))
+            dialog.exec()
+            if dialog.clickedButton() is not confirm:
+                return
+
+            def apply(stopped, _):
+                if stopped():
+                    return False
+                self.db.apply_relink(preview)
+                return True
+
+            def finish(relinked):
+                if relinked:
+                    self.render()
+                    self.reload_current()
+                    self.prepare_following()
+                self.notify("Track relinked." if relinked else "Relinking canceled.")
+
+            self.run_library_job(apply, "Relinking track…", finish)
+
+        self.run_library_job(lambda stopped, _: self.db.prepare_relink(track.id, target, playback, stopped),
+                             "Checking the replacement file…", review)
 
     def run_maintenance(self, operation, *args):
         action, status = {
@@ -2428,8 +2476,8 @@ class Window(QMainWindow):
                 if stopped():
                     break
                 gains = self.db.replaygain(track.id)
-                if track.cue_path or not gains or Path(track.path).suffix.lower() != ".flac":
-                    errors.append(f"{Path(track.path).name}: requires a cached analysis and a FLAC file.")
+                if track.cue_path or not gains or Path(track.path).suffix.lower() not in REPLAYGAIN_FORMATS:
+                    errors.append(f"{Path(track.path).name}: requires cached analysis for a FLAC or Ogg Vorbis file.")
                     progress(index, len(tracks))
                     continue
                 tags = {key: (format(value, unit),) for key, value, unit in (
@@ -2943,7 +2991,7 @@ def smoke_test(app, file):
             window.close()
 
         def check_audio():
-            nonlocal reached_playback
+            nonlocal reached_playback, media_step
             if exit_status is not None:
                 if window.closed:
                     app.exit(exit_status)
@@ -2953,12 +3001,38 @@ def smoke_test(app, file):
             media = window.windows_media
             if require_media and media and media.ready is False:
                 finish(8)
-            elif reached_playback and (not require_media or media and media.ready):
-                finish(0)
+            elif reached_playback:
+                if not require_media:
+                    finish(0)
+                elif media and media.ready:
+                    # Exercise the message path used by the SDK while the window is minimized.
+                    # Windows shell and physical button routing are covered by manual tests.
+                    command = None
+                    if media_step == 0:
+                        window.showMinimized()
+                        command = (2, 0)
+                    elif media_step == 1 and not window.is_playing:
+                        command = (6, 700)
+                    elif media_step == 2 and 600 <= window.position <= 800:
+                        command = (1, 0)
+                    elif media_step == 3 and window.is_playing and window.position >= 850:
+                        finish(0)
+                    if command:
+                        if not post_message(media.hwnd, message_id, *command):
+                            finish(8)
+                        media_step += 1
 
         reached_playback = False
         exit_status = None
         require_media = sys.platform == "win32" and environ.get("SONORA_REQUIRE_SMTC") == "1"
+        media_step = 0
+        if require_media:
+            import ctypes
+            from ctypes.wintypes import BOOL, HWND, LPARAM, UINT, WPARAM
+            from .windows_media import MEDIA_MESSAGE as message_id
+            post_message = ctypes.windll.user32.PostMessageW
+            post_message.argtypes = (HWND, UINT, WPARAM, LPARAM)
+            post_message.restype = BOOL
         check = QTimer(window)
         check.timeout.connect(check_audio)
         check.start(40)

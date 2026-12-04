@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+import os
 import shutil
 import struct
 import subprocess
@@ -128,6 +130,55 @@ class PlaybackTests(unittest.TestCase):
                 self.assertGreater(max(decoded), 0)
                 engine.close()
 
+    def test_lossy_priming_and_padding(self):
+        """Measure actual decoded frames and markers near both ends of an odd-length source."""
+        frames = 23_457
+        original = self.root / "markers.wav"
+        with wave.open(str(original), "wb") as audio:
+            audio.setparams((1, 2, 48_000, 0, "NONE", ""))
+            audio.writeframes(b"".join(
+                struct.pack("<h", round(18000 * math.sin(i * .071)))
+                if 40 < i < 450 or frames - 480 < i < frames - 40 else b"\0\0"
+                for i in range(frames)
+            ))
+        cases = (("mp3", "libmp3lame", ("-q:a", "2")), ("m4a", "aac", ("-b:a", "192k")),
+                 ("opus", "libopus", ("-b:a", "128k")))
+        for extension, encoder, options in cases:
+            with self.subTest(extension=extension):
+                target = original.with_suffix(f".{extension}")
+                subprocess.run(["ffmpeg", "-v", "error", "-i", str(original), "-c:a", encoder,
+                                *options, str(target)], check=True)
+                engine, sink = self.make_engine("appsink", sync=False)
+                sink.set_property("caps", Gst.Caps.from_string("audio/x-raw,format=S16LE,rate=48000,channels=1"))
+                sink.set_property("emit-signals", True)
+                chunks = []
+
+                def capture(appsink):
+                    buffer = appsink.emit("pull-sample").get_buffer()
+                    chunks.append(buffer.extract_dup(0, buffer.get_size()))
+                    return Gst.FlowReturn.OK
+
+                sink.connect("new-sample", capture)
+                self.assertTrue(engine.load(target))
+                self.until(engine, lambda events: ("ended", None) in events)
+                pcm = b"".join(chunks)
+                audible = [i for i, (value,) in enumerate(struct.iter_unpack("<h", pcm)) if abs(value) > 3000]
+                self.assertTrue(audible)
+                actual = len(pcm) // 2
+                first, last = audible[0], audible[-1]
+                print(f"\nPCM trim {extension} ({Gst.version_string()}): {actual}/{frames} frames, "
+                      f"audible markers {first}–{last}", flush=True)
+                # 1.26 backends can leave MP3 priming/padding or lose the AAC opening
+                # marker. Track that behavior explicitly without masking larger losses.
+                self.assertLessEqual(abs(actual - frames), 2 * 1152)
+                self.assertLess(abs(last - (frames - 41)), 1152)
+                if extension == "opus" or os.environ.get("SONORA_REQUIRE_PCM_TRIM") == "1":
+                    self.assertEqual(actual, frames)
+                    self.assertLess(abs(first - 41), 20)
+                    self.assertLess(abs(last - (frames - 41)), 20)
+                elif extension == "mp3":
+                    self.assertLessEqual(first, 1200)
+
     def test_malformed_file_reports_error_and_engine_can_reload(self):
         corrupted = self.root / "broken.flac"
         corrupted.write_bytes(b"fLaC" + bytes(80))
@@ -238,6 +289,46 @@ class PlaybackTests(unittest.TestCase):
             self.assertEqual((restored.rating, restored.plays), (5, 1))
             self.assertEqual([t.id for t in db.tracks(playlist=playlist)], [track.id])
             self.assertEqual(db.tracks(search="renamed")[0].id, track.id)
+
+    def test_ambiguous_move_requires_review_and_keeps_both_track_ids(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            original = [root / name for name in ("First.flac", "Second.flac")]
+            for name in original:
+                shutil.copy2(self.file, name)
+            db = Catalog(root / "data")
+            run = lambda paths: scan(db, list(map(str, paths)), playback, lambda *_: None, lambda: False)
+            run(original)
+            first, second = sorted(db.tracks(), key=lambda track: track.path)
+            self.assertEqual(db.find_duplicates(lambda: False), 2)
+            folder = db.write("INSERT INTO playlists(name) VALUES ('Saved')")
+            db.playlist_add(folder, [second.id, first.id, second.id])
+            db.mark_played(second.id)
+            db.rate(second.id, 5)
+            session = {"current": second.id, "offset": 100, "queue": [first.id]}
+            db.configure("session", session)
+            replacement = root / "Recovered.flac"
+            shutil.copy2(self.file, replacement)
+            for name in original:
+                name.unlink()
+            db.verify_files(lambda: False)
+            self.assertIn("Multiple unavailable tracks", run([replacement])[3][0])
+            self.assertFalse(db.file_track_ids(str(replacement)))
+            preview = db.prepare_relink(second.id, replacement, playback, lambda: False)
+            self.assertTrue(preview.matched_hash)
+            self.assertEqual(db.track(second.id).missing, MISSING)
+            # A successful review cannot be reused if the candidate changes on disk.
+            saved = replacement.stat().st_mtime_ns
+            os.utime(replacement, ns=(saved, saved + 1_000_000_000))
+            with self.assertRaisesRegex(ValueError, "during review"):
+                db.apply_relink(preview)
+            db.apply_relink(db.prepare_relink(second.id, replacement, playback, lambda: False))
+            self.assertEqual((db.track(first.id).path, db.track(first.id).missing), (first.path, MISSING))
+            current = db.track(second.id)
+            self.assertEqual((Path(current.path), current.rating, current.plays), (replacement, 5, 1))
+            self.assertEqual(db.setting("session"), session)
+            self.assertEqual([track.id for track, _ in db.listening_history()], [second.id])
+            self.assertEqual([row[1] for row in db.playlist_items(folder)], [second.id, first.id, second.id])
 
     def test_offline_watch_folder_and_manual_remap(self):
         with tempfile.TemporaryDirectory() as temp:

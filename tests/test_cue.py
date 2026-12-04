@@ -75,7 +75,11 @@ FILE "Album.wav" WAVE
         sink.connect("new-sample", collect)
         for track, expected in zip(tracks, (self.first, self.second)):
             pcm.clear()
-            self.assertTrue(engine.load(track.path, segment=(track.segment_start, track.segment_end)))
+            bounds = (track.segment_start, track.segment_end)
+            if track.id == first.id:
+                self.assertTrue(engine.load(track.path, segment=bounds))
+            else:
+                self.assertTrue(engine.continue_segment(*bounds))
             deadline = time.monotonic() + 4
             while time.monotonic() < deadline:
                 events = engine.poll()

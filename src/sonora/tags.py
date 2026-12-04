@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import mutagen
+from mutagen.flac import FLAC
+from mutagen.oggvorbis import OggVorbis
 
 FIELDS = (
     ("title", "Title", "title"), ("artist", "Artist", "artist"), ("album", "Album", "album"),
@@ -17,6 +19,7 @@ FIELDS = (
 )
 MULTIPLE = frozenset(("artist", "albumartist", "genre"))
 SUPPORTED = frozenset((".flac", ".mp3", ".m4a", ".m4b", ".mp4", ".ogg", ".oga", ".opus", ".wv"))
+REPLAYGAIN_FORMATS = frozenset((".flac", ".ogg", ".oga"))
 TAG_ERRORS = (OSError, ValueError, KeyError, TypeError, mutagen.MutagenError)
 
 
@@ -82,6 +85,8 @@ def prepare_tags(paths, fields, stopped, progress):
                 raise ValueError("File has hard links. Edit an independent copy to preserve the original links.")
             before = fingerprint(path)
             media = load_tags(path)
+            if any(key.startswith("replaygain_") for key in fields) and not isinstance(media, (FLAC, OggVorbis)):
+                raise ValueError("ReplayGain tag writing supports FLAC and Ogg Vorbis.")
             changes = []
             for key, after in fields.items():
                 old = media.get(key, ())
