@@ -16,7 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QFontInfo
 from PySide6.QtTest import QSignalSpy, QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from sonora import playback
 from sonora.app import Window
@@ -49,6 +49,79 @@ class WindowTests(unittest.TestCase):
                     for surface in ("bg", "panel", "raised", "hover"):
                         self.assertGreaterEqual(contrast(palette[role], palette[surface]), 4.5)
                 self.assertGreaterEqual(contrast(palette["accent"], palette["on_accent"]), 4.5)
+        coral = theme_palette("Light", "#ad493e")
+        teal = theme_palette("Light", "#218976")
+        for role in ("bg", "rail", "panel", "raised", "hover", "canvas", "line", "rim", "tint", "accent"):
+            self.assertNotEqual(coral[role], teal[role], role)
+        self.assertGreaterEqual(contrast(coral["on_accent"], coral["accent"]), 4.5)
+
+    def test_settings_integrates_tabs_localization_and_preview(self):
+        with tempfile.TemporaryDirectory() as temp:
+            Gst.init(None)
+            window = Window(Catalog(temp), AudioEngine(Gst.ElementFactory.make("fakesink")))
+            try:
+                window.resize(960, 680)
+                window.show()
+                window.navigate("Songs")
+                window.navigate("Home")
+                self.wait_for(lambda: window.page.graphicsEffect() is None)
+                window.preferences()
+                settings = window.settings_view
+                self.assertIs(window.display_stack.currentWidget(), settings)
+                self.assertFalse(window.player_view.isVisible())
+                self.assertEqual([settings.tabs.tabText(i) for i in range(settings.tabs.count())],
+                                 ["Appearance", "Audio", "Equalizer", "Desktop", "Shortcuts"])
+                settings.theme.setCurrentIndex(settings.theme.findData("Light"))
+                settings.choose_accent("#c2633d")
+                self.assertEqual(settings.surfaces[0].tint.name(), "#c2633d")
+                self.assertNotEqual(window.colors()["tint"], "#c2633d")
+                window.leave_preferences()
+                self.assertEqual(window.settings.get("accent", ""), "")
+                window.preferences()
+                settings = window.settings_view
+                settings.theme.setCurrentIndex(settings.theme.findData("Light"))
+                settings.choose_accent("#ad493e")
+                settings.language.setCurrentIndex(settings.language.findData("pt-BR"))
+                with patch.object(window.engine, "configure_dsp", wraps=window.engine.configure_dsp) as dsp:
+                    settings.apply()
+                    dsp.assert_not_called()
+                self.assertEqual(window.colors()["tint"], "#ad493e")
+                self.assertEqual(window.search.placeholderText(), "Buscar na biblioteca")
+                self.assertEqual(window.play_button.accessibleName(), "Reproduzir")
+                window.navigate("Songs")
+                model = window.active_table.model() if window.active_table else None
+                if model:
+                    self.assertEqual(model.headerData(1, Qt.Orientation.Horizontal), "TÍTULO")
+                window.resize(490, 560)
+                self.qt.processEvents()
+                volume = window.volume_controls
+                levels = [item.mapTo(volume, item.rect().center()).y()
+                          for item in (window.volume_button, window.volume_bar, window.volume_readout)]
+                self.assertLessEqual(max(levels) - min(levels), 1)
+                self.assertEqual(window.elapsed.width(), window.remaining.width())
+                window.preferences()
+                self.assertEqual(window.settings_view.tabs.tabText(0), "Aparência")
+                QTest.keyClick(window.settings_view, Qt.Key.Key_Escape)
+                self.assertIsNone(window.settings_view)
+            finally:
+                window.close()
+
+    def test_optional_close_to_tray_keeps_session_and_quit_closes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            Gst.init(None)
+            window = Window(Catalog(temp), AudioEngine(Gst.ElementFactory.make("fakesink")))
+            window.settings["close_to_tray"] = True
+            window.tray = Mock()
+            window.tray.isVisible.return_value = True
+            with patch.object(QSystemTrayIcon, "isSystemTrayAvailable", return_value=True):
+                window.show()
+                window.close()
+                self.assertFalse(window.isVisible())
+                self.assertFalse(window.closed)
+                window.restore_from_tray()
+                self.assertTrue(window.isVisible())
+                window.quit_player()
+                self.assertTrue(window.closed)
 
     def test_album_grid_reflows_without_rebuilding_the_screen(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -148,7 +221,7 @@ class WindowTests(unittest.TestCase):
 
             first = make_window()
             self.assertEqual(QFontInfo(first.song_title.font()).family(), "Geist")
-            self.assertEqual(QFontInfo(first.elapsed.font()).family(), "Geist Mono")
+            self.assertEqual(QFontInfo(first.elapsed.font()).family(), "Geist")
             first.import_paths([str(root)])
             self.wait_for(lambda: first.scan_thread is None and len(database.tracks()) == 2,
                           diagnostic=lambda: f"Import status: {first.notice}. {first.notice_label.toolTip()}")
@@ -192,7 +265,7 @@ class WindowTests(unittest.TestCase):
             self.assertTrue(first.active_table is not None)
             first.settings["reduce_motion"] = True
             first.navigate("Home")
-            self.assertFalse(first.page_transition.cover.isVisible())
+            self.assertIsNone(first.page.graphicsEffect())
             first.go(-1)
             other = database.tracks(search="arct")[0]
             first.enqueue([other.id], next_up=True)
