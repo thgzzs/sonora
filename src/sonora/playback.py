@@ -117,8 +117,10 @@ class AudioEngine:
             elif kind == Gst.MessageType.ELEMENT:
                 structure = message.get_structure()
                 if structure and structure.get_name() == "spectrum":
-                    values = structure.get_value("magnitude")
-                    events.append(("spectrum", tuple(values)))
+                    # get_value cannot marshal GstValueList without the optional gst-python overrides.
+                    ok, values = structure.get_list("magnitude")
+                    if ok:
+                        events.append(("spectrum", tuple(values.get_nth(i) for i in range(values.n_values))))
             elif kind == Gst.MessageType.EOS:
                 events.append(("ended", None))
         return events

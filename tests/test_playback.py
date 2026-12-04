@@ -103,6 +103,18 @@ class PlaybackTests(unittest.TestCase):
             engine.load(self.file)
             self.until(engine, lambda events: ("ended", None) in events)
 
+    def test_spectrum_uses_decoded_audio(self):
+        engine, _ = self.make_engine()
+        if not engine.supports("spectrum"):
+            self.skipTest("GStreamer spectrum plug-in is unavailable")
+        engine.configure_dsp(spectrum=True)
+        self.assertTrue(engine.load(self.file))
+        events = self.until(engine, lambda events: ("ended", None) in events)
+        magnitudes = [message for event, message in events if event == "spectrum"]
+        self.assertTrue(magnitudes)
+        self.assertTrue(all(len(bands) == 32 for bands in magnitudes))
+        self.assertTrue(any(max(bands) > -80 for bands in magnitudes))
+
     def test_index_incremental_missing_file_and_recovery(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "music"

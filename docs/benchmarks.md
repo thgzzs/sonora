@@ -19,7 +19,7 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python tools/benchmark.py \
   --audio "/tmp/sonora-fixtures/After the Rain/01 Silver Distance.flac"
 ```
 
-The test suite compared decoded PCM with the known reference bytes at a GStreamer software sink. A second test transferred two consecutive copies using the gapless pipeline and verified both complete PCM sequences. Qt workflow tests checked enrollment of two local tracks, search, transport activation with Enter, queue, favorites, playlist persistence, position seeking, and restart with paused session restore. These tests cover the software path. Physical devices, exclusive mode, audible transitions, graphics frame rate, and true cold-boot startup were unavailable in the sandbox.
+The test suite compared decoded PCM with the known reference bytes at a GStreamer software sink. A second test transferred two consecutive copies using the gapless pipeline and verified both complete PCM sequences. Qt workflow tests checked enrollment of two local tracks, search, transport activation with Enter, queue, favorites, playlist persistence, position seeking, and restart with paused session restore. The spectrum test also checked that actual audio produced 32 measured bands. A separate check routed playback successively to two named ALSA null PCMs using the device-selection adapter. The device discovery interface used test entries for that check. These checks cover the software path. Physical devices, exclusive mode, audible transitions, graphics frame rate, and true cold-boot startup were unavailable in the sandbox.
 
 ## Audacious comparison
 
