@@ -2,7 +2,7 @@
 
 Your music. Pure and simple.
 
-Sonora is a native desktop player for a local music collection. It uses Qt 6 for the interface, SQLite for its catalog, and GStreamer for audio. Sonora runs on Linux and has a portable Windows x64 build. Local playback requires no account or network connection.
+Sonora is a native desktop player for a local music collection. It uses Qt 6 for the interface, SQLite for its catalog, and GStreamer for audio. Sonora runs on Linux and has a portable Windows x64 build. Local playback requires no account or network connection. Geist and Geist Mono ship with the app.
 
 ![Sonora library with the playback inspector](docs/sonora-library.png)
 
@@ -15,7 +15,7 @@ Open the latest successful [Windows build](https://github.com/thgzzs/sonora/acti
 Build the Debian package from a checkout with `./packaging/build-deb.sh`, then install it with:
 
 ```sh
-sudo apt install ./dist/sonora_0.2.0_all.deb
+sudo apt install ./dist/sonora_0.2.1_all.deb
 sonora
 ```
 

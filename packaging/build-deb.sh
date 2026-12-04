@@ -12,6 +12,8 @@ install -d "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/lib/python3/dist-package
     "$stage/usr/share/applications" "$stage/usr/share/icons/hicolor/256x256/apps" "$stage/usr/share/doc/sonora"
 install -m 0644 "$root"/src/sonora/*.py "$stage/usr/lib/python3/dist-packages/sonora/"
 install -m 0644 "$root/src/sonora/sonora.png" "$stage/usr/lib/python3/dist-packages/sonora/"
+install -d "$stage/usr/lib/python3/dist-packages/sonora/fonts"
+install -m 0644 "$root"/src/sonora/fonts/* "$stage/usr/lib/python3/dist-packages/sonora/fonts/"
 install -m 0644 "$root/src/sonora/sonora.png" "$stage/usr/share/icons/hicolor/256x256/apps/"
 install -m 0644 "$root/packaging/sonora.desktop" "$stage/usr/share/applications/"
 install -m 0644 "$root/LICENSE" "$stage/usr/share/doc/sonora/"

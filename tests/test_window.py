@@ -13,6 +13,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QFontInfo
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -57,6 +58,8 @@ class WindowTests(unittest.TestCase):
                 return window
 
             first = make_window()
+            self.assertEqual(QFontInfo(first.song_title.font()).family(), "Geist")
+            self.assertEqual(QFontInfo(first.elapsed.font()).family(), "Geist Mono")
             first.import_paths([str(root)])
             self.wait_for(lambda: first.scan_thread is None and len(database.tracks()) == 2,
                           diagnostic=lambda: f"Import status: {first.notice}. {first.notice_label.toolTip()}")
@@ -73,6 +76,10 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(first.selection, ("Track", track_id))
             first.go(-1)
             self.assertTrue(first.active_table is not None)
+            first.settings["reduce_motion"] = True
+            first.navigate("Home")
+            self.assertFalse(first.page_transition.cover.isVisible())
+            first.go(-1)
             other = database.tracks(search="arct")[0]
             first.enqueue([other.id], next_up=True)
             first.show_inspector("Queue")

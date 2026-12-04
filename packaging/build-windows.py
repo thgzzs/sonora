@@ -63,7 +63,7 @@ def package(prefix, out, repo):
         ):
             install(item)
     for item in (repo / "src" / "sonora").iterdir():
-        if item.suffix in {".py", ".png"}:
+        if item.suffix in {".py", ".png"} or item.name == "fonts":
             install(item, target_lib / "site-packages" / "sonora" / item.name)
     for name in ("python.exe", "pythonw.exe"):
         install(prefix / "bin" / name)

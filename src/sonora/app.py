@@ -7,11 +7,11 @@ import re
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QSignalBlocker, QStandardPaths, QThread, QTimer, Qt, QUrl, Signal
+from PySide6.QtCore import QSignalBlocker, QStandardPaths, QThread, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QBoxLayout, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
-    QFileDialog, QFormLayout, QFrame, QGraphicsOpacityEffect, QGridLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem,
+    QFileDialog, QFormLayout, QFrame, QGridLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem,
     QMainWindow, QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider,
     QSpinBox, QSplitter, QWidget,
 )
@@ -19,7 +19,11 @@ from PySide6.QtWidgets import (
 from . import playback
 from .library import PAGE, RULES, Catalog, clock, read_playlist, scan
 from .playback import AudioEngine, PlayQueue
-from .ui import Artwork, Canvas, ElidedLabel, GlassPanel, JumpSlider, Spectrum, THEMES, TrackModel, button, chosen, icon, label, rule, stack, stylesheet, table
+from .ui import (
+    Artwork, Canvas, Crossfade, ElidedLabel, GlassPanel, JumpSlider,
+    Spectrum, THEMES, TrackModel, button, chosen, icon, label,
+    register_fonts, rule, stack, stylesheet, table,
+)
 
 NAV = (
     ("Home", "home"), ("Songs", "music"), ("Albums", "albums"), ("Artists", "artist"),
@@ -54,6 +58,7 @@ class ScanThread(QThread):
 class Window(QMainWindow):
     def __init__(self, catalog, engine):
         super().__init__()
+        register_fonts()
         self.db = catalog
         self.engine = engine
         self.art = Artwork(catalog.artwork)
@@ -134,23 +139,22 @@ class Window(QMainWindow):
         return button(name, action, style=style, picture=image, color=color, size=size)
 
     def build(self):
-        self.page_fade = None
         self.setStyleSheet(stylesheet(self.colors(), self.settings.get("density", "Cozy")))
         main = Canvas(self.colors())
         main.setObjectName("main")
-        base = stack(main, margins=(0, 0, 0, 10), spacing=9)
+        base = stack(main, margins=(8, 9, 8, 8), spacing=8)
         self.split = QSplitter(Qt.Orientation.Horizontal)
         self.split.setChildrenCollapsible(False)
-        self.split.setHandleWidth(6)
+        self.split.setHandleWidth(7)
         base.addWidget(self.split, 1)
 
-        self.rail = QFrame()
+        self.rail = GlassPanel(self.colors(), radius=18, vertical=True, floating=True)
         self.rail.setObjectName("rail")
         self.rail.setMinimumWidth(158)
         self.rail.setMaximumWidth(390)
-        self.rail_layout = stack(self.rail, margins=(13, 16, 13, 12), spacing=4)
+        self.rail_layout = stack(self.rail, margins=(15, 15, 15, 14), spacing=3)
         brand = QWidget()
-        row = stack(brand, horizontal=True, margins=(6, 4, 0, 16), spacing=9)
+        row = stack(brand, horizontal=True, margins=(7, 3, 0, 15), spacing=8)
         logo = label()
         logo.setPixmap(icon("brand", self.colors()["accent"], 28).pixmap(28, 28))
         row.addWidget(logo)
@@ -203,6 +207,7 @@ class Window(QMainWindow):
         self.page = QWidget()
         self.page.setObjectName("content")
         self.page_layout = stack(self.page)
+        self.page_transition = Crossfade(self.page)
         middle.addWidget(self.page, 1)
         self.notice_label = label(self.notice, "muted")
         self.notice_label.setContentsMargins(22, 4, 22, 5)
@@ -210,12 +215,12 @@ class Window(QMainWindow):
         middle.addWidget(self.notice_label)
         self.split.addWidget(self.center)
 
-        self.inspector = GlassPanel(self.colors(), radius=15, vertical=True)
+        self.inspector = GlassPanel(self.colors(), radius=18, vertical=True, floating=True)
         self.inspector.setObjectName("inspector")
-        self.inspector.setContentsMargins(1, 3, 9, 0)
         self.inspector.setMinimumWidth(236)
         self.inspector.setMaximumWidth(400)
-        self.inspect_layout = stack(self.inspector, margins=(13, 14, 16, 11), spacing=12)
+        self.inspect_layout = stack(self.inspector, margins=(16, 13, 16, 16), spacing=11)
+        self.inspector_transition = Crossfade(self.inspector)
         self.split.addWidget(self.inspector)
         self.split.setStretchFactor(0, 0)
         self.split.setStretchFactor(1, 1)
@@ -225,7 +230,7 @@ class Window(QMainWindow):
         self.inspector.setVisible(self.inspect_visible and self.width() >= 1020)
 
         player = QWidget()
-        stack(player, margins=(12, 0, 12, 0)).addWidget(self.transport())
+        stack(player, margins=(0, 0, 0, 0)).addWidget(self.transport())
         base.addWidget(player)
         self.setCentralWidget(main)
         self.update_transport()
@@ -287,6 +292,7 @@ class Window(QMainWindow):
     def navigate(self, view, group=None):
         target = (view, group)
         transitioning = target != self.selection
+        snapshot = self.page_transition.capture(transitioning and view != "Search" and self.motion_enabled())
         if transitioning:
             self.capture_page()
             self.history = self.history[:self.history_index + 1]
@@ -298,37 +304,14 @@ class Window(QMainWindow):
             with QSignalBlocker(self.search):
                 self.search.clear()
         self.render()
-        if transitioning and view != "Search":
-            self.fade_page()
+        self.page_transition.show(snapshot)
 
-    def fade_page(self):
-        if self.settings.get("reduce_motion", False) or not self.isVisible():
-            return
-        old = getattr(self, "page_fade", None)
-        if old:
-            old.stop()
-            old.deleteLater()
-        page = self.page
-        effect = QGraphicsOpacityEffect(page)
-        page.setGraphicsEffect(effect)
-        animation = QPropertyAnimation(effect, b"opacity", page)
-        self.page_fade = animation
-        animation.setDuration(160)
-        animation.setStartValue(.60)
-        animation.setEndValue(1.0)
-        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-
-        def release():
-            if self.page_fade is animation:
-                self.page_fade = None
-                page.setGraphicsEffect(None)
-            animation.deleteLater()
-
-        animation.finished.connect(release)
-        animation.start()
+    def motion_enabled(self):
+        return not self.settings.get("reduce_motion", False)
 
     def go(self, step):
         if 0 <= self.history_index + step < len(self.history):
+            snapshot = self.page_transition.capture(self.motion_enabled())
             self.capture_page()
             self.history_index += step
             self.selection = self.history[self.history_index]
@@ -338,7 +321,7 @@ class Window(QMainWindow):
             with QSignalBlocker(self.search):
                 self.search.setText(search)
             self.render()
-            self.fade_page()
+            self.page_transition.show(snapshot)
 
     def search_changed(self):
         text = self.search.text().strip()
@@ -421,7 +404,7 @@ class Window(QMainWindow):
         columns = self.art_columns()
         covers = self.db.albums(limit=columns)
         if covers:
-            self.heading(layout, "Recently added albums", "View albums", lambda: self.navigate("Albums"))
+            self.heading(layout, "Recently added albums")
             self.album_cards(layout, covers, min(columns, len(covers)))
         self.hero(layout, track, bool(played))
         favorites = self.db.tracks(view="Favorites", sort="added", limit=5)
@@ -852,10 +835,10 @@ class Window(QMainWindow):
         menu.exec(widget.viewport().mapToGlobal(point))
 
     def transport(self):
-        frame = GlassPanel(self.colors(), radius=17, bright=True)
+        frame = GlassPanel(self.colors(), radius=19, bright=True, floating=True)
         self.transport_panel = frame
         frame.setFixedHeight(72)
-        row = stack(frame, horizontal=True, margins=(13, 6, 12, 6), spacing=12)
+        row = stack(frame, horizontal=True, margins=(16, 5, 15, 9), spacing=12)
 
         controls = QWidget()
         self.transport_controls = stack(controls, horizontal=True, spacing=6)
@@ -957,7 +940,8 @@ class Window(QMainWindow):
         self.song_credit.setText(track.credit if track else "Choose a track from your library")
         self.song_credit.setToolTip(track.credit if track else "")
         self.track_icon.setPixmap(self.art.get(track.artwork if track else "", (track.album or track.title) if track else "", 46))
-        self.transport_panel.set_tint(self.art.tint(track.artwork, track.album or track.title) if track else accent)
+        self.transport_panel.set_tint(self.art.tint(track.artwork, track.album or track.title) if track else accent,
+                                      animate=self.motion_enabled())
         self.favorite.setEnabled(bool(track))
         self.favorite.setIcon(icon("heart", accent if track and track.favorite else dim))
         chosen(self.favorite, bool(track and track.favorite))
@@ -992,10 +976,12 @@ class Window(QMainWindow):
         self.inspector.setVisible(self.inspect_visible)
 
     def show_inspector(self, tab):
+        snapshot = self.inspector_transition.capture(tab != self.inspect_view and self.motion_enabled())
         self.inspect_view = tab
         if not self.inspector.isVisible():
             self.toggle_inspector()
         self.update_inspector()
+        self.inspector_transition.show(snapshot)
 
     def toggle_sidebar(self):
         self.sidebar_visible = not self.rail.isVisible()
@@ -1005,7 +991,9 @@ class Window(QMainWindow):
 
     def update_inspector(self):
         self.empty(self.inspect_layout)
-        self.inspector.set_tint(self.art.tint(self.current.artwork, self.current.album or self.current.title) if self.current else self.colors()["accent"])
+        accent = self.colors()["accent"]
+        tint = self.art.tint(self.current.artwork, self.current.album or self.current.title) if self.current else accent
+        self.inspector.set_tint(tint, animate=self.motion_enabled())
         self.output_label = None
         self.lyric_list = None
         self.spectrum = None
@@ -2184,6 +2172,8 @@ def smoke_test(app, file):
     """Open the native window and play an imported FLAC in an isolated profile."""
     from tempfile import TemporaryDirectory
 
+    if not {"Geist", "Geist Mono"} <= register_fonts():
+        return 7
     playback.Gst.init(None)
     if sys.platform == "win32" and not any(AudioEngine.supports(name) for name in ("wasapi2sink", "wasapisink")):
         return 3

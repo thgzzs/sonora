@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import hashlib
 from collections import OrderedDict
+from functools import lru_cache
+from pathlib import Path
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QImageReader, QLinearGradient, QRadialGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
-from PySide6.QtWidgets import QAbstractItemView, QFrame, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy, QSlider, QStyle, QStyleOptionButton, QStylePainter, QTableView, QVBoxLayout, QWidget
+from PySide6.QtCore import QAbstractTableModel, QEasingCurve, QModelIndex, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QVariantAnimation
+from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QGuiApplication, QIcon, QImageReader, QLinearGradient, QRadialGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+from PySide6.QtWidgets import QAbstractItemView, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy, QSlider, QStyle, QStyleOptionButton, QStylePainter, QTableView, QVBoxLayout, QWidget
 
 from .library import PAGE, clock
 
@@ -17,16 +19,34 @@ THEMES = {
 }
 
 
+@lru_cache(maxsize=1)
+def register_fonts():
+    """Load the packaged variable fonts through Qt, without requiring a system install."""
+    loaded = set()
+    fonts = Path(__file__).with_name("fonts")
+    for name in ("Geist.ttf", "GeistMono.ttf"):
+        font_id = QFontDatabase.addApplicationFont(str(fonts / name))
+        if font_id >= 0:
+            loaded.update(QFontDatabase.applicationFontFamilies(font_id))
+    if "Geist" in loaded:
+        font = QGuiApplication.font()
+        font.setFamilies(["Geist", "Inter", "Segoe UI", "DejaVu Sans"])
+        QGuiApplication.setFont(font)
+    return frozenset(loaded)
+
+
 def stylesheet(colors, density="Cozy"):
     c = colors
     scale = 9 if density == "Compact" else 11
+    soft_line = blend(c["bg"], c["line"], .68).name()
+    surface_edge = blend(c["line"], c["text"], .11).name()
+    control_top = blend(c["raised"], c["accent"], .045).name()
     return f"""
-    QWidget {{ color:{c['text']}; font-family:'Inter','Segoe UI','DejaVu Sans'; font-size:13px; }}
+    QWidget {{ color:{c['text']}; font-family:'Geist','Inter','Segoe UI','DejaVu Sans'; font-size:13px; }}
     QMainWindow {{ background:{c['bg']}; }}
     QWidget#body, QWidget#content, QScrollArea {{ background:transparent; }}
-    QFrame#rail {{ background:{c['rail']}; border-right:1px solid {c['line']}; }}
-    QFrame#tools {{ background:transparent; border-bottom:1px solid {c['line']}; }}
-    QFrame#tabs {{ background:{c['rail']}; border:1px solid {c['line']}; border-radius:10px; }}
+    QFrame#tools {{ background:transparent; border-bottom:1px solid {soft_line}; }}
+    QFrame#tabs {{ background:{c['rail']}; border:1px solid {soft_line}; border-radius:12px; }}
     QFrame#surface, QListWidget, QDialog {{ background:{c['panel']}; }}
     QFrame#rule {{ background:{c['line']}; max-height:1px; }}
     QLabel#muted, QLabel#caption {{ color:{c['dim']}; }}
@@ -38,15 +58,15 @@ def stylesheet(colors, density="Cozy"):
     QLabel#lyric {{ font-size:17px; font-weight:650; }}
     QLabel#section {{ font-size:19px; font-weight:710; }}
     QLabel#strong {{ font-weight:700; }}
-    QLabel#mono {{ font-family:'DejaVu Sans Mono','Menlo','Consolas'; font-size:11px; color:{c['dim']}; }}
-    QPushButton {{ background:{c['raised']}; border:1px solid {c['line']}; padding:{scale-4}px 12px; border-radius:8px; font-weight:620; }}
+    QLabel#mono {{ font-family:'Geist Mono','DejaVu Sans Mono','Menlo','Consolas'; font-size:11px; color:{c['dim']}; }}
+    QPushButton {{ background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 {control_top},stop:1 {c['raised']}); border:1px solid {surface_edge}; padding:{scale-4}px 12px; border-radius:10px; font-weight:620; }}
     QPushButton:hover {{ background:{c['hover']}; }}
     QPushButton:focus, QLineEdit:focus, QComboBox:focus, QListWidget:focus, QTableView:focus {{ border:1px solid {c['accent']}; }}
     QPushButton:disabled {{ color:{c['dim']}; }}
     QPushButton#primary {{ background:{c['accent']}; border:1px solid transparent; color:{c['on_accent']}; font-weight:730; }}
     QPushButton#primary:hover {{ border:1px solid {c['text']}; }}
     QPushButton#flat, QPushButton#nav, QPushButton#tab, QPushButton#icon, QPushButton#album {{ background:transparent; border:1px solid transparent; }}
-    QPushButton#album {{ background:{c['panel']}; border:1px solid {c['line']}; border-radius:12px; }}
+    QPushButton#album {{ background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 {control_top},stop:1 {c['panel']}); border:1px solid {soft_line}; border-top-color:{surface_edge}; border-radius:14px; }}
     QPushButton#trackLink {{ text-align:left; background:transparent; border:1px solid transparent; padding:0; }}
     QPushButton#trackLink:hover, QPushButton#trackLink:focus {{ color:{c['accent']}; border-bottom-color:{c['accent']}; }}
     QPushButton#flat, QPushButton#tab {{ color:{c['dim']}; }}
@@ -55,18 +75,18 @@ def stylesheet(colors, density="Cozy"):
     QPushButton#flat:hover, QPushButton#nav:hover, QPushButton#tab:hover, QPushButton#icon:hover, QPushButton#album:hover {{ background:{c['hover']}; color:{c['text']}; }}
     QPushButton#flat:focus, QPushButton#nav:focus, QPushButton#tab:focus, QPushButton#icon:focus, QPushButton#album:focus {{ border-color:{c['accent']}; }}
     QPushButton#icon {{ padding:0; }}
-    QPushButton#round {{ background:{c['accent']}; border:1px solid transparent; padding:0; border-radius:20px; }}
+    QPushButton#round {{ background:qlineargradient(x1:0,y1:0,x2:.75,y2:1,stop:0 {blend(c['accent'], '#ffffff', .16).name()},stop:1 {c['accent']}); border:1px solid {blend(c['accent'], '#ffffff', .21).name()}; padding:0; border-radius:20px; }}
     QPushButton#round:hover, QPushButton#round:focus {{ border-color:{c['text']}; }}
     QPushButton#round:disabled {{ background:{c['raised']}; }}
-    QLineEdit, QComboBox, QSpinBox, QPlainTextEdit {{ background:{c['raised']}; border:1px solid {c['line']}; border-radius:6px; padding:7px 10px; selection-background-color:{c['accent']}; selection-color:{c['bg']}; }}
+    QLineEdit, QComboBox, QSpinBox, QPlainTextEdit {{ background:{c['raised']}; border:1px solid {surface_edge}; border-radius:9px; padding:7px 10px; selection-background-color:{c['accent']}; selection-color:{c['bg']}; }}
     QComboBox QAbstractItemView, QMenu {{ background:{c['panel']}; border:1px solid {c['line']}; padding:4px; selection-background-color:{c['hover']}; color:{c['text']}; }}
     QMenu::item {{ padding:6px 20px; }}
     QMenu::item:selected {{ background:{c['hover']}; }}
     QHeaderView::section {{ background:{c['bg']}; color:{c['dim']}; border:0; border-bottom:1px solid {c['line']}; padding:9px; font-size:11px; font-weight:700; }}
     QTableView {{ background:{c['bg']}; border:1px solid transparent; outline:0; gridline-color:transparent; selection-background-color:{c['raised']}; selection-color:{c['text']}; }}
-    QTableView::item {{ padding-left:9px; padding-right:8px; border-bottom:1px solid {c['line']}; }}
+    QTableView::item {{ padding-left:9px; padding-right:8px; border-bottom:1px solid {soft_line}; }}
     QTableView::item:hover {{ background:{c['hover']}; }}
-    QListWidget {{ border:1px solid {c['line']}; border-radius:6px; outline:0; }}
+    QListWidget {{ border:1px solid {soft_line}; border-radius:10px; outline:0; }}
     QListWidget::item {{ padding:8px; }}
     QListWidget#trackLyrics::item {{ padding:9px 12px; font-size:16px; font-weight:640; }}
     QListWidget::item:selected {{ background:{c['hover']}; }}
@@ -110,29 +130,95 @@ class Canvas(QWidget):
         painter.fillRect(bounds, wash)
 
 
+class Crossfade:
+    """Fade a visual snapshot away while the incoming UI remains interactive."""
+
+    def __init__(self, host):
+        self.host = host
+        self.cover = QLabel(host)
+        self.cover.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.cover.hide()
+        self.effect = QGraphicsOpacityEffect(self.cover)
+        self.cover.setGraphicsEffect(self.effect)
+        self.motion = QPropertyAnimation(self.effect, b"opacity", self.cover)
+        self.motion.setDuration(175)
+        self.motion.setStartValue(1.0)
+        self.motion.setEndValue(0.0)
+        self.motion.setEasingCurve(QEasingCurve.Type.InOutQuad)
+        self.motion.finished.connect(self.clear)
+
+    def clear(self):
+        self.motion.stop()
+        self.cover.hide()
+        self.cover.clear()
+
+    def capture(self, enabled):
+        self.clear()
+        if enabled and self.host.isVisible():
+            return self.host.grab()
+        return None
+
+    def show(self, snapshot):
+        if snapshot is None or snapshot.isNull():
+            return
+        self.cover.setGeometry(self.host.rect())
+        self.cover.setPixmap(snapshot)
+        self.cover.raise_()
+        self.effect.setOpacity(1.0)
+        self.cover.show()
+        self.motion.start()
+
+
 class GlassPanel(QFrame):
     """Artwork-tinted depth and a soft highlight on custom desktop surfaces."""
 
-    def __init__(self, colors, *, radius=16, bright=False, vertical=False):
+    def __init__(self, colors, *, radius=17, bright=False, vertical=False, floating=False):
         super().__init__()
         self.colors = colors
         self.radius = radius
         self.bright = bright
         self.vertical = vertical
+        self.floating = floating
         self.tint = QColor(colors["accent"])
+        self.target_tint = self.tint
+        self.tint_motion = None
 
-    def set_tint(self, color):
+    def set_tint(self, color, animate=False):
         color = QColor(color)
-        if color != self.tint:
-            self.tint = color
-            self.update()
+        if color == self.target_tint:
+            return
+        self.target_tint = color
+        if self.tint_motion:
+            self.tint_motion.stop()
+        if not animate or not self.isVisible():
+            self.apply_tint(color)
+            return
+        if not self.tint_motion:
+            self.tint_motion = QVariantAnimation(self)
+            self.tint_motion.setDuration(240)
+            self.tint_motion.setEasingCurve(QEasingCurve.Type.OutCubic)
+            self.tint_motion.valueChanged.connect(self.apply_tint)
+        self.tint_motion.setStartValue(self.tint)
+        self.tint_motion.setEndValue(color)
+        self.tint_motion.start()
+
+    def apply_tint(self, color):
+        self.tint = color
+        self.update()
 
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        box = QRectF(self.rect()).adjusted(.6, .6, -.6, -.6)
+        inset = 4 if self.floating else .6
+        box = QRectF(self.rect()).adjusted(inset, .7, -inset, -inset - .7)
         if box.isEmpty():
             return
+        if self.floating:
+            painter.setPen(Qt.PenStyle.NoPen)
+            for spread, opacity in ((4, 16), (3, 22), (2, 32), (1, 45)):
+                shadow = box.translated(0, 1.5).adjusted(-spread, -spread / 2, spread, spread / 2)
+                painter.setBrush(QColor(0, 0, 0, opacity))
+                painter.drawRoundedRect(shadow, self.radius + spread, self.radius + spread)
         edge = QPainterPath()
         edge.addRoundedRect(box, self.radius, self.radius)
         base = self.colors["panel"]
@@ -151,11 +237,20 @@ class GlassPanel(QFrame):
             light.setColorAt(1, highlight)
             painter.fillPath(edge, light)
         outline = QLinearGradient(box.topLeft(), box.bottomRight())
-        outline.setColorAt(0, blend(self.colors["line"], self.colors["text"], .27))
-        outline.setColorAt(.53, QColor(self.colors["line"]))
+        outline.setColorAt(0, blend(self.colors["line"], self.colors["text"], .41 if self.bright else .26))
+        outline.setColorAt(.35, blend(self.colors["line"], self.tint, .24))
+        outline.setColorAt(.66, QColor(self.colors["line"]))
         outline.setColorAt(1, blend(self.colors["line"], self.colors["bg"], .30))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(QBrush(outline), 1))
         painter.drawPath(edge)
+        inner = box.adjusted(1.2, 1.2, -1.2, -1.2)
+        reflection = QLinearGradient(inner.topLeft(), inner.bottomLeft())
+        reflection.setColorAt(0, QColor(255, 255, 255, 30 if self.bright else 15))
+        reflection.setColorAt(.60, QColor(255, 255, 255, 0))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QBrush(reflection), 1))
+        painter.drawRoundedRect(inner, self.radius - 1, self.radius - 1)
 
 
 # Normal, custom icons use the same 24-unit artwork grid.
