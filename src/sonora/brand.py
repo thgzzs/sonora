@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QBrush
+from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QBrush
 
 
 def paint_mark(painter, bounds, brush):
@@ -53,18 +53,26 @@ def brand_pixmap(edge, ratio, color):
     return pixmap
 
 
-def paint_app_icon(painter, edge):
+def paint_app_icon(painter, edge, *, accent="#74ddc6", surface="#1c3431", base="#121c1c", rim="#538076"):
     painter.scale(edge / 100, edge / 100)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     background = QLinearGradient(4, 4, 96, 96)
-    background.setColorAt(0, QColor("#392965"))
-    background.setColorAt(.60, QColor("#201933"))
-    background.setColorAt(1, QColor("#101121"))
+    background.setColorAt(0, QColor(surface))
+    background.setColorAt(1, QColor(base))
     painter.setBrush(background)
-    painter.setPen(QPen(QColor("#78649f"), 1.1))
+    painter.setPen(QPen(QColor(rim), 1.1))
     painter.drawRoundedRect(QRectF(3.5, 3.5, 93, 93), 21, 21)
-    ink = QLinearGradient(0, 0, 100, 100)
-    ink.setColorAt(0, QColor("#e2cbff"))
-    ink.setColorAt(.58, QColor("#b6a4ff"))
-    ink.setColorAt(1, QColor("#92ccf5"))
-    paint_mark(painter, QRectF(7, 7, 86, 86), QBrush(ink))
+    paint_mark(painter, QRectF(7, 7, 86, 86), QBrush(QColor(accent)))
+
+
+def app_icon(colors):
+    result = QIcon()
+    for edge in (16, 24, 32, 48, 64):
+        pixmap = QPixmap(edge, edge)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        paint_app_icon(painter, edge, accent=colors["accent"], surface=colors["canvas"],
+                       base=colors["bg"], rim=colors["rim"])
+        painter.end()
+        result.addPixmap(pixmap)
+    return result

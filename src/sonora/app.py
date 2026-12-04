@@ -11,7 +11,7 @@ from pathlib import Path
 from sqlite3 import Error as DatabaseError
 
 from PySide6.QtCore import QEvent, QSize, QSignalBlocker, QStandardPaths, QThread, QTimer, Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QIcon, QImageReader, QKeySequence, QShortcut
+from PySide6.QtGui import QDesktopServices, QImageReader, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QBoxLayout, QCheckBox, QDialog, QDialogButtonBox,
     QFileDialog, QFormLayout, QFrame, QGridLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem,
@@ -20,8 +20,8 @@ from PySide6.QtWidgets import (
 )
 
 from . import playback
-from .brand import brand_pixmap
-from .i18n import translate
+from .brand import app_icon, brand_pixmap
+from .i18n import apply_popup_language, translate
 from .library import OFFLINE, PAGE, RULES, Catalog, clock, parse_search, read_playlist, scan
 from .loudness import analyze, fallback_gain
 from .lyrics import load_lyrics
@@ -145,7 +145,6 @@ class Window(QMainWindow):
         self.notice = ""
         self.lyrics = []
         self.setWindowTitle("Sonora")
-        self.setWindowIcon(QIcon(str(Path(__file__).with_name("sonora.png"))))
         screen = self.screen().availableGeometry()
         self.setMinimumSize(455, 380)
         self.resize(min(1440, screen.width()), min(900, screen.height()))
@@ -209,6 +208,8 @@ class Window(QMainWindow):
 
     def build(self):
         self.art.set_theme(self.colors())
+        apply_popup_language(self.settings.get("language", "en"))
+        self.setWindowIcon(app_icon(self.colors()))
         self.setPalette(widget_palette(self.colors()))
         self.setStyleSheet(stylesheet(self.colors(), self.settings.get("density", "Cozy"), self.settings.get("scale", 100)))
         main = Canvas(self.colors())
@@ -2685,6 +2686,7 @@ class Window(QMainWindow):
             if previous:
                 previous.deleteLater()
             self.tray.setToolTip("Sonora")
+            self.tray.setIcon(self.windowIcon())
             self.tray.show()
         elif self.tray:
             self.tray.hide()
@@ -2812,7 +2814,8 @@ class Window(QMainWindow):
         if self.closed:
             super().closeEvent(event)
             return
-        if not self.force_quit and not self.closing and self.can_close_to_tray():
+        if (not self.force_quit and not self.closing and not QApplication.instance().isSavingSession()
+                and self.can_close_to_tray()):
             self.save_state()
             self.hide()
             event.ignore()

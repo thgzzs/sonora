@@ -16,7 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QFontInfo
 from PySide6.QtTest import QSignalSpy, QTest
-from PySide6.QtWidgets import QApplication, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QDialogButtonBox, QSystemTrayIcon
 
 from sonora import playback
 from sonora.app import Window
@@ -62,6 +62,7 @@ class WindowTests(unittest.TestCase):
             try:
                 window.resize(960, 680)
                 window.show()
+                old_icon = window.windowIcon().cacheKey()
                 window.navigate("Songs")
                 window.navigate("Home")
                 self.wait_for(lambda: window.page.graphicsEffect() is None)
@@ -86,7 +87,10 @@ class WindowTests(unittest.TestCase):
                     settings.apply()
                     dsp.assert_not_called()
                 self.assertEqual(window.colors()["tint"], "#ad493e")
+                self.assertNotEqual(window.windowIcon().cacheKey(), old_icon)
                 self.assertEqual(window.search.placeholderText(), "Buscar na biblioteca")
+                buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+                self.assertEqual(buttons.button(QDialogButtonBox.StandardButton.Cancel).text(), "Cancelar")
                 self.assertEqual(window.play_button.accessibleName(), "Reproduzir")
                 window.navigate("Songs")
                 model = window.active_table.model() if window.active_table else None

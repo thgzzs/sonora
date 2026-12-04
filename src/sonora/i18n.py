@@ -1,5 +1,7 @@
 """Offline translations for Sonora's interface. Catalog and settings keys stay stable."""
 
+from PySide6.QtCore import QCoreApplication, QTranslator
+
 LANGUAGES = {"en": "English", "pt-BR": "Português (Brasil)"}
 
 PORTUGUESE = {
@@ -100,3 +102,38 @@ MESSAGES = {"pt-BR": PORTUGUESE}
 
 def translate(language, text):
     return MESSAGES.get(language, {}).get(text, text)
+
+
+QT_PORTUGUESE = {
+    "Open": "Abrir", "&Open": "&Abrir", "Save": "Salvar", "&Save": "&Salvar", "Cancel": "Cancelar",
+    "Close": "Fechar", "Apply": "Aplicar", "Reset": "Redefinir", "Yes": "Sim", "&Yes": "&Sim", "No": "Não",
+    "&No": "&Não", "Help": "Ajuda", "Retry": "Tentar novamente", "Ignore": "Ignorar", "Discard": "Descartar",
+    "Select a Directory": "Escolher uma pasta", "Choose": "Escolher", "Computer": "Computador",
+    "Look in:": "Local:", "File &name:": "&Nome do arquivo:", "Files of type:": "Tipo de arquivo:",
+    "Files of &type:": "&Tipo de arquivo:", "All Files (*)": "Todos os arquivos (*)", "New Folder": "Nova pasta",
+    "List View": "Lista", "Detail View": "Detalhes", "Parent Directory": "Pasta anterior",
+    "Create New Folder": "Criar pasta", "Select Color": "Escolher cor", "Basic colors": "Cores básicas",
+    "Custom colors": "Cores personalizadas", "Add to Custom Colors": "Adicionar às cores personalizadas",
+}
+
+
+class PopupTranslator(QTranslator):
+    def isEmpty(self):
+        return False
+
+    def translate(self, context, sourceText, disambiguation=None, n=-1):
+        if context in ("QPlatformTheme", "QFileDialog", "QDialogButtonBox", "QColorDialog", "QMessageBox"):
+            return QT_PORTUGUESE.get(sourceText)
+        return None
+
+
+def apply_popup_language(language):
+    app = QCoreApplication.instance()
+    current = getattr(app, "sonora_popup_translator", None)
+    if language == "pt-BR" and current is None:
+        app.sonora_popup_translator = PopupTranslator(app)
+        app.installTranslator(app.sonora_popup_translator)
+    elif language != "pt-BR" and current is not None:
+        app.removeTranslator(current)
+        current.deleteLater()
+        app.sonora_popup_translator = None
