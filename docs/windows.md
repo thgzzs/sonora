@@ -6,11 +6,11 @@ The Windows package is unsigned. It bundles the runtime and loads it from the di
 
 Minimize, maximize or restore, and close are in the upper-right corner of Sonora. Drag the open area beside them to move the window, double-click it to maximize or restore, or drag an outside edge to resize. The full-screen button stays at the right end of the playback controls.
 
-The Windows archive includes Python, Qt, GStreamer, and the libraries needed by their plug-ins. The Debian package declares these as system dependencies. The 7z archive uses solid compression and extracts to the same files and disk footprint as the ZIP.
+The Windows archive includes Python, the Qt modules Sonora uses, GStreamer and the libraries needed by their plug-ins, including the FFmpeg decoding stack. The Debian package declares runtime components as system dependencies. The Windows package omits Qt test bindings, the offscreen test plug-in, Python development modules, and encoder- or test-only plug-ins. The solid 7z and ZIP contain the same runtime. The Windows workflow publishes an unpacked size, archive sizes, SHA-256 hashes and the largest files alongside its test artifacts.
 
 ## Build and verification
 
-The [Windows workflow](https://github.com/thgzzs/sonora/actions/workflows/windows.yml) uses a Windows x64 runner and MSYS2 UCRT64 dependencies. It builds the Windows media-session bridge with the Windows SDK, then runs the packaged executable against FLAC, WAV, AIFF, MP3, AAC, Vorbis and Opus fixtures. The smoke check requires a native media session, an available WASAPI plug-in, a progressing software sink and a waveform. It minimizes the window, posts native pause, seek and play messages, and checks that playback responds. The bundled runtime also runs the decoded PCM trim suite in isolation. Windows shell routing and sound through a physical device require the checks below.
+The [Windows workflow](https://github.com/thgzzs/sonora/actions/workflows/windows.yml) uses a Windows x64 runner and MSYS2 UCRT64 dependencies. It builds the Windows media-session bridge with the Windows SDK, then runs the portable executable against FLAC, WAV, AIFF, MP3, AAC, ALAC, Vorbis, Opus and WavPack fixtures. The smoke check requires a native media session, an available WASAPI plug-in, a progressing software sink and a waveform. It opens integrated settings, applies a new light palette while playing, minimizes the window, and checks native pause, seek and play messages. The bundled runtime also runs the decoded PCM trim suite in isolation. Windows shell routing and sound through a physical device require the checks below.
 
 The release workflow generates the 7z from the tested ZIP and extracts both archives to compare their contents byte for byte before publishing.
 

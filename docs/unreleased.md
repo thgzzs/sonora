@@ -1,5 +1,12 @@
 # Unreleased
 
+## Desktop interface
+
+- Settings now fill the player window. Appearance, Audio, Equalizer, Desktop and Shortcuts have separate tabs. Appearance previews theme, accent and scale before applying. English and Brazilian Portuguese can be selected without restarting. The main views, settings and common dialogs use the selected language; fallback text remains available in English.
+- Dark, light and OLED themes use neutral surfaces tinted by the active accent. The accent also covers the waveform, navigation, settings, fallback artwork and the running app icon. The window has rounded corners in restored frameless mode. Page animations fade in current content and respect reduced-motion settings.
+- The centered playback controls, equal-width time labels and aligned volume controls adapt to compact windows. Lists use aligned numbers and durations, and menus use the same colors and font as the player. Play and pause update transport state without rebuilding track or inspector widgets.
+- In **Settings → Desktop**, enable **Keep playing when the window is closed** to send Sonora to the notification area. The tray menu restores the player, controls playback or quits. This setting is available when the desktop provides a system tray.
+
 ## Playback
 
 - On Windows, the portable build registers an operating-system media session. Now Playing shows the title, artist, album and available artwork. The session accepts play, pause, next, previous, stop and seek commands. The app retains its in-window media-key shortcuts when the bridge is unavailable.

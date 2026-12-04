@@ -6,6 +6,7 @@
 | --- | --- |
 | `app.py` | Qt window, routing, interactions, presentation of playback state and background scan coordination |
 | `ui.py` | Theme tokens, artwork cache, icons, keyboard-operable widgets and paginated table model |
+| `settings.py`, `i18n.py` | Integrated settings tabs, palette preview and offline interface translations |
 | `library.py` | SQLite schema, search, incremental indexing, metadata reads, playlists, and backups |
 | `playback.py` | GStreamer adapter, device monitoring, DSP, bounded track playback and the transport-independent play queue |
 | `cue.py`, `loudness.py`, `tags.py` | Local CUE parsing, cached ReplayGain measurements and transactional file-tag updates |

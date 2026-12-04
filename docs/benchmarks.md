@@ -92,3 +92,12 @@ The decoder check generates a 23,457-frame, 48 kHz mono reference with an audibl
 | Opus | 23,457 frames, both markers aligned | 23,457 frames, both markers aligned |
 
 The packaged Windows command runs against the bundled plug-ins. Codec expectations apply to these fixtures and backends. Gapless CUE wall-clock timing, additional encoder variants, and physical-output continuity require separate measurements.
+
+## Play/pause response
+
+On Debian 13 with offscreen Qt and a clocked GStreamer software sink, the harness sampled 80 alternating pause/resume calls in each run. The previous draft at `7fac9c0` returned in 0.80–0.92 ms median and 4.01–4.13 ms p95. The updated handler returned in 0.24–0.28 ms median and 0.47–0.58 ms p95. It leaves layout, artwork and waveform state in place and uses the existing autosave timer. These timings measure the handler through return, with the same media and settings on both revisions. Physical Windows output latency and audible stutter require endpoint tests.
+
+```sh
+QT_QPA_PLATFORM=offscreen PYTHONPATH="$checkout/src" .venv/bin/python tools/transport_benchmark.py \
+  "/tmp/sonora-fixtures/After the Rain/01 Silver Distance.flac"
+```
