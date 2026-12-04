@@ -12,37 +12,86 @@ from .playback import Gst
 TAG_NAMES = (Gst.TAG_TRACK_GAIN, Gst.TAG_TRACK_PEAK, Gst.TAG_ALBUM_GAIN, Gst.TAG_ALBUM_PEAK)
 
 
-def decode_gain(pipeline, file, stopped):
+def decode_gain(pipeline, track, stopped):
     source = pipeline.get_by_name("source")
-    source.set_property("uri", Path(file).absolute().as_uri())
+    source.set_property("uri", Path(track.path).absolute().as_uri())
     bus = pipeline.get_bus()
     watch = Gst.MessageType.TAG | Gst.MessageType.EOS | Gst.MessageType.ERROR
     started = monotonic()
     result = None
-    pipeline.set_state(Gst.State.PLAYING)
-    while not stopped():
-        event = bus.timed_pop_filtered(70 * Gst.MSECOND, watch)
-        if monotonic() - started > 180:
-            raise ValueError("Could not finish analyzing this recording.")
-        if event is None:
-            continue
-        if event.type == Gst.MessageType.ERROR:
-            raise ValueError(event.parse_error()[0].message)
-        if event.type == Gst.MessageType.EOS:
-            if result is None:
-                raise ValueError("Audio was too short or could not be analyzed.")
-            return result
-        tags = event.parse_tag()
-        gain = tuple(value if found and isfinite(value) else None for found, value in
-                     (tags.get_double(key) for key in TAG_NAMES))
-        if gain[0] is not None and gain[1] is not None:
-            result = gain
-    return None
+    gate = pipeline.get_by_name("range_gate")
+    pad = gate.get_static_pad("sink")
+    output = gate.get_static_pad("src")
+    probe = None
+    seeking = False
+    started_range = not (track.segment_start or track.segment_end)
+
+    def open_at_range(_, info):
+        nonlocal started_range
+        if info.type & Gst.PadProbeType.BUFFER:
+            if not started_range:
+                data = info.get_buffer()
+                output.push_event(Gst.Event.new_gap(data.pts, data.duration))
+                return Gst.PadProbeReturn.DROP
+            return Gst.PadProbeReturn.OK
+        event = info.get_event()
+        if seeking and event.type == Gst.EventType.SEGMENT:
+            segment = event.parse_segment()
+            if (segment.format == Gst.Format.TIME and segment.start == track.segment_start
+                    and (not track.segment_end or segment.stop == track.segment_end)):
+                started_range = True
+                return Gst.PadProbeReturn.REMOVE
+        return Gst.PadProbeReturn.OK
+
+    try:
+        if not started_range:
+            # Admit PCM only on the requested decoded segment. A GAP during
+            # preroll lets the sink become ready without measuring the initial audio.
+            probe = pad.add_probe(Gst.PadProbeType.BUFFER | Gst.PadProbeType.EVENT_DOWNSTREAM, open_at_range)
+            pipeline.set_state(Gst.State.PAUSED)
+            while not stopped():
+                event = bus.timed_pop_filtered(70 * Gst.MSECOND, Gst.MessageType.ASYNC_DONE | Gst.MessageType.ERROR)
+                if event and event.type == Gst.MessageType.ERROR:
+                    raise ValueError(event.parse_error()[0].message)
+                if event:
+                    break
+                if monotonic() - started > 10:
+                    raise ValueError("The decoder could not prepare this CUE track for analysis.")
+            if stopped():
+                return None
+            seeking = True
+            end_kind = Gst.SeekType.SET if track.segment_end else Gst.SeekType.NONE
+            if not pipeline.seek(1., Gst.Format.TIME, Gst.SeekFlags.FLUSH | Gst.SeekFlags.ACCURATE,
+                                 Gst.SeekType.SET, track.segment_start, end_kind, track.segment_end):
+                raise ValueError("The decoder could not seek to this CUE track for analysis.")
+        pipeline.set_state(Gst.State.PLAYING)
+        while not stopped():
+            event = bus.timed_pop_filtered(70 * Gst.MSECOND, watch)
+            if monotonic() - started > 180:
+                raise ValueError("Could not finish analyzing this recording.")
+            if event is None:
+                continue
+            if event.type == Gst.MessageType.ERROR:
+                raise ValueError(event.parse_error()[0].message)
+            if event.type == Gst.MessageType.EOS:
+                if result is None or not started_range:
+                    raise ValueError("Audio was too short or could not be analyzed.")
+                return result
+            tags = event.parse_tag()
+            gain = tuple(value if found and isfinite(value) else None for found, value in
+                         (tags.get_double(key) for key in TAG_NAMES))
+            if gain[0] is not None and gain[1] is not None:
+                result = gain
+        return None
+    finally:
+        if probe is not None and not started_range:
+            pad.remove_probe(probe)
 
 
 def new_pipeline():
     pipeline = Gst.parse_launch(
         "audioconvert name=input ! audioresample ! audio/x-raw,format=F32LE,channels=2 "
+        "! identity name=range_gate "
         "! rganalysis name=analysis forced=true ! fakesink name=result sync=false"
     )
     source = Gst.ElementFactory.make("uridecodebin", "source")
@@ -79,8 +128,6 @@ def analyze(catalog, tracks, album, stopped, progress):
         if stopped():
             return 0, 0, errors, True
         try:
-            if track.cue_path:
-                raise ValueError("Analyze the source file for a CUE track.")
             info = Path(track.path).stat()
             expected = (info.st_mtime_ns, info.st_size)
             saved = catalog.query("SELECT mtime,size FROM tracks WHERE id=? AND missing=0", (track.id,))
@@ -93,7 +140,8 @@ def analyze(catalog, tracks, album, stopped, progress):
             errors.append(f"{Path(track.path).name}: {exc}")
     if album and errors:
         return 0, 0, errors, False
-    album_key = sha256(repr(sorted((track.id, mtime, size) for track, mtime, size in rows)).encode()).hexdigest() if album else ""
+    signatures = [(track.id, mtime, size, track.segment_start, track.segment_end) for track, mtime, size in rows]
+    album_key = sha256(repr(sorted(signatures)).encode()).hexdigest() if album else ""
     cached = 0
     pending = []
     for track, mtime, size in rows:
@@ -118,7 +166,7 @@ def analyze(catalog, tracks, album, stopped, progress):
             if stopped():
                 break
             try:
-                result = decode_gain(pipeline, track.path, stopped)
+                result = decode_gain(pipeline, track, stopped)
                 if result is None:
                     break
                 track_gain, track_peak, album_gain, album_peak = result

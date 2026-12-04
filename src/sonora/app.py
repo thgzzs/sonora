@@ -1450,6 +1450,9 @@ class Window(QMainWindow):
             if event == "device-removed" and self.engine.device and message == self.engine.device:
                 self.recover_output()
                 break
+            elif event == "output-error":
+                self.recover_output(message)
+                break
             elif event == "device-added" and not self.engine.device and message == self.settings.get("device"):
                 self.notify("Your preferred output is available again. Select it in the audio output menu.")
             elif event == "ended":
@@ -1751,14 +1754,17 @@ class Window(QMainWindow):
             self.open_track(self.current.id, playing=self.is_playing, offset=offset)
         self.save_state()
 
-    def recover_output(self):
+    def recover_output(self, reason=None):
         """Keep the preferred device saved while temporarily using system output."""
         track, position, playing = self.current, self.position, self.is_playing
         self.engine.choose_device("")
         if track:
             self.open_track(track.id, playing=playing, offset=position)
         self.update_inspector()
-        self.notify("Audio output disconnected. Using the system default.")
+        self.notify("Audio output failed. Using the system default." if reason
+                    else "Audio output disconnected. Using the system default.")
+        if reason:
+            self.notice_label.setToolTip(reason)
 
     def set_mode(self, mode):
         old = self.mode
@@ -2450,12 +2456,19 @@ class Window(QMainWindow):
         dialog.exec()
 
     def scan_album_gain(self, track):
-        if self.db.query("""SELECT 1 FROM tracks WHERE album=? AND COALESCE(NULLIF(album_artist,''),artist)=?
-            AND missing<>0 LIMIT 1""", (track.album, track.album_artist or track.artist)):
+        album = track.album, track.album_artist or track.artist
+        if track.cue_path:
+            unavailable = self.db.query("SELECT 1 FROM tracks WHERE cue_path=? AND missing<>0 LIMIT 1", (track.cue_path,))
+            keys = self.db.file_track_ids(track.cue_path)
+            found = self.db.track_map(keys)
+            tracks = [found[key] for key in keys if key in found]
+        else:
+            unavailable = self.db.query("""SELECT 1 FROM tracks WHERE album=? AND COALESCE(NULLIF(album_artist,''),artist)=?
+                AND cue_path='' AND missing<>0 LIMIT 1""", album)
+            tracks = [item for item in self.db.tracks(group=("album", album), sort="album", limit=-1) if not item.cue_path]
+        if unavailable:
             self.notify("Reconnect the entire album before analyzing album gain.")
             return
-        tracks = self.db.tracks(group=("album", (track.album, track.album_artist or track.artist)),
-                                sort="album", limit=-1)
         self.scan_gain(tracks, album=True)
 
     def scan_gain(self, tracks, *, album=False):

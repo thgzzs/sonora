@@ -9,6 +9,7 @@ from contextlib import ExitStack
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -17,8 +18,9 @@ from PySide6.QtGui import QFontInfo
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication
 
+from sonora import playback
 from sonora.app import Window
-from sonora.library import Catalog
+from sonora.library import Catalog, scan
 from sonora.playback import AudioEngine, Gst
 from sonora.ui import AlbumGrid, THEMES, contrast, theme_palette
 
@@ -214,3 +216,75 @@ class WindowTests(unittest.TestCase):
             second.navigate("Playlist", key)
             self.assertEqual(second.active_table.model().rowCount(), 2)
             second.close()
+
+    def test_cue_queue_and_software_output_recovery(self):
+        with tempfile.TemporaryDirectory() as temp, ExitStack() as cleanup:
+            root = Path(temp)
+            audio = root / "Album.wav"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=6", str(audio)], check=True)
+            cue = root / "Album.cue"
+            cue.write_text('TITLE "Queue album"\nFILE "Album.wav" WAVE\n'
+                           'TRACK 01 AUDIO\nTITLE "First"\nINDEX 01 00:00:00\n'
+                           'TRACK 02 AUDIO\nTITLE "Second"\nINDEX 01 00:02:00\n'
+                           'TRACK 03 AUDIO\nTITLE "Third"\nINDEX 01 00:04:00\n', encoding="utf-8")
+            database = Catalog(root / "state")
+            self.assertEqual(scan(database, [str(cue)], playback, lambda *_: None, lambda: False)[2:], (0, []))
+            first, second, third = database.file_track_ids(str(cue))
+
+            def new_sink():
+                sink = Gst.ElementFactory.make("fakesink")
+                sink.set_property("sync", True)
+                return sink
+
+            def new_window():
+                window = Window(database, AudioEngine(new_sink()))
+                cleanup.callback(window.close)
+                window.show()
+                return window
+
+            before = new_window()
+            before.play_collection([first, second, third])
+            self.wait_for(lambda: before.position > 150)
+            before.toggle_play()
+            before.seek(1750)
+            self.wait_for(lambda: 1650 <= before.position <= 1850)
+            self.assertFalse(before.is_playing)
+            with patch.object(before.engine, "continue_segment", wraps=before.engine.continue_segment) as advance:
+                before.toggle_play()
+                self.wait_for(lambda: before.current.id == second and before.position > 120)
+                advance.assert_called_once_with(2 * Gst.SECOND, 4 * Gst.SECOND)
+            before.next()
+            self.wait_for(lambda: before.current.id == third and before.position > 120)
+            before.toggle_play()
+            before.seek(850)
+            self.wait_for(lambda: 750 <= before.position <= 950)
+            before.close()
+            self.wait_for(lambda: before.closed)
+
+            after = new_window()
+            self.assertEqual(after.current.id, third)
+            self.assertFalse(after.is_playing)
+            self.wait_for(lambda: 750 <= after.position <= 950 and after.engine.pending_seek is None)
+            device = Mock()
+            device.create_element.return_value = new_sink()
+            with patch.object(after.engine, "devices", return_value={"external": ("Test endpoint", device)}):
+                after.change_device("external")
+            self.wait_for(lambda: after.engine.pending_seek is None)
+            after.toggle_play()
+            self.wait_for(lambda: after.position >= 950)
+            offset = after.position
+            with patch.object(after.engine, "poll", return_value=[("device-removed", "external")]):
+                after.poll_audio()
+            self.assertEqual(after.settings["device"], "external")
+            self.assertEqual(after.engine.device, "")
+            self.assertEqual(after.current.id, third)
+            self.wait_for(lambda: after.position > offset and after.engine.pending_seek is None)
+            self.assertTrue(after.is_playing)
+            after.seek(350)
+            with patch.object(after.engine, "devices", return_value={"external": ("Test endpoint", device)}):
+                after.change_device("external")
+            self.wait_for(lambda: after.engine.pending_seek is None)
+            error = playback.GLib.Error.new_literal(Gst.ResourceError.quark(), "Endpoint write failed", Gst.ResourceError.WRITE)
+            after.engine.bus.post(Gst.Message.new_error(after.engine.sink, error, "virtual endpoint test"))
+            self.wait_for(lambda: after.engine.device == "" and after.position > 400)
+            self.assertEqual(after.settings["device"], "external")

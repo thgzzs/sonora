@@ -17,7 +17,10 @@ from sonora.playback import AudioEngine, Gst
 from sonora.waveform import PEAKS, decode_peaks
 
 
-@unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is used only to generate test files")
+FFMPEG = os.environ.get("SONORA_TEST_FFMPEG") or shutil.which("ffmpeg")
+
+
+@unittest.skipUnless(FFMPEG, "ffmpeg is used only to generate test files")
 class PlaybackTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -32,7 +35,7 @@ class PlaybackTests(unittest.TestCase):
             audio.setparams((2, 2, cls.rate, 0, "NONE", "not compressed"))
             audio.writeframes(cls.pcm)
         cls.file = cls.root / "reference.flac"
-        subprocess.run(["ffmpeg", "-v", "error", "-i", str(source), "-c:a", "flac",
+        subprocess.run([FFMPEG, "-v", "error", "-i", str(source), "-c:a", "flac",
                         "-metadata", "title=Reference", "-metadata", "artist=Sonora Test",
                         str(cls.file)], check=True)
 
@@ -109,7 +112,7 @@ class PlaybackTests(unittest.TestCase):
         for extension, encoder in cases:
             with self.subTest(extension=extension):
                 source = self.root / f"codec.{extension}"
-                subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
                                 "sine=frequency=499:sample_rate=48000:duration=0.4",
                                 "-c:a", encoder, str(source)], check=True)
                 engine, sink = self.make_engine("appsink", sync=False)
@@ -141,13 +144,25 @@ class PlaybackTests(unittest.TestCase):
                 if 40 < i < 450 or frames - 480 < i < frames - 40 else b"\0\0"
                 for i in range(frames)
             ))
-        cases = (("mp3", "libmp3lame", ("-q:a", "2")), ("m4a", "aac", ("-b:a", "192k")),
-                 ("opus", "libopus", ("-b:a", "128k")))
-        for extension, encoder, options in cases:
-            with self.subTest(extension=extension):
-                target = original.with_suffix(f".{extension}")
-                subprocess.run(["ffmpeg", "-v", "error", "-i", str(original), "-c:a", encoder,
+        cases = (("mp3-ffmpeg", "mp3", "libmp3lame", ("-q:a", "2")),
+                 ("mp3-lame", "mp3", "libmp3lame", ("-q:a", "2")),
+                 ("m4a", "m4a", "aac", ("-b:a", "192k")), ("opus", "opus", "libopus", ("-b:a", "128k")))
+        for name, extension, encoder, options in cases:
+            with self.subTest(name=name):
+                target = self.root / f"{name}.{extension}"
+                subprocess.run([FFMPEG, "-v", "error", "-i", str(original), "-c:a", encoder,
                                 *options, str(target)], check=True)
+                if name == "mp3-lame":
+                    # The FFmpeg muxer writes the LAME-compatible fields with its own ID.
+                    # Exercise the parser's LAME-ID path with the same delay/padding and PCM.
+                    data = bytearray(target.read_bytes())
+                    xing = data.index(b"Xing", 0, 1024)
+                    match = next((offset for marker in (b"Lavc", b"Lavf", b"LAME")
+                                  if (offset := data.find(marker, xing, xing + 256)) >= 0), None)
+                    self.assertIsNotNone(match, "Encoder did not write a recognized Xing extension")
+                    encoder_id = match
+                    data[encoder_id:encoder_id + 9] = b"LAME3.100"
+                    target.write_bytes(data)
                 engine, sink = self.make_engine("appsink", sync=False)
                 sink.set_property("caps", Gst.Caps.from_string("audio/x-raw,format=S16LE,rate=48000,channels=1"))
                 sink.set_property("emit-signals", True)
@@ -166,14 +181,15 @@ class PlaybackTests(unittest.TestCase):
                 self.assertTrue(audible)
                 actual = len(pcm) // 2
                 first, last = audible[0], audible[-1]
-                print(f"\nPCM trim {extension} ({Gst.version_string()}): {actual}/{frames} frames, "
+                print(f"\nPCM trim {name} ({Gst.version_string()}): {actual}/{frames} frames, "
                       f"audible markers {first}–{last}", flush=True)
-                # 1.26 backends can leave MP3 priming/padding or lose the AAC opening
-                # marker. Track that behavior explicitly without masking larger losses.
+                # Decoder variants may leave FFmpeg-tagged MP3 padding or lose the AAC
+                # opening marker. Track that behavior explicitly without masking larger losses.
                 self.assertLessEqual(abs(actual - frames), 2 * 1152)
                 self.assertLess(abs(last - (frames - 41)), 1152)
-                if extension == "opus" or os.environ.get("SONORA_REQUIRE_PCM_TRIM") == "1":
-                    self.assertEqual(actual, frames)
+                if (name in ("mp3-lame", "opus") or (extension == "m4a" and Gst.version()[:3] >= (1, 28, 9))
+                        or os.environ.get("SONORA_REQUIRE_PCM_TRIM") == "1"):
+                    self.assertLessEqual(abs(actual - frames), int(extension == "m4a"))
                     self.assertLess(abs(first - 41), 20)
                     self.assertLess(abs(last - (frames - 41)), 20)
                 elif extension == "mp3":

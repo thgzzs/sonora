@@ -31,6 +31,7 @@ class AudioEngine:
         self.wanted = Gst.State.NULL
         self.pending_seek = None
         self.segment_start = self.segment_end = 0
+        self.default_sink = sink
         self.sink = sink
         self.device = ""
         self.monitor = None
@@ -147,7 +148,10 @@ class AudioEngine:
             kind = message.type
             if kind == Gst.MessageType.ERROR:
                 error, _debug = message.parse_error()
-                events.append(("error", error.message))
+                selected_output_failed = (self.device and self.sink and message.src
+                                          and (message.src == self.sink or message.src.has_as_ancestor(self.sink))
+                                          and GLib.quark_from_string(error.domain) == Gst.ResourceError.quark())
+                events.append(("output-error" if selected_output_failed else "error", error.message))
             elif kind == Gst.MessageType.STREAM_START:
                 with self.lock:
                     if self.started and self.handoff:
@@ -192,7 +196,7 @@ class AudioEngine:
     def choose_device(self, key):
         if key == "":
             self.stop()
-            self.sink = None
+            self.sink = self.default_sink
         else:
             entry = self.devices().get(key)
             sink = entry[1].create_element(None) if entry else None

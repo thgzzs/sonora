@@ -1,4 +1,5 @@
 """Offline file-edit and loudness integration regressions."""
+import re
 import shutil
 import subprocess
 import tempfile
@@ -60,12 +61,21 @@ class AudioToolsTests(unittest.TestCase):
         catalog = Catalog(self.root / "state")
         scan(catalog, [str(self.first), str(self.second)], playback, lambda *_: None, lambda: False)
         tracks = catalog.tracks()
+        interrupted = []
+        progress = lambda done, total: interrupted.append((done, total))
+        self.assertEqual(analyze(catalog, tracks, False, lambda: bool(interrupted), progress), (1, 0, [], True))
+        self.assertEqual(analyze(catalog, tracks, False, lambda: False, lambda *_: None), (1, 1, [], False))
         self.assertEqual(analyze(catalog, tracks, True, lambda: False, lambda *_: None), (2, 0, [], False))
         first, second = [catalog.replaygain(track.id) for track in tracks]
         self.assertAlmostEqual(second[0] - first[0], 6, delta=.3)
         self.assertAlmostEqual(second[1] / first[1], .5, delta=.02)
         self.assertEqual(first[2:], second[2:])
         self.assertAlmostEqual(first[3], first[1], delta=.001)
+        reference = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(self.first), "-af",
+                                    "pan=stereo|c0=c0|c1=c0,replaygain", "-f", "null", "-"],
+                                   check=True, capture_output=True, text=True, encoding="utf-8", errors="replace").stderr
+        self.assertAlmostEqual(first[0], float(re.search(r"track_gain\s*=\s*([+-][\d.]+)", reference)[1]), delta=.15)
+        self.assertAlmostEqual(first[1], float(re.search(r"track_peak\s*=\s*([\d.]+)", reference)[1]), delta=.001)
         self.assertEqual(analyze(catalog, tracks, True, lambda: False, lambda *_: None), (0, 2, [], False))
         self.assertNotIn("replaygain_track_gain", FLAC(self.first))
 
@@ -85,3 +95,29 @@ class AudioToolsTests(unittest.TestCase):
         self.assertEqual(OggVorbis(target)["replaygain_track_gain"], ["-5.00 dB"])
         self.assertEqual(OggVorbis(target)["comment"], ["Keep this editorial note"])
         self.assertEqual(subprocess.check_output(decode), pcm)
+
+    def test_cue_replaygain_measures_only_each_segment(self):
+        Gst.init(None)
+        if not Gst.ElementFactory.find("rganalysis"):
+            self.skipTest("ReplayGain plug-in unavailable")
+        audio = self.root / "Sequence.flac"
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(self.first), "-i", str(self.second), "-filter_complex",
+                        "[0:a][1:a]concat=n=2:v=0:a=1", str(audio)], check=True)
+        cue = self.root / "Sequence.cue"
+        sheet = ('TITLE "Analyzed segments"\nFILE "Sequence.flac" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n'
+                 'TRACK 02 AUDIO\nINDEX 01 00:00:60\n')
+        cue.write_text(sheet, encoding="utf-8")
+        catalog = Catalog(self.root / "cue-catalog")
+        self.assertEqual(scan(catalog, [str(cue)], playback, lambda *_: None, lambda: False)[2:], (0, []))
+        ids = catalog.file_track_ids(str(cue))
+        tracks = [catalog.track(key) for key in ids]
+        self.assertEqual(analyze(catalog, tracks, True, lambda: False, lambda *_: None), (2, 0, [], False))
+        first, second = [catalog.replaygain(key) for key in ids]
+        self.assertAlmostEqual(second[0] - first[0], 6, delta=.3)
+        self.assertAlmostEqual(second[1] / first[1], .5, delta=.02)
+        self.assertEqual(first[2:], second[2:])
+        self.assertEqual(analyze(catalog, tracks, True, lambda: False, lambda *_: None), (0, 2, [], False))
+        cue.write_text(sheet.replace("00:00:60", "00:00:45"), encoding="utf-8")
+        scan(catalog, [str(cue)], playback, lambda *_: None, lambda: False)
+        self.assertEqual(catalog.file_track_ids(str(cue)), ids)
+        self.assertEqual([catalog.replaygain(key) for key in ids], [None, None])

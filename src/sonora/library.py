@@ -906,6 +906,8 @@ def scan(catalog: Catalog, paths: Iterable[str], gst, notify: Callable, stopped:
                                                     (identity, value["number"])).fetchall()
                             if len(candidates) == 1 and path_status(Path(candidates[0][1])) != AVAILABLE:
                                 db.execute("UPDATE tracks SET path=? WHERE id=?", (key, candidates[0][0]))
+                        db.execute("""DELETE FROM replaygain WHERE track IN (SELECT id FROM tracks WHERE path=:path
+                            AND (source_path<>:source_path OR segment_start<>:segment_start OR segment_end<>:segment_end))""", value)
                         columns = ",".join(value)
                         params = ",".join(":" + column for column in value)
                         changes = ",".join(f"{column}=excluded.{column}" for column in value if column not in ("path", "added"))
