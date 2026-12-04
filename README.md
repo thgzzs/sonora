@@ -1,0 +1,55 @@
+# Sonora
+
+Your music. Pure and simple.
+
+Sonora is a native desktop player for a local music collection. It uses Qt 6 for the interface, SQLite for its catalog, and GStreamer for audio. The current release target is Linux. Local playback requires no account or network connection.
+
+![Sonora library with the playback inspector](docs/sonora-library.png)
+
+## Install on Debian 13
+
+Build the Debian package from a checkout with `./packaging/build-deb.sh`, then install it with:
+
+```sh
+sudo apt install ./dist/sonora_0.1.0_all.deb
+sonora
+```
+
+The package declares desktop and GStreamer dependencies. Install the appropriate GStreamer output plug-in for your system. The optional `gstreamer1.0-libav` package enables additional decoders, such as the FFmpeg APE and WMA decoders. Decoder availability depends on your distribution.
+
+### Run from source
+
+On Debian 13 or Ubuntu 24.04:
+
+```sh
+sudo apt install python3-venv python3-gi gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 \
+  gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+  gstreamer1.0-libav gstreamer1.0-pulseaudio ffmpeg
+/usr/bin/python3 -m venv --system-site-packages .venv
+.venv/bin/pip install -e .
+.venv/bin/python -m sonora
+```
+
+Use the system Python when creating the environment so it can see the distribution’s PyGObject bindings. Use `--data-dir /path/to/data` to run with an isolated library. Audio files and music folders passed on the command line are indexed locally. Files passed directly also start playback.
+
+## Use Sonora
+
+- Choose **Add music** to import files, watch a folder, or import an M3U, M3U8, or PLS playlist. Watched folders are rescanned at startup and every three minutes. The **Music locations and backup** dialog manages folders, missing files, and database and artwork backups.
+- From a track’s context menu, play it, queue it, favorite it, add it to a playlist, or explicitly edit its file tags. Double-click a track or press Enter to play it. Ctrl+F opens local search.
+- Use the plus button beside **Playlists** to create a manual or rules-based collection. **Manage playlist** lets you rename, duplicate, export, or reorder a manual playlist.
+- The right pane switches between **Playing**, **Queue**, and **Lyrics**. Sonora reads matching local `.lrc` and `.txt` files or supported embedded plain-text lyrics.
+- **Settings** manages themes, density, accent, keyboard shortcuts, devices, ReplayGain, EQ, spectrum, balance, and preamp. The displayed source properties describe the indexed file. When available, sink caps describe what GStreamer negotiated at its sink input. They do not establish what the audio server or hardware delivers.
+- The transport has an output menu and a full-screen view. Settings also opens a mini player. Playback session, position, queue, and the volume are restored on restart. Playback waits for the listener to press Play.
+
+## Test and build
+
+```sh
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -v
+.venv/bin/pip install build
+.venv/bin/python -m build
+./packaging/build-deb.sh
+```
+
+FFmpeg generates the integration test music and is optional at runtime. The screenshots were captured from the Qt application with generated recordings and artwork. Those recordings are absent from shipping builds. [First launch](docs/sonora-first-launch.png) · [Album and queue](docs/sonora-album-queue.png) · [Compact view](docs/sonora-compact.png)
+
+See [architecture](docs/architecture.md), [benchmarks](docs/benchmarks.md), [remaining work](docs/limitations.md), and [contributing](CONTRIBUTING.md). Sonora is licensed under [GPL-3.0-or-later](LICENSE).
