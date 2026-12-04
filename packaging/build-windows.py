@@ -52,6 +52,8 @@ def package(prefix, out, repo):
     for name in ("gi", "shiboken6", "mutagen"):
         library = modules / name
         install(library)
+    for metadata in modules.glob("mutagen-*.dist-info"):
+        install(metadata)
     # Include the three Qt modules Sonora imports, plus QtTest for the packaged smoke checks.
     for item in (modules / "PySide6").iterdir():
         if item.suffix == ".py" or item.name == "support" or any(

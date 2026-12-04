@@ -7,6 +7,7 @@ on:
 jobs:
   portable:
     runs-on: windows-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: msys2/setup-msys2@v2
@@ -18,7 +19,7 @@ jobs:
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-python
             mingw-w64-ucrt-x86_64-python-gobject
-            mingw-w64-ucrt-x86_64-python-mutagen
+            mingw-w64-ucrt-x86_64-python-pip
             mingw-w64-ucrt-x86_64-pyside6
             mingw-w64-ucrt-x86_64-gstreamer
             mingw-w64-ucrt-x86_64-gst-plugins-base
@@ -29,6 +30,7 @@ jobs:
       - name: Test on Windows
         shell: msys2 {0}
         run: |
+          python -m pip install --break-system-packages mutagen==1.48.1
           export PYTHONPATH="$(cygpath -w "$PWD/src")"
           export QT_QPA_PLATFORM=offscreen
           python -m unittest discover -s tests -v
@@ -40,6 +42,7 @@ jobs:
           gcc -municode -mwindows -Wall -Wextra -O2 packaging/windows-launcher.c -o dist/Sonora/Sonora.exe
           ffmpeg -v error -f lavfi -i sine=frequency=440:sample_rate=48000:duration=2 -c:a flac dist/portable-test.flac
       - name: Run packaged Windows desktop and FLAC smoke tests
+        timeout-minutes: 2
         shell: pwsh
         run: |
           $base = (Resolve-Path "dist/Sonora").Path
