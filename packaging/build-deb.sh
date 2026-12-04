@@ -3,7 +3,8 @@ set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 out=${1:-"$root/dist"}
 mkdir -p "$out"
-version=0.1.0
+version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' "$root/pyproject.toml")
+[ -n "$version" ]
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT HUP INT TERM
 

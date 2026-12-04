@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import re
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -117,8 +118,12 @@ def package(prefix, out, repo):
         "MSYS2 packages in the build environment, including build-time tools.\n"
         "Package pages, upstream links and build recipes: https://packages.msys2.org/\n"
         "Build environment and Sonora source: https://github.com/thgzzs/sonora\n\n" + packages, encoding="utf-8")
-    for name in ("LICENSE", "README.md"):
-        copy_item(repo / name, out / name)
+    copy_item(repo / "LICENSE", out / "LICENSE")
+    copy_item(repo / "docs" / "windows.md", out / "README.txt")
+    icon = (repo / "src" / "sonora" / "sonora.png").read_bytes()
+    # A single 256-pixel PNG entry is valid for a Windows icon resource.
+    resource = struct.pack("<HHHBBBBHHII", 0, 1, 1, 0, 0, 0, 0, 1, 32, len(icon), 22)
+    (out.parent / "sonora.ico").write_bytes(resource + icon)
 
 
 def main():

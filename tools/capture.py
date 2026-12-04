@@ -50,12 +50,15 @@ def main():
         window.import_paths([str(args.fixtures.resolve())])
         until(lambda: window.scan_thread is None and len(db.tracks()) > 0)
         tracks = db.tracks(group=("album", ("After the Rain", "Iona Grey")), sort="album")
+        playlist_key = None
         for name, ids in (
-            ("Late hours", [track.id for track in tracks]),
+            ("Late hours", [track.id for track in db.tracks(sort="artist", limit=8)]),
             ("Studio references", [track.id for track in db.tracks(limit=6)]),
         ):
             key = db.write("INSERT INTO playlists(name) VALUES (?)", (name,))
             db.playlist_add(key, ids)
+            if playlist_key is None:
+                playlist_key = key
         for track in db.tracks(sort="added", limit=7):
             db.mark_played(track.id)
         window.play_collection([track.id for track in tracks])
@@ -66,6 +69,10 @@ def main():
         window.notify("")
         window.render()
         capture(window, destination / "sonora-library.png")
+        window.navigate("Track", window.current.id)
+        capture(window, destination / "sonora-track.png")
+        window.navigate("Playlist", playlist_key)
+        capture(window, destination / "sonora-playlist.png")
         window.navigate("Album", ("After the Rain", "Iona Grey"))
         window.show_inspector("Queue")
         capture(window, destination / "sonora-album-queue.png")

@@ -30,7 +30,7 @@ A C++ Qt 6 frontend could reduce interpreter and binding overhead. Qt Quick woul
 
 | Reference | Observations and implications |
 | --- | --- |
-| Juxtopposed Spotify Redesign | Reviewed the published Figma cover and frames across the 19:27 supplied video. The tour emphasizes navigation ownership, album and artist hierarchy, compact table rows, artwork-led history, an optional right panel, consistent icons, and progress and playback feedback. The community page and its cover were accessible. The editable Figma canvas and node data were unavailable from the supplied community link. |
+| Juxtopposed Spotify Redesign | Reviewed the published Figma cover and frames across the 19:27 supplied video. The tour emphasizes navigation ownership, album and artist hierarchy, compact table rows, artwork-led history, an optional right panel, consistent icons, and progress and playback feedback. The public cover and walkthrough informed the original build. The desktop refinement also uses the uploaded Library, Playlist, Song, album grid, Now Playing, and standalone transport PNG exports. |
 | Spotify desktop | The supplied video includes the actual Spotify desktop UI alongside the proposed redesign. Spotify’s published desktop update documents library navigation, Now Playing, and keeping a larger browsing area available. Interaction with an installed Spotify client was unavailable. |
 | Winamp | Reviewed all 19 supplied image references, including library taxonomy, artwork and creator pages, compact transport, dense list views, blue structural surfaces and the visual distinction between navigation and content. Sonora adapts those strengths to a local collection. |
 | Audacious and DeaDBeeF | Their documentation favors quick local access, persistent playback controls and straightforward output/effects selection. Audacious 4.4.2 also ran headless with the FLAC fixture. |
@@ -39,7 +39,7 @@ A C++ Qt 6 frontend could reduce interpreter and binding overhead. Qt Quick woul
 
 Sources: [Figma community reference](https://www.figma.com/community/file/1376999463181735262/spotify-redesign), [design walkthrough](https://www.youtube.com/watch?v=suhEIUapSJQ), [Spotify desktop update](https://newsroom.spotify.com/2023-06-20/spotify-desktop-experience-redesign-your-library-now-playing-views-customize/), [foobar2000](https://www.foobar2000.org/), [AIMP](https://www.aimp.ru/), [MusicBee](https://www.getmusicbee.com/).
 
-Sonora uses a dark slate neutral scale, a mint accent, 4/8/16/24 px spacing, a compact sidebar, and a restrained tint sampled from the featured album. Panel widths can be adjusted and hidden. Album and artist navigation is driven by the user’s files rather than curated content. The five-bar wordmark and icons were drawn for Sonora. Screenshots show the implemented typography, artwork, states, and control behavior.
+Sonora uses dark violet-gray surfaces, a lavender accent, a compact sidebar, and gradient glass surfaces tinted by local artwork. The library grid adapts to available width. Playlists with room for two columns show a generated artwork collage and artist links beside the track list. The Song page gives local lyrics, track artwork, and file details a dedicated view. The floating transport puts controls and progress on the left, track details in the center, and audio controls on the right. Short navigation fades can be disabled with Reduce motion. The five-bar wordmark and icons were drawn for Sonora.
 
 ## Licensing and attribution
 

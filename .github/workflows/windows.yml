@@ -39,7 +39,8 @@ jobs:
         run: |
           set -e
           python packaging/build-windows.py "$(cygpath -w "$MINGW_PREFIX")" dist/Sonora
-          gcc -municode -mwindows -Wall -Wextra -O2 packaging/windows-launcher.c -o dist/Sonora/Sonora.exe
+          windres -i packaging/windows-icon.rc -o dist/sonora-icon.o
+          gcc -municode -mwindows -Wall -Wextra -O2 packaging/windows-launcher.c dist/sonora-icon.o -o dist/Sonora/Sonora.exe
           ffmpeg -v error -f lavfi -i sine=frequency=440:sample_rate=48000:duration=2 -c:a flac dist/portable-test.flac
       - name: Run packaged Windows desktop and FLAC smoke tests
         timeout-minutes: 2
@@ -49,9 +50,17 @@ jobs:
           $env:PATH = "$base\runtime\bin;$env:SystemRoot\System32;$env:SystemRoot"
           Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
           Remove-Item Env:PYTHONHOME -ErrorAction SilentlyContinue
+          $env:PYTHONHOME = "$base\runtime"
+          $env:QT_PLUGIN_PATH = "$base\runtime\share\qt6\plugins"
+          $env:GI_TYPELIB_PATH = "$base\runtime\lib\girepository-1.0"
+          $env:GST_PLUGIN_SYSTEM_PATH_1_0 = "$base\runtime\lib\gstreamer-1.0"
+          $env:GST_PLUGIN_SCANNER_1_0 = "$base\runtime\libexec\gstreamer-1.0\gst-plugin-scanner.exe"
+          & "$base\runtime\bin\python.exe" -c 'import gi; import mutagen; import PySide6.QtWidgets; from sonora.playback import AudioEngine; engine = AudioEngine(); assert AudioEngine.supports("flacdec"); engine.close()'
+          if ($LASTEXITCODE -ne 0) { throw "Portable dependency check failed" }
           $app = Start-Process -FilePath "$base\Sonora.exe" -ArgumentList '--smoke-test', ('"' + (Resolve-Path 'dist/portable-test.flac').Path + '"') -Wait -PassThru
           if ($app.ExitCode -ne 0) { throw "Portable Sonora exited with code $($app.ExitCode)" }
           Compress-Archive -Path dist/Sonora -DestinationPath dist/Sonora-Windows-x64.zip
+          Get-FileHash dist/Sonora-Windows-x64.zip -Algorithm SHA256
       - uses: actions/upload-artifact@v4
         with:
           name: Sonora-Windows-x64

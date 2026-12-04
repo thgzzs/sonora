@@ -5,15 +5,15 @@ import hashlib
 from collections import OrderedDict
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QImageReader, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
-from PySide6.QtWidgets import QAbstractItemView, QFrame, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSlider, QTableView, QVBoxLayout, QWidget
+from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QImageReader, QLinearGradient, QRadialGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+from PySide6.QtWidgets import QAbstractItemView, QFrame, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy, QSlider, QStyle, QStyleOptionButton, QStylePainter, QTableView, QVBoxLayout, QWidget
 
 from .library import PAGE, clock
 
 THEMES = {
-    "Dark": dict(bg="#12141a", rail="#151820", panel="#191c25", raised="#222633", hover="#282e3b", line="#2c303c", text="#f3f3f6", dim="#a5abba", accent="#91e4d0"),
-    "Light": dict(bg="#f5f5f7", rail="#eaeaf0", panel="#ffffff", raised="#f0f0f5", hover="#e0e2ea", line="#d8dbe5", text="#222633", dim="#51596c", accent="#12715b"),
-    "OLED": dict(bg="#000000", rail="#0a0a0d", panel="#101014", raised="#19191f", hover="#24242b", line="#292930", text="#f3f3f6", dim="#acadb7", accent="#91e4d0"),
+    "Dark": dict(bg="#101118", rail="#12131d", panel="#191b27", raised="#242637", hover="#2d3045", line="#34364b", text="#f3f3fb", dim="#adb1c7", accent="#c4b6ff", on_accent="#1a1531"),
+    "Light": dict(bg="#f4f3f8", rail="#edeaf5", panel="#fbfaff", raised="#eeebf7", hover="#e5def5", line="#d3cde3", text="#211c30", dim="#565069", accent="#6141a5", on_accent="#ffffff"),
+    "OLED": dict(bg="#000000", rail="#09090e", panel="#11111a", raised="#1b1b28", hover="#252536", line="#2e2d40", text="#f4f3fd", dim="#b6b1c8", accent="#c4b6ff", on_accent="#1a1531"),
 }
 
 
@@ -22,31 +22,36 @@ def stylesheet(colors, density="Cozy"):
     scale = 9 if density == "Compact" else 11
     return f"""
     QWidget {{ color:{c['text']}; font-family:'Inter','Segoe UI','DejaVu Sans'; font-size:13px; }}
-    QMainWindow, QWidget#main, QWidget#body, QWidget#content, QScrollArea {{ background:{c['bg']}; }}
-    QFrame#rail, QFrame#transport {{ background:{c['rail']}; }}
-    QFrame#inspector {{ background:{c['panel']}; border-left:1px solid {c['line']}; }}
-    QFrame#transport {{ border-top:1px solid {c['line']}; }}
-    QFrame#tools {{ background:{c['bg']}; border-bottom:1px solid {c['line']}; }}
+    QMainWindow {{ background:{c['bg']}; }}
+    QWidget#body, QWidget#content, QScrollArea {{ background:transparent; }}
+    QFrame#rail {{ background:{c['rail']}; border-right:1px solid {c['line']}; }}
+    QFrame#tools {{ background:transparent; border-bottom:1px solid {c['line']}; }}
+    QFrame#tabs {{ background:{c['rail']}; border:1px solid {c['line']}; border-radius:10px; }}
     QFrame#surface, QListWidget, QDialog {{ background:{c['panel']}; }}
     QFrame#rule {{ background:{c['line']}; max-height:1px; }}
     QLabel#muted, QLabel#caption {{ color:{c['dim']}; }}
     QLabel#caption {{ font-size:11px; font-weight:700; }}
     QLabel#accent {{ color:{c['accent']}; font-size:11px; font-weight:700; }}
     QLabel#wordmark {{ font-size:25px; font-weight:760; }}
-    QLabel#heading {{ font-size:31px; font-weight:740; }}
+    QLabel#heading {{ font-size:30px; font-weight:760; }}
+    QLabel#featureTitle {{ font-size:22px; font-weight:740; }}
+    QLabel#lyric {{ font-size:17px; font-weight:650; }}
     QLabel#section {{ font-size:19px; font-weight:710; }}
     QLabel#strong {{ font-weight:700; }}
     QLabel#mono {{ font-family:'DejaVu Sans Mono','Menlo','Consolas'; font-size:11px; color:{c['dim']}; }}
-    QPushButton {{ background:{c['raised']}; border:1px solid {c['line']}; padding:{scale-4}px 12px; border-radius:6px; font-weight:620; }}
+    QPushButton {{ background:{c['raised']}; border:1px solid {c['line']}; padding:{scale-4}px 12px; border-radius:8px; font-weight:620; }}
     QPushButton:hover {{ background:{c['hover']}; }}
     QPushButton:focus, QLineEdit:focus, QComboBox:focus, QListWidget:focus, QTableView:focus {{ border:1px solid {c['accent']}; }}
     QPushButton:disabled {{ color:{c['dim']}; }}
-    QPushButton#primary {{ background:{c['accent']}; border:1px solid transparent; color:{'#fff' if c['bg']=='#f5f5f7' else '#142422'}; font-weight:730; }}
+    QPushButton#primary {{ background:{c['accent']}; border:1px solid transparent; color:{c['on_accent']}; font-weight:730; }}
     QPushButton#primary:hover {{ border:1px solid {c['text']}; }}
     QPushButton#flat, QPushButton#nav, QPushButton#tab, QPushButton#icon, QPushButton#album {{ background:transparent; border:1px solid transparent; }}
+    QPushButton#album {{ background:{c['panel']}; border:1px solid {c['line']}; border-radius:12px; }}
+    QPushButton#trackLink {{ text-align:left; background:transparent; border:1px solid transparent; padding:0; }}
+    QPushButton#trackLink:hover, QPushButton#trackLink:focus {{ color:{c['accent']}; border-bottom-color:{c['accent']}; }}
     QPushButton#flat, QPushButton#tab {{ color:{c['dim']}; }}
     QPushButton#nav {{ padding:{scale-3}px 10px; text-align:left; color:{c['dim']}; }}
-    QPushButton#nav[chosen="true"], QPushButton#tab[chosen="true"], QPushButton#icon[chosen="true"] {{ background:{c['raised']}; color:{c['accent']}; }}
+    QPushButton#nav[chosen="true"], QPushButton#tab[chosen="true"], QPushButton#icon[chosen="true"] {{ background:{c['raised']}; color:{c['accent']}; border-color:{c['line']}; }}
     QPushButton#flat:hover, QPushButton#nav:hover, QPushButton#tab:hover, QPushButton#icon:hover, QPushButton#album:hover {{ background:{c['hover']}; color:{c['text']}; }}
     QPushButton#flat:focus, QPushButton#nav:focus, QPushButton#tab:focus, QPushButton#icon:focus, QPushButton#album:focus {{ border-color:{c['accent']}; }}
     QPushButton#icon {{ padding:0; }}
@@ -60,13 +65,15 @@ def stylesheet(colors, density="Cozy"):
     QHeaderView::section {{ background:{c['bg']}; color:{c['dim']}; border:0; border-bottom:1px solid {c['line']}; padding:9px; font-size:11px; font-weight:700; }}
     QTableView {{ background:{c['bg']}; border:1px solid transparent; outline:0; gridline-color:transparent; selection-background-color:{c['raised']}; selection-color:{c['text']}; }}
     QTableView::item {{ padding-left:9px; padding-right:8px; border-bottom:1px solid {c['line']}; }}
+    QTableView::item:hover {{ background:{c['hover']}; }}
     QListWidget {{ border:1px solid {c['line']}; border-radius:6px; outline:0; }}
     QListWidget::item {{ padding:8px; }}
+    QListWidget#trackLyrics::item {{ padding:9px 12px; font-size:16px; font-weight:640; }}
     QListWidget::item:selected {{ background:{c['hover']}; }}
     QScrollArea {{ border:0; }} QScrollBar:vertical {{ background:transparent; width:8px; }}
     QScrollBar::handle:vertical {{ background:{c['line']}; border-radius:3px; min-height:32px; }}
     QScrollBar::add-line, QScrollBar::sub-line {{ width:0; height:0; }}
-    QSplitter::handle {{ background:{c['line']}; }}
+    QSplitter::handle {{ background:transparent; }}
     QSlider::groove:horizontal {{ height:4px; border-radius:2px; background:{c['line']}; }}
     QSlider::sub-page:horizontal {{ background:{c['accent']}; border-radius:2px; }}
     QSlider::handle:horizontal {{ background:{c['accent']}; width:9px; border-radius:4px; margin:-3px 0; }}
@@ -74,6 +81,81 @@ def stylesheet(colors, density="Cozy"):
     QSlider:disabled::handle {{ background:{c['line']}; }}
     QToolTip {{ background:{c['panel']}; color:{c['text']}; border:1px solid {c['line']}; padding:5px; }}
     """
+
+
+def blend(base, tint, strength):
+    first, second = QColor(base), QColor(tint)
+    return QColor(*(round(start + (end - start) * strength)
+                    for start, end in zip(first.getRgb()[:3], second.getRgb()[:3])))
+
+
+class Canvas(QWidget):
+    """Quiet ambient color behind the main panels."""
+
+    def __init__(self, colors):
+        super().__init__()
+        self.colors = colors
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        bounds = self.rect()
+        base = QColor(self.colors["bg"])
+        painter.fillRect(bounds, base)
+        if self.colors["bg"] == "#000000":
+            return
+        radius = max(bounds.width() * .68, 1)
+        wash = QRadialGradient(QPointF(bounds.width() * .45, -bounds.height() * .06), radius)
+        wash.setColorAt(0, blend(base, self.colors["accent"], .11))
+        wash.setColorAt(1, base)
+        painter.fillRect(bounds, wash)
+
+
+class GlassPanel(QFrame):
+    """Artwork-tinted depth and a soft highlight on custom desktop surfaces."""
+
+    def __init__(self, colors, *, radius=16, bright=False, vertical=False):
+        super().__init__()
+        self.colors = colors
+        self.radius = radius
+        self.bright = bright
+        self.vertical = vertical
+        self.tint = QColor(colors["accent"])
+
+    def set_tint(self, color):
+        color = QColor(color)
+        if color != self.tint:
+            self.tint = color
+            self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        box = QRectF(self.rect()).adjusted(.6, .6, -.6, -.6)
+        if box.isEmpty():
+            return
+        edge = QPainterPath()
+        edge.addRoundedRect(box, self.radius, self.radius)
+        base = self.colors["panel"]
+        end = box.bottomLeft() if self.vertical else box.bottomRight()
+        surface = QLinearGradient(box.topLeft(), end)
+        surface.setColorAt(0, blend(base, self.tint, .28 if self.bright else .17))
+        surface.setColorAt(.54, blend(base, self.tint, .11))
+        surface.setColorAt(1, blend(base, self.colors["bg"], .38))
+        painter.fillPath(edge, surface)
+        if self.colors["bg"] != "#000000":
+            center = QPointF(box.left() + box.width() * .25, box.top() - box.height() * .06)
+            light = QRadialGradient(center, max(box.width() * .65, box.height() * .55))
+            highlight = QColor(255, 255, 255, 22 if self.bright else 13)
+            light.setColorAt(0, highlight)
+            highlight.setAlpha(0)
+            light.setColorAt(1, highlight)
+            painter.fillPath(edge, light)
+        outline = QLinearGradient(box.topLeft(), box.bottomRight())
+        outline.setColorAt(0, blend(self.colors["line"], self.colors["text"], .27))
+        outline.setColorAt(.53, QColor(self.colors["line"]))
+        outline.setColorAt(1, blend(self.colors["line"], self.colors["bg"], .30))
+        painter.setPen(QPen(QBrush(outline), 1))
+        painter.drawPath(edge)
 
 
 # Normal, custom icons use the same 24-unit artwork grid.
@@ -163,6 +245,32 @@ def label(value="", style=""):
     return widget
 
 
+class ElidedLabel(QLabel):
+    def __init__(self, value, style):
+        super().__init__()
+        self.full_text = value
+        self.setObjectName(style)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setToolTip(value)
+        self.setAccessibleName(value)
+
+    def resizeEvent(self, event):
+        self.setText(self.fontMetrics().elidedText(self.full_text, Qt.TextElideMode.ElideRight, self.width()))
+        super().resizeEvent(event)
+
+
+class NavButton(QPushButton):
+    def paintEvent(self, event):
+        painter = QStylePainter(self)
+        options = QStyleOptionButton()
+        self.initStyleOption(options)
+        allowance = self.iconSize().width() + 6 if not self.icon().isNull() else 0
+        options.text = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight,
+                                                    max(0, self.width() - allowance - 20))
+        painter.drawControl(QStyle.ControlElement.CE_PushButton, options)
+
+
 def rule():
     line = QFrame()
     line.setObjectName("rule")
@@ -178,7 +286,11 @@ def chosen(button, value):
 
 
 def button(title, action, *, style="", picture=None, color="#a5abba", size=32):
-    widget = QPushButton(title if style not in ("icon", "round") else "")
+    button_type = NavButton if style in ("nav", "trackLink") else QPushButton
+    widget = button_type(title if style not in ("icon", "round") else "")
+    if style == "nav":
+        widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        widget.setToolTip(title)
     if style:
         widget.setObjectName(style)
     if picture:
@@ -254,6 +366,28 @@ class Artwork:
             p.drawEllipse(center, size * .03, size * .03)
         p.end()
         return pixmap
+
+    def tint(self, key, title=""):
+        return self.get(key, title, 12).toImage().pixelColor(7, 5)
+
+    def collage(self, tracks, size):
+        unique = list(dict.fromkeys((track.artwork, track.album or track.title) for track in tracks))[:4]
+        if len(unique) < 2:
+            return self.widget(*(unique[0] if unique else ("", "")), size=size)
+        image = QPixmap(size, size)
+        image.fill(QColor("#171722"))
+        painter = QPainter(image)
+        painter.setClipRect(0, 0, size, size)
+        gap = 3
+        cell = (size - gap) // 2
+        for i in range(4):
+            artwork, title = unique[i % len(unique)]
+            painter.drawPixmap((i % 2) * (cell + gap), (i // 2) * (cell + gap), self.get(artwork, title, cell))
+        painter.end()
+        picture = label()
+        picture.setPixmap(image)
+        picture.setFixedSize(size, size)
+        return picture
 
     def widget(self, key="", title="", size=40):
         result = label()
@@ -359,8 +493,15 @@ class TrackModel(QAbstractTableModel):
                 self.dataChanged.emit(self.index(i, 0), self.index(i, 1))
 
 
+class TrackTable(QTableView):
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.setColumnHidden(3, self.viewport().width() < 560)
+        self.setColumnHidden(2, self.viewport().width() < 335)
+
+
 def table(model, compact):
-    widget = QTableView()
+    widget = TrackTable()
     widget.setModel(model)
     widget.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
     widget.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)

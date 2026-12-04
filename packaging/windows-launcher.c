@@ -26,6 +26,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
     SetEnvironmentVariableW(L"PYTHONHOME", config);
     SetEnvironmentVariableW(L"PYTHONNOUSERSITE", L"1");
     SetEnvironmentVariableW(L"PYTHONPATH", NULL);
+    SetEnvironmentVariableW(L"QT_QPA_PLATFORM_PLUGIN_PATH", NULL);
     DWORD old_length = GetEnvironmentVariableW(L"PATH", path, ARRAYSIZE(path));
     if (!old_length || old_length >= ARRAYSIZE(path)) path[0] = L'\0';
     SetEnvironmentVariableW(L"PATH", bin);
@@ -36,6 +37,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
     swprintf(config, ARRAYSIZE(config), L"%ls\\runtime\\lib\\gstreamer-1.0", root);
     SetEnvironmentVariableW(L"GST_PLUGIN_SYSTEM_PATH_1_0", config);
     SetEnvironmentVariableW(L"GST_PLUGIN_PATH_1_0", NULL);
+    SetEnvironmentVariableW(L"GST_PLUGIN_SYSTEM_PATH", NULL);
     SetEnvironmentVariableW(L"GST_PLUGIN_PATH", NULL);
     swprintf(config, ARRAYSIZE(config), L"%ls\\runtime\\libexec\\gstreamer-1.0\\gst-plugin-scanner.exe", root);
     SetEnvironmentVariableW(L"GST_PLUGIN_SCANNER_1_0", config);

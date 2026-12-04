@@ -2,16 +2,20 @@
 
 Your music. Pure and simple.
 
-Sonora is a native desktop player for a local music collection. It uses Qt 6 for the interface, SQLite for its catalog, and GStreamer for audio. The current release target is Linux. Local playback requires no account or network connection.
+Sonora is a native desktop player for a local music collection. It uses Qt 6 for the interface, SQLite for its catalog, and GStreamer for audio. Sonora runs on Linux and has a portable Windows x64 build. Local playback requires no account or network connection.
 
 ![Sonora library with the playback inspector](docs/sonora-library.png)
+
+## Run on Windows x64
+
+Open the latest successful [Windows build](https://github.com/thgzzs/sonora/actions/workflows/windows.yml) and download the **Sonora-Windows-x64** artifact. Extract the artifact, then extract the included `Sonora-Windows-x64.zip`. Open `Sonora/Sonora.exe` and leave the `runtime` folder next to it. The build bundles Python, Qt, and GStreamer. See [Windows packaging](docs/windows.md) for the build and smoke-test details.
 
 ## Install on Debian 13
 
 Build the Debian package from a checkout with `./packaging/build-deb.sh`, then install it with:
 
 ```sh
-sudo apt install ./dist/sonora_0.1.0_all.deb
+sudo apt install ./dist/sonora_0.2.0_all.deb
 sonora
 ```
 
@@ -39,7 +43,7 @@ Use the system Python when creating the environment so it can see the distributi
 - Use the plus button beside **Playlists** to create a manual or rules-based collection. **Manage playlist** lets you rename, duplicate, export, or reorder a manual playlist.
 - The right pane switches between **Playing**, **Queue**, and **Lyrics**. Sonora reads matching local `.lrc` and `.txt` files or supported embedded plain-text lyrics.
 - **Settings** manages themes, density, accent, keyboard shortcuts, devices, ReplayGain, EQ, spectrum, balance, and preamp. The displayed source properties describe the indexed file. When available, sink caps describe what GStreamer negotiated at its sink input. They do not establish what the audio server or hardware delivers.
-- The transport has an output menu and a full-screen view. Settings also opens a mini player. Playback session, position, queue, and the volume are restored on restart. Playback waits for the listener to press Play.
+- The floating transport has an output menu and a full-screen view. Click its track title to open the full song page, including local lyrics and file details. Settings also opens a mini player. Playback session, position, queue, and the volume are restored on restart. Playback waits for the listener to press Play.
 
 ## Test and build
 
@@ -50,6 +54,6 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -v
 ./packaging/build-deb.sh
 ```
 
-FFmpeg generates the integration test music and is optional at runtime. The screenshots were captured from the Qt application with generated recordings and artwork. Those recordings are absent from shipping builds. [First launch](docs/sonora-first-launch.png) · [Album and queue](docs/sonora-album-queue.png) · [Compact view](docs/sonora-compact.png)
+FFmpeg generates the integration test music and is optional at runtime. The screenshots were captured from the Qt application with generated recordings and artwork. Those recordings are absent from shipping builds. [First launch](docs/sonora-first-launch.png) · [Song and lyrics](docs/sonora-track.png) · [Playlist](docs/sonora-playlist.png) · [Album and queue](docs/sonora-album-queue.png) · [Compact view](docs/sonora-compact.png)
 
 See [architecture](docs/architecture.md), [benchmarks](docs/benchmarks.md), [remaining work](docs/limitations.md), and [contributing](CONTRIBUTING.md). Sonora is licensed under [GPL-3.0-or-later](LICENSE).

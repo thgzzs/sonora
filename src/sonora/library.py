@@ -303,7 +303,7 @@ class Catalog:
         sql = f"SELECT {TRACK_COLUMNS} FROM tracks t {join} WHERE {' AND '.join(tests)} ORDER BY {order} LIMIT ? OFFSET ?"
         return [Track(*row) for row in self.query(sql, params)]
 
-    def albums(self, limit=8, offset=0, search="", sort="added"):
+    def albums(self, limit=8, offset=0, search="", sort="added", artist=None):
         order = {
             "added": "max(added) DESC, max(id) DESC",
             "title": "album COLLATE NOCASE, credit COLLATE NOCASE",
@@ -312,8 +312,9 @@ class Catalog:
         return self.query(f"""
             SELECT album, COALESCE(NULLIF(album_artist,''),artist) AS credit, max(artwork), count(*)
             FROM tracks WHERE missing=0 AND album<>'' AND instr(lower(album||' '||artist||' '||album_artist),lower(?))>0
+              AND (? IS NULL OR artist=? OR album_artist=?)
             GROUP BY album,credit ORDER BY {order} LIMIT ? OFFSET ?
-        """, (search, limit, offset))
+        """, (search, artist, artist, artist, limit, offset))
 
     def groups(self, field, limit=PAGE, offset=0):
         if field == "folder":
@@ -455,11 +456,12 @@ def read_playlist(file):
             if not re.fullmatch(r"File\d+", key, re.IGNORECASE):
                 continue
         if "://" in line:
-            from urllib.parse import unquote, urlsplit
+            from urllib.parse import urlsplit
+            from urllib.request import url2pathname
             url = urlsplit(line)
             if url.scheme != "file" or url.netloc not in ("", "localhost"):
                 continue
-            line = unquote(url.path)
+            line = url2pathname(url.path)
         path = Path(line).expanduser()
         paths.append(str((file.parent / path).resolve()))
     return paths

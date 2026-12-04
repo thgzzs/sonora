@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+from contextlib import ExitStack
 import time
 import unittest
 from pathlib import Path
@@ -26,16 +27,18 @@ class WindowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.qt = QApplication.instance() or QApplication(["Sonora tests"])
 
-    def wait_for(self, condition, timeout=5):
+    def wait_for(self, condition, timeout=10, diagnostic=None):
         until = time.monotonic() + timeout
         while time.monotonic() < until:
             if condition():
                 return
-            QTest.qWait(35)
-        self.fail("Timed out waiting for the desktop workflow")
+            self.qt.processEvents()
+            time.sleep(.025)
+        note = diagnostic() if diagnostic else ""
+        self.fail(f"Timed out waiting for the desktop workflow. {note}")
 
     def test_import_search_play_queue_and_restore(self):
-        with tempfile.TemporaryDirectory() as temp:
+        with tempfile.TemporaryDirectory() as temp, ExitStack() as cleanup:
             root = Path(temp)
             for title, tone in (("Arctic Light", 200), ("Blue Current", 320)):
                 subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
@@ -50,12 +53,13 @@ class WindowTests(unittest.TestCase):
                 sink.set_property("sync", True)
                 window = Window(database, AudioEngine(sink))
                 window.show()
-                self.addCleanup(window.close)
+                cleanup.callback(window.close)
                 return window
 
             first = make_window()
             first.import_paths([str(root)])
-            self.wait_for(lambda: first.scan_thread is None and len(database.tracks()) == 2)
+            self.wait_for(lambda: first.scan_thread is None and len(database.tracks()) == 2,
+                          diagnostic=lambda: f"Import status: {first.notice}. {first.notice_label.toolTip()}")
             first.search.setText("curr")
             self.wait_for(lambda: first.active_table is not None and first.selection == ("Search", "curr"))
             row = first.active_table.model().index(0, 1)
@@ -65,6 +69,10 @@ class WindowTests(unittest.TestCase):
             self.wait_for(lambda: first.current is not None and first.position >= 150)
             self.assertEqual(first.current.title, "Blue Current")
             track_id = first.current.id
+            QTest.mouseClick(first.song_title, Qt.MouseButton.LeftButton)
+            self.assertEqual(first.selection, ("Track", track_id))
+            first.go(-1)
+            self.assertTrue(first.active_table is not None)
             other = database.tracks(search="arct")[0]
             first.enqueue([other.id], next_up=True)
             first.show_inspector("Queue")

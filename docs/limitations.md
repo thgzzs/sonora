@@ -1,6 +1,6 @@
 # Release coverage and remaining work
 
-The first release is a Linux foundation. See the tests and benchmark notes for the verified environment.
+See the Linux and Windows workflows and benchmark notes for the verified environments.
 
 | Area | Current coverage | Remaining work |
 | --- | --- | --- |
@@ -10,5 +10,5 @@ The first release is a Linux foundation. See the tests and benchmark notes for t
 | Now playing | Optional inspector, cover, lyrics, full-screen and mini player, always on top, technical source metadata and optional spectrum. | Expand lyrics parsing and accessibility, visualizer presets, waveform and dedicated distraction-free layouts. |
 | Search and accessibility | Indexed partial matching, keyboard navigation, focus styling, system Qt labels, page selection/scroll restoration. | Typo tolerance, structured advanced filters, broader screen-reader coverage, and a review of contrast with arbitrary custom accents. |
 | Customization and integrations | Three themes, custom accents, density, resizable panels, configurable in-window shortcuts, Linux desktop entry and file association. | Importable themes, customizable navigation, extension API, global shortcuts and system media integrations such as MPRIS, tray, background controls and notifications. Optional network services are deferred. |
-| Platforms | Debian package and pip-installable wheel. Source tests run on Debian 13 in an offscreen Qt environment. | Verify installs on clean desktop Linux machines, real audio hardware, and high-DPI/screen-reader setups. Windows and macOS need practical builds, packaging, input and output testing. |
+| Platforms | Debian package, pip-installable wheel and portable Windows x64 package. | Verify physical audio hardware, high-DPI and screen-reader behavior, and additional Windows configurations. Add Windows signing and macOS packaging. |
 | Performance | Batched indexing, paginated table rendering, bounded in-memory artwork cache, FTS search when available. | Disk-cache pruning, sustained 100k-track playback and scrolling tests, comparisons under identical desktop and hardware conditions, and optimization against the memory target. |
