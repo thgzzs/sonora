@@ -48,6 +48,8 @@ jobs:
             IFS=: read -r extension encoder rate <<< "$spec"
             ffmpeg -v error -f lavfi -i "sine=frequency=440:sample_rate=$rate:duration=2" -c:a "$encoder" "dist/audio-tests/fixture.$extension"
           done
+          ffmpeg -v error -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=2" -c:a alac dist/audio-tests/fixture-alac.m4a
+          ffmpeg -v error -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=2" -c:a wavpack dist/audio-tests/fixture-wavpack.wv
       - name: Build the Windows system media bridge
         shell: cmd
         run: |
@@ -78,10 +80,42 @@ jobs:
             if ($app.ExitCode -ne 0) { throw "Portable Sonora exited with code $($app.ExitCode) for $($sample.Name)" }
             Write-Output "Packaged decoder passed for $($sample.Name)"
           }
+      - name: Build the ZIP, solid 7z and size report
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $seven = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
+          if (!(Test-Path $seven)) { $seven = (Get-Command 7z -ErrorAction Stop).Source }
+          $base = (Resolve-Path 'dist/Sonora').Path
+          $files = @(Get-ChildItem $base -Recurse -File)
           Compress-Archive -Path dist/Sonora -DestinationPath dist/Sonora-Windows-x64.zip
-          Get-FileHash dist/Sonora-Windows-x64.zip -Algorithm SHA256
+          & $seven a -t7z -mx=9 -m0=lzma2 -md=32m -ms=on -mmt=4 'dist/Sonora-Windows-x64.7z' 'dist/Sonora'
+          if ($LASTEXITCODE -ne 0) { throw "Failed to compress package" }
+          & $seven t 'dist/Sonora-Windows-x64.7z'
+          if ($LASTEXITCODE -ne 0) { throw "Compact archive failed verification" }
+          $archives = Get-ChildItem 'dist/Sonora-Windows-x64.*' -File | ForEach-Object {
+            @{ name = $_.Name; bytes = $_.Length; sha256 = (Get-FileHash $_.FullName -Algorithm SHA256).Hash }
+          }
+          $report = @{
+            unpacked_bytes = ($files | Measure-Object Length -Sum).Sum
+            files = $files.Count
+            archives = @($archives)
+            largest = @($files | Sort-Object Length -Descending | Select-Object -First 15 | ForEach-Object {
+              @{ file = [IO.Path]::GetRelativePath($base, $_.FullName); bytes = $_.Length }
+            })
+          }
+          $report | ConvertTo-Json -Depth 5 | Tee-Object -FilePath 'dist/package-sizes.json'
       - uses: actions/upload-artifact@v4
         with:
           name: Sonora-Windows-x64
           path: dist/Sonora-Windows-x64.zip
           if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sonora-Windows-x64-compact
+          path: |
+            dist/Sonora-Windows-x64.7z
+            dist/package-sizes.json
+          if-no-files-found: error
+          compression-level: 0
