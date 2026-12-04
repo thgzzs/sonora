@@ -121,6 +121,8 @@ class Window(QMainWindow):
         self.scan_thread = None
         self.maintenance = None
         self.tray = None
+        self.windows_media = None
+        self.media_snapshot = None
         self.scan_callbacks = []
         self.pending_imports = []
         self.closing = False
@@ -1159,6 +1161,7 @@ class Window(QMainWindow):
         self.remaining.setMinimumWidth(self.remaining.fontMetrics().horizontalAdvance("−" + maximum))
         self.waveforms.select(track if self.settings.get("waveform", True) else None)
         self.refresh_clock()
+        self.sync_windows_media(force=True)
         for model in self.page.findChildren(TrackModel):
             model.set_active(track.id if track else None)
 
@@ -1458,6 +1461,64 @@ class Window(QMainWindow):
                 for listing in (self.lyric_list, detail):
                     if listing and row != listing.currentRow():
                         listing.setCurrentRow(row)
+        self.sync_windows_media()
+
+    def sync_windows_media(self, *, force=False):
+        if sys.platform != "win32" or self.closing:
+            return
+        track = self.current
+        if self.windows_media is None:
+            if not track:
+                return
+            from .windows_media import WindowsMedia
+            self.windows_media = WindowsMedia(int(self.winId()))
+        ready = self.windows_media.ready
+        for shortcut in self.media_actions:
+            if shortcut.isEnabled() == bool(ready):
+                shortcut.setEnabled(not ready)
+        if ready is False:
+            return
+        duration = track.duration if track else 0
+        position = max(0, min(duration, self.position))
+        status = 2 if track and self.is_playing else 1 if track else 0
+        can_next = self.queue.peek(automatic=False) is not None
+        snapshot = (track, status, can_next, position // 1000)
+        if force or snapshot != self.media_snapshot:
+            self.media_snapshot = snapshot
+            metadata = (track.title, track.artist, track.album,
+                        str(self.db.artwork / track.artwork) if track.artwork else "") if track else ("", "", "", "")
+            self.windows_media.update(metadata, (status, can_next, duration, position))
+
+    def nativeEvent(self, event_type, message):
+        media = getattr(self, "windows_media", None)
+        if media and media.ready and bytes(event_type) == b"windows_generic_MSG":
+            from ctypes.wintypes import MSG
+            from .windows_media import MEDIA_MESSAGE
+            event = MSG.from_address(int(message))
+            if event.message == MEDIA_MESSAGE:
+                self.media_command(event.wParam, event.lParam)
+                return True, 0
+        return super().nativeEvent(event_type, message)
+
+    def media_command(self, command, position):
+        if self.closing:
+            return
+        if (command == 1 and not self.is_playing) or (command == 2 and self.is_playing):
+            self.toggle_play()
+        elif command == 3:
+            self.next()
+        elif command == 4:
+            self.previous()
+        elif command == 5:
+            self.engine.stop()
+            self.is_playing = False
+            self.position = 0
+            self.update_transport()
+            self.refresh_mode()
+            self.save_state()
+        elif command == 6:
+            self.seek(position)
+            self.sync_windows_media(force=True)
 
     def refresh_clock(self):
         if self.seekbar.isSliderDown():
@@ -2561,7 +2622,10 @@ class Window(QMainWindow):
         self.media_actions = []
         for key, action in ((Qt.Key.Key_MediaTogglePlayPause, self.toggle_play),
                             (Qt.Key.Key_MediaNext, self.next), (Qt.Key.Key_MediaPrevious, self.previous)):
-            self.shortcut_keys.append(QShortcut(QKeySequence(key), self, activated=action))
+            shortcut = QShortcut(QKeySequence(key), self, activated=action)
+            shortcut.setEnabled(not (self.windows_media and self.windows_media.ready))
+            self.media_actions.append(shortcut)
+            self.shortcut_keys.append(shortcut)
 
     def save_state(self):
         settings = dict(self.settings)
@@ -2641,6 +2705,8 @@ class Window(QMainWindow):
         self.audio_timer.stop()
         self.save_timer.stop()
         self.rescan_timer.stop()
+        if self.windows_media:
+            self.windows_media.close()
         self.save_state()
         if self.tray:
             self.tray.hide()
@@ -2678,9 +2744,17 @@ def smoke_test(app, file):
             app.exit(status)
 
         def check_audio():
-            if window.isVisible() and window.current and window.position >= 300 and any(window.seekbar.peaks):
+            nonlocal reached_playback
+            reached_playback |= bool(window.isVisible() and window.current and window.position >= 300
+                                     and any(window.seekbar.peaks))
+            media = window.windows_media
+            if require_media and media and media.ready is False:
+                finish(8)
+            elif reached_playback and (not require_media or media and media.ready):
                 finish(0)
 
+        reached_playback = False
+        require_media = sys.platform == "win32" and environ.get("SONORA_REQUIRE_SMTC") == "1"
         check = QTimer(window)
         check.timeout.connect(check_audio)
         check.start(40)

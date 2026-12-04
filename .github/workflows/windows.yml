@@ -43,6 +43,12 @@ jobs:
           windres -i packaging/windows-icon.rc -o dist/sonora-icon.o
           gcc -municode -mwindows -Wall -Wextra -O2 packaging/windows-launcher.c dist/sonora-icon.o -o dist/Sonora/Sonora.exe
           ffmpeg -v error -f lavfi -i sine=frequency=440:sample_rate=48000:duration=2 -c:a flac dist/portable-test.flac
+      - name: Build the Windows system media bridge
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++17 /EHsc /O2 /MT /LD packaging\windows-media.cpp /Fo:dist\windows-media.obj /link /OUT:dist\Sonora\runtime\bin\sonora-smtc.dll windowsapp.lib user32.lib
       - name: Run packaged Windows desktop and FLAC smoke tests
         timeout-minutes: 2
         shell: pwsh
@@ -56,6 +62,7 @@ jobs:
           $env:GI_TYPELIB_PATH = "$base\runtime\lib\girepository-1.0"
           $env:GST_PLUGIN_SYSTEM_PATH_1_0 = "$base\runtime\lib\gstreamer-1.0"
           $env:GST_PLUGIN_SCANNER_1_0 = "$base\runtime\libexec\gstreamer-1.0\gst-plugin-scanner.exe"
+          $env:SONORA_REQUIRE_SMTC = '1'
           & "$base\runtime\bin\python.exe" -c 'import gi; import mutagen; import PySide6.QtWidgets; from sonora.playback import AudioEngine; engine = AudioEngine(); assert AudioEngine.supports("flacdec"); engine.close()'
           if ($LASTEXITCODE -ne 0) { throw "Portable dependency check failed" }
           $app = Start-Process -FilePath "$base\Sonora.exe" -ArgumentList '--smoke-test', ('"' + (Resolve-Path 'dist/portable-test.flac').Path + '"') -Wait -PassThru
