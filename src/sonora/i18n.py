@@ -1,0 +1,139 @@
+"""Offline translations for Sonora's interface. Catalog and settings keys stay stable."""
+
+from PySide6.QtCore import QCoreApplication, QTranslator
+
+LANGUAGES = {"en": "English", "pt-BR": "Português (Brasil)"}
+
+PORTUGUESE = {
+    "Settings": "Configurações", "Appearance": "Aparência", "Audio": "Áudio",
+    "Audio output": "Saída de áudio", "Equalizer": "Equalizador", "Desktop": "Área de trabalho",
+    "Shortcuts": "Atalhos", "Keyboard shortcuts": "Atalhos de teclado", "Language": "Idioma",
+    "Theme": "Tema", "Dark": "Escuro", "Light": "Claro", "Density": "Espaçamento",
+    "Cozy": "Confortável", "Compact": "Compacto", "Interface text size": "Tamanho do texto",
+    "Accent": "Cor de destaque", "Accent color": "Cor de destaque", "Custom color…": "Cor personalizada…",
+    "Theme default": "Padrão do tema", "Sea glass": "Verde-mar", "Sky": "Azul-céu", "Amber": "Âmbar",
+    "Rose": "Rosa", "Mint": "Menta", "Navigation": "Navegação", "Visible pages": "Páginas visíveis",
+    "Appearance preset": "Predefinição de aparência", "Import preset": "Importar tema",
+    "Export preset": "Exportar tema", "Import appearance preset": "Importar predefinição de aparência",
+    "Export appearance preset": "Exportar predefinição de aparência", "Apply changes": "Aplicar alterações",
+    "Cancel": "Cancelar", "Close": "Fechar", "Done": "Concluir", "Back to player": "Voltar ao player",
+    "System default": "Padrão do sistema", "Device": "Dispositivo", "Source buffering": "Buffer da fonte",
+    "Automatic": "Automático", "Source buffering. Audio-device latency is independent.":
+        "Buffer da fonte. A latência do dispositivo de áudio é independente.",
+    "Normalize playback volume": "Normalizar o volume de reprodução", "Prefer album gain": "Preferir ganho do álbum",
+    "Preamp": "Pré-amplificação", "Stereo balance": "Balanço estéreo",
+    "Show spectrum in Now Playing": "Mostrar espectro na reprodução", "Spectrum preset": "Predefinição do espectro",
+    "Minimal · 16 bands": "Simples · 16 bandas", "Classic · 32 bands": "Clássico · 32 bandas",
+    "Detailed · 64 bands": "Detalhado · 64 bandas", "Graphic equalizer": "Equalizador gráfico",
+    "Preset": "Predefinição", "Custom": "Personalizado", "Flat": "Neutro", "Warm": "Quente",
+    "Bright": "Brilhante", "Vocal presence": "Presença vocal",
+    "The GStreamer equalizer plug-in is unavailable.": "O plugin de equalização do GStreamer não está disponível.",
+    "Always on top": "Sempre no topo", "Show notification-area controls": "Mostrar controles na área de notificação",
+    "Keep playing when the window is closed": "Continuar tocando ao fechar a janela",
+    "Reduce motion": "Reduzir animações", "Show waveform in the playback timeline": "Mostrar forma de onda na linha do tempo",
+    "Library and backup": "Biblioteca e backup", "Mini player": "Miniplayer", "Focus": "Foco",
+    "Return to library": "Voltar à biblioteca", "Full screen": "Tela cheia", "Focus view": "Modo foco",
+    "Search": "Buscar", "Add files": "Adicionar arquivos", "Play on/off": "Reproduzir ou pausar",
+    "Raise volume": "Aumentar volume", "Lower volume": "Diminuir volume", "Show queue": "Mostrar fila",
+    "Home": "Início", "Songs": "Músicas", "Albums": "Álbuns", "Artists": "Artistas", "Genres": "Gêneros",
+    "Folders": "Pastas", "Favorites": "Favoritas", "Listening history": "Histórico de reprodução",
+    "Recently played": "Reproduzidas recentemente", "Duplicates": "Duplicadas", "Missing": "Indisponíveis",
+    "COLLECTION": "COLEÇÃO", "PLAYLISTS": "PLAYLISTS", "New playlist": "Nova playlist",
+    "Search your music": "Buscar na biblioteca", "Add music": "Adicionar músicas", "Back": "Voltar",
+    "Forward": "Avançar", "Toggle navigation": "Mostrar ou ocultar navegação", "Close navigation": "Fechar navegação",
+    "Toggle now playing": "Mostrar ou ocultar reprodução", "Now playing": "Em reprodução", "Playing": "Reprodução",
+    "Queue": "Fila", "Lyrics": "Letras", "Playback queue": "Fila de reprodução", "Choose output device": "Escolher saída de áudio",
+    "Previous track": "Faixa anterior", "Next track": "Próxima faixa", "Play": "Reproduzir", "Pause": "Pausar",
+    "Play or pause": "Reproduzir ou pausar", "Play / pause": "Reproduzir / pausar", "Shuffle": "Aleatório", "Repeat": "Repetir",
+    "Favorite": "Favorita", "Add to favorites": "Adicionar às favoritas", "Remove favorite": "Remover das favoritas",
+    "Volume": "Volume", "Mute": "Silenciar", "Unmute": "Restaurar som", "Mute or unmute": "Silenciar ou restaurar som",
+    "Source format and signal path": "Formato da fonte e caminho do sinal",
+    "Playback position": "Posição da reprodução", "Use the arrow keys to seek by five seconds.": "Use as setas para avançar ou voltar cinco segundos.",
+    "Enter or leave full-screen player": "Entrar ou sair da tela cheia", "More player controls": "Mais controles",
+    "Nothing playing": "Nada em reprodução", "Choose a track from your library": "Escolha uma faixa da biblioteca",
+    "Open track details": "Abrir detalhes da faixa", "Unknown artist": "Artista desconhecido", "Unknown album": "Álbum desconhecido",
+    "TITLE": "TÍTULO", "ARTIST": "ARTISTA", "ALBUM": "ÁLBUM", "TIME": "DURAÇÃO",
+    "File missing": "Arquivo ausente", "Location unavailable": "Local indisponível",
+    "Minimize window": "Minimizar janela", "Maximize window": "Maximizar janela", "Restore window": "Restaurar janela",
+    "Close window": "Fechar janela", "Send Sonora to the notification area": "Enviar Sonora para a área de notificação",
+    "Overview": "Visão geral", "Your library": "Sua biblioteca", "Recently added albums": "Álbuns adicionados recentemente",
+    "Recently played tracks": "Faixas reproduzidas recentemente", "Recently added tracks": "Faixas adicionadas recentemente",
+    "View all": "Ver tudo", "View songs": "Ver músicas", "Play all": "Reproduzir tudo", "Artwork view": "Visualização por capas",
+    "Manage playlist": "Gerenciar playlist", "Find tracks in this playlist": "Buscar faixas nesta playlist",
+    "Sort by title": "Ordenar por título", "Sort by artist": "Ordenar por artista", "Sort by album": "Ordenar por álbum",
+    "Sort by date added": "Ordenar por data de adição", "Sort by last played": "Ordenar pela última reprodução",
+    "Sort by play count": "Ordenar pelo número de reproduções", "Sort by duration": "Ordenar por duração",
+    "Track sort order": "Ordem das faixas", "Tracks": "Faixas", "Playlist": "Playlist", "Smart playlist": "Playlist inteligente",
+    "track": "faixa", "tracks": "faixas", "album": "álbum", "albums": "álbuns", "Unavailable track": "Faixa indisponível",
+    "Make this library yours": "Monte sua biblioteca",
+    "Add audio files or a music folder to start listening. Your files stay where they are.":
+        "Adicione arquivos de áudio ou uma pasta de músicas. Seus arquivos continuam no mesmo local.",
+    "CONTINUE LISTENING": "CONTINUE OUVINDO", "LATEST ADDITION": "ADICIONADO RECENTEMENTE",
+    "Signal path": "Caminho do sinal", "Audio settings": "Configurações de áudio", "Up next": "A seguir",
+    "Output format unavailable": "Formato da saída indisponível", "Negotiated sink input unavailable": "Formato negociado indisponível",
+    "Close panel": "Fechar painel", "Spectrum analyzer": "Analisador de espectro", "Clear": "Limpar",
+    "Choose a track to see its artwork and audio details.": "Escolha uma faixa para ver a capa e os detalhes do áudio.",
+    "Your queue is empty. Open a track’s menu to add it.": "A fila está vazia. Adicione faixas pelo menu de cada música.",
+    "Move queue item up": "Mover item para cima na fila", "Move queue item down": "Mover item para baixo na fila",
+    "Remove queue item": "Remover item da fila", "Repeat off": "Repetição desativada",
+    "Repeat queue": "Repetir fila", "Repeat track": "Repetir faixa",
+    "Show Sonora": "Mostrar Sonora", "Quit": "Sair", "Track details": "Detalhes da faixa", "Rate track…": "Avaliar faixa…",
+    "Play next": "Reproduzir a seguir", "Add to queue": "Adicionar à fila", "Add to playlist": "Adicionar à playlist",
+    "Choose track artwork…": "Escolher capa da faixa…", "Restore original artwork": "Restaurar capa original",
+    "New playlist…": "Nova playlist…", "Edit file tags…": "Editar tags do arquivo…", "Open containing folder": "Abrir pasta do arquivo",
+    "Analyze selected tracks": "Analisar faixas selecionadas", "Analyze this album": "Analisar este álbum",
+    "Preview writing ReplayGain tags…": "Revisar gravação de tags ReplayGain…", "Review replacement…": "Revisar substituição…",
+    "Add audio files…": "Adicionar arquivos de áudio…", "Add a music folder…": "Adicionar pasta de músicas…",
+    "Music locations and backup": "Locais de músicas e backup", "Music locations": "Locais de músicas",
+    "Missing files": "Arquivos indisponíveis", "Add a folder": "Adicionar pasta", "Stop watching selected": "Parar de monitorar seleção",
+    "Relink selected…": "Revincular seleção…", "Verify files": "Verificar arquivos", "Prune artwork": "Limpar capas",
+    "Export library backup…": "Exportar backup da biblioteca…", "Restore library backup…": "Restaurar backup da biblioteca…",
+    "Preview tag changes": "Revisar alterações de tags", "Save tags": "Salvar tags", "Review replacement": "Revisar substituição",
+    "Relink track": "Revincular faixa", "Cancel library work": "Cancelar trabalho na biblioteca",
+    "The selected output device is unavailable.": "O dispositivo de saída selecionado não está disponível.",
+    "Settings were unchanged because a keyboard shortcut is invalid or duplicated.":
+        "As configurações foram mantidas porque há um atalho inválido ou duplicado.",
+    "The selected track is unavailable. Check its music location.": "A faixa selecionada está indisponível. Verifique o local do arquivo.",
+    "Finishing background work before closing…": "Finalizando tarefas em segundo plano antes de fechar…",
+}
+
+MESSAGES = {"pt-BR": PORTUGUESE}
+
+
+def translate(language, text):
+    return MESSAGES.get(language, {}).get(text, text)
+
+
+QT_PORTUGUESE = {
+    "Open": "Abrir", "&Open": "&Abrir", "Save": "Salvar", "&Save": "&Salvar", "Cancel": "Cancelar",
+    "Close": "Fechar", "Apply": "Aplicar", "Reset": "Redefinir", "Yes": "Sim", "&Yes": "&Sim", "No": "Não",
+    "&No": "&Não", "Help": "Ajuda", "Retry": "Tentar novamente", "Ignore": "Ignorar", "Discard": "Descartar",
+    "Select a Directory": "Escolher uma pasta", "Choose": "Escolher", "Computer": "Computador",
+    "Look in:": "Local:", "File &name:": "&Nome do arquivo:", "Files of type:": "Tipo de arquivo:",
+    "Files of &type:": "&Tipo de arquivo:", "All Files (*)": "Todos os arquivos (*)", "New Folder": "Nova pasta",
+    "List View": "Lista", "Detail View": "Detalhes", "Parent Directory": "Pasta anterior",
+    "Create New Folder": "Criar pasta", "Select Color": "Escolher cor", "Basic colors": "Cores básicas",
+    "Custom colors": "Cores personalizadas", "Add to Custom Colors": "Adicionar às cores personalizadas",
+}
+
+
+class PopupTranslator(QTranslator):
+    def isEmpty(self):
+        return False
+
+    def translate(self, context, sourceText, disambiguation=None, n=-1):
+        if context in ("QPlatformTheme", "QFileDialog", "QDialogButtonBox", "QColorDialog", "QMessageBox"):
+            return QT_PORTUGUESE.get(sourceText)
+        return None
+
+
+def apply_popup_language(language):
+    app = QCoreApplication.instance()
+    current = getattr(app, "sonora_popup_translator", None)
+    if language == "pt-BR" and current is None:
+        app.sonora_popup_translator = PopupTranslator(app)
+        app.installTranslator(app.sonora_popup_translator)
+    elif language != "pt-BR" and current is not None:
+        app.removeTranslator(current)
+        current.deleteLater()
+        app.sonora_popup_translator = None

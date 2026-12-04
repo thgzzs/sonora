@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from sonora.library import Catalog, clock, read_playlist
@@ -95,6 +96,36 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(restored.setting("session"), {"offset": 1000})
         self.assertEqual(restored.track(self.first).title, "Afterhours")
 
+    def test_migrate_pre_roadmap_catalog_with_playlists_and_session(self):
+        playlist = self.db.write("INSERT INTO playlists(name,folder) VALUES ('Saved','Albums')")
+        self.db.playlist_add(playlist, [self.second, self.first, self.second])
+        smart = self.db.write("INSERT INTO playlists(name,rules) VALUES (?,?)", ("Rated", '[["rating",">=",4]]'))
+        self.db.rate(self.second, 5)
+        self.db.mark_played(self.second)
+        self.db.write("UPDATE tracks SET favorite=1,custom_artwork='cover-key' WHERE id=?", (self.second,))
+        session = {"current": self.second, "previous": [], "upcoming": [self.first], "offset": 1234}
+        self.db.configure("session", session)
+        with closing(self.db.connect()) as connection, connection:
+            connection.executescript("""DROP TABLE replaygain;
+                DROP INDEX by_cue;
+                DROP INDEX by_known_hash_size;
+                DROP INDEX by_file_key;
+                ALTER TABLE tracks DROP COLUMN segment_end;
+                ALTER TABLE tracks DROP COLUMN segment_start;
+                ALTER TABLE tracks DROP COLUMN cue_path;
+                ALTER TABLE tracks DROP COLUMN source_path;
+                ALTER TABLE tracks DROP COLUMN file_key;""")
+        for _ in range(2):
+            restored = Catalog(self.tmp.name)
+            track = restored.tracks(search="Passage")[0]
+            self.assertEqual((track.id, track.rating, track.favorite, track.artwork), (self.second, 5, 1, "cover-key"))
+            self.assertEqual(restored.tracks(playlist=playlist, ids=True), [self.second, self.first, self.second])
+            self.assertEqual(restored.tracks(playlist=smart, ids=True), [self.second])
+            self.assertEqual([item.id for item, _ in restored.listening_history()], [self.second])
+            self.assertEqual(restored.setting("session"), session)
+            self.assertEqual(restored.query("PRAGMA integrity_check"), [("ok",)])
+            self.assertFalse(restored.query("PRAGMA foreign_key_check"))
+
 
 class QueueTests(unittest.TestCase):
     def test_history_repeat_and_state(self):
@@ -114,3 +145,19 @@ class QueueTests(unittest.TestCase):
     def test_clock(self):
         self.assertEqual(clock(-1), "0:00")
         self.assertEqual(clock(3698001), "1:01:38")
+
+    def test_shuffle_repeat_and_manual_skip_after_restore(self):
+        queue = PlayQueue()
+        queue.start([1, 2, 3, 4])
+        queue.shuffle(True)
+        self.assertCountEqual(queue.upcoming, [2, 3, 4])
+        queue.repeat = 2
+        restored = PlayQueue(queue.dump())
+        self.assertEqual(restored.upcoming, queue.upcoming)
+        self.assertTrue(restored.shuffled)
+        self.assertEqual(restored.advance(), 1)
+        first = queue.upcoming[0]
+        self.assertEqual(restored.advance(automatic=False), first)
+        self.assertEqual(restored.advance(), first)
+        restored.shuffle(False)
+        self.assertEqual(restored.upcoming, sorted(set([2, 3, 4]) - {first}))

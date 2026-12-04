@@ -10,19 +10,22 @@ from pathlib import Path
 
 # GStreamer selects these components by name at runtime.
 PLUGINS = """
-app audioconvert audiofx audiomixer audioparsers audiorate audioresample audiotestsrc
-autodetect coreelements equalizer faad flac gio id3demux isomp4 lame libav matroska
+aiff apetag app audioconvert audiofx audiomixer audioparsers audiorate audioresample
+autodetect coreelements equalizer faad flac gio id3demux isomp4 libav matroska
 level mpg123 ogg opus opusparse playback replaygain spectrum taglib typefindfunctions volume
 vorbis wavpack wavparse wasapi wasapi2
 """.split()
-REQUIRED = {"app", "audioconvert", "audioresample", "coreelements", "flac", "level", "playback", "typefindfunctions"}
+REQUIRED = {"aiff", "apetag", "app", "audioconvert", "audioresample", "coreelements", "flac", "level", "playback",
+            "typefindfunctions", "wavpack"}
+PYTHON_DEV = {"site-packages", "test", "idlelib", "tkinter", "turtledemo", "ensurepip", "distutils", "venv", "pydoc_data"}
+COPY_IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "*.a", "*.lib", "*.h", "_test*.pyd",
+                                     "_ctypes_test*.pyd", "_tkinter*.pyd", "xxlimited*.pyd")
 
 
 def copy_item(source, destination):
     destination.parent.mkdir(parents=True, exist_ok=True)
     if source.is_dir():
-        shutil.copytree(source, destination, dirs_exist_ok=True,
-                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.a", "*.lib", "*.h"))
+        shutil.copytree(source, destination, dirs_exist_ok=True, ignore=COPY_IGNORE)
     else:
         shutil.copy2(source, destination)
 
@@ -45,8 +48,9 @@ def package(prefix, out, repo):
     version = f"python{sys.version_info.major}.{sys.version_info.minor}"
     source_lib = prefix / "lib" / version
     target_lib = Path("lib") / version
+    ignored = set(COPY_IGNORE(source_lib, [item.name for item in source_lib.iterdir()])) | PYTHON_DEV
     for item in source_lib.iterdir():
-        if item.name not in {"site-packages", "__pycache__", "test", "idlelib", "tkinter", "turtledemo", "ensurepip", "distutils"} and not item.name.startswith("config-"):
+        if item.name not in ignored and not item.name.startswith("config-"):
             install(item)
     modules = source_lib / "site-packages"
     for name in ("gi", "shiboken6", "mutagen"):
@@ -54,11 +58,11 @@ def package(prefix, out, repo):
         install(library)
     for metadata in modules.glob("mutagen-*.dist-info"):
         install(metadata)
-    # Include the three Qt modules Sonora imports, plus QtTest for the packaged smoke checks.
+    # The portable executable imports only these three Qt bindings.
     for item in (modules / "PySide6").iterdir():
         if item.suffix == ".py" or item.name == "support" or any(
             item.name.startswith(module + ".") and item.suffix.lower() == ".pyd"
-            for module in ("QtCore", "QtGui", "QtWidgets", "QtTest")
+            for module in ("QtCore", "QtGui", "QtWidgets")
         ):
             install(item)
     for item in (repo / "src" / "sonora").iterdir():
@@ -67,7 +71,9 @@ def package(prefix, out, repo):
     for name in ("python.exe", "pythonw.exe"):
         install(prefix / "bin" / name)
     # GI typelibs load shared libraries at runtime, independently of the PE import table.
-    install(prefix / "lib" / "girepository-1.0")
+    for item in (prefix / "lib" / "girepository-1.0").glob("*.typelib"):
+        if item.name.startswith(("Gst", "GLib-", "GObject-", "GModule-", "Gio-", "GIRepository-")):
+            install(item)
     for pattern in ("libgstreamer-1.0-*.dll", "libgstpbutils-1.0-*.dll", "libgirepository-*.dll",
                     "libglib-2.0-*.dll", "libgobject-2.0-*.dll", "libgio-2.0-*.dll", "libgmodule-2.0-*.dll"):
         for item in (prefix / "bin").glob(pattern):
@@ -85,7 +91,7 @@ def package(prefix, out, repo):
     install(scanner, Path("libexec/gstreamer-1.0") / scanner.name)
 
     platforms = next(item.parent for item in prefix.rglob("qwindows.dll"))
-    for group, names in {"platforms": ("qwindows.dll", "qoffscreen.dll"), "imageformats": ("qjpeg.dll", "qwebp.dll", "qico.dll")}.items():
+    for group, names in {"platforms": ("qwindows.dll",), "imageformats": ("qjpeg.dll", "qwebp.dll", "qico.dll")}.items():
         for name in names:
             plugin = platforms.parent / group / name
             if plugin.is_file():

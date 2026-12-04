@@ -9,16 +9,18 @@ from contextlib import ExitStack
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QFontInfo
 from PySide6.QtTest import QSignalSpy, QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QDialogButtonBox, QSystemTrayIcon
 
+from sonora import playback
 from sonora.app import Window
-from sonora.library import Catalog
+from sonora.library import Catalog, scan
 from sonora.playback import AudioEngine, Gst
 from sonora.ui import AlbumGrid, THEMES, contrast, theme_palette
 
@@ -47,6 +49,83 @@ class WindowTests(unittest.TestCase):
                     for surface in ("bg", "panel", "raised", "hover"):
                         self.assertGreaterEqual(contrast(palette[role], palette[surface]), 4.5)
                 self.assertGreaterEqual(contrast(palette["accent"], palette["on_accent"]), 4.5)
+        coral = theme_palette("Light", "#ad493e")
+        teal = theme_palette("Light", "#218976")
+        for role in ("bg", "rail", "panel", "raised", "hover", "canvas", "line", "rim", "tint", "accent"):
+            self.assertNotEqual(coral[role], teal[role], role)
+        self.assertGreaterEqual(contrast(coral["on_accent"], coral["accent"]), 4.5)
+
+    def test_settings_integrates_tabs_localization_and_preview(self):
+        with tempfile.TemporaryDirectory() as temp:
+            Gst.init(None)
+            window = Window(Catalog(temp), AudioEngine(Gst.ElementFactory.make("fakesink")))
+            try:
+                window.resize(960, 680)
+                window.show()
+                old_icon = window.windowIcon().cacheKey()
+                window.navigate("Songs")
+                window.navigate("Home")
+                self.wait_for(lambda: window.page.graphicsEffect() is None)
+                window.preferences()
+                settings = window.settings_view
+                self.assertIs(window.display_stack.currentWidget(), settings)
+                self.assertFalse(window.player_view.isVisible())
+                self.assertEqual([settings.tabs.tabText(i) for i in range(settings.tabs.count())],
+                                 ["Appearance", "Audio", "Equalizer", "Desktop", "Shortcuts"])
+                settings.theme.setCurrentIndex(settings.theme.findData("Light"))
+                settings.choose_accent("#c2633d")
+                self.assertEqual(settings.surfaces[0].tint.name(), "#c2633d")
+                self.assertNotEqual(window.colors()["tint"], "#c2633d")
+                window.leave_preferences()
+                self.assertEqual(window.settings.get("accent", ""), "")
+                window.preferences()
+                settings = window.settings_view
+                settings.theme.setCurrentIndex(settings.theme.findData("Light"))
+                settings.choose_accent("#ad493e")
+                settings.language.setCurrentIndex(settings.language.findData("pt-BR"))
+                with patch.object(window.engine, "configure_dsp", wraps=window.engine.configure_dsp) as dsp:
+                    settings.apply()
+                    dsp.assert_not_called()
+                self.assertEqual(window.colors()["tint"], "#ad493e")
+                self.assertNotEqual(window.windowIcon().cacheKey(), old_icon)
+                self.assertEqual(window.search.placeholderText(), "Buscar na biblioteca")
+                buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+                self.assertEqual(buttons.button(QDialogButtonBox.StandardButton.Cancel).text(), "Cancelar")
+                self.assertEqual(window.play_button.accessibleName(), "Reproduzir")
+                window.navigate("Songs")
+                model = window.active_table.model() if window.active_table else None
+                if model:
+                    self.assertEqual(model.headerData(1, Qt.Orientation.Horizontal), "TÍTULO")
+                window.resize(490, 560)
+                self.qt.processEvents()
+                volume = window.volume_controls
+                levels = [item.mapTo(volume, item.rect().center()).y()
+                          for item in (window.volume_button, window.volume_bar, window.volume_readout)]
+                self.assertLessEqual(max(levels) - min(levels), 1)
+                self.assertEqual(window.elapsed.width(), window.remaining.width())
+                window.preferences()
+                self.assertEqual(window.settings_view.tabs.tabText(0), "Aparência")
+                QTest.keyClick(window.settings_view, Qt.Key.Key_Escape)
+                self.assertIsNone(window.settings_view)
+            finally:
+                window.close()
+
+    def test_optional_close_to_tray_keeps_session_and_quit_closes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            Gst.init(None)
+            window = Window(Catalog(temp), AudioEngine(Gst.ElementFactory.make("fakesink")))
+            window.settings["close_to_tray"] = True
+            window.tray = Mock()
+            window.tray.isVisible.return_value = True
+            with patch.object(QSystemTrayIcon, "isSystemTrayAvailable", return_value=True):
+                window.show()
+                window.close()
+                self.assertFalse(window.isVisible())
+                self.assertFalse(window.closed)
+                window.restore_from_tray()
+                self.assertTrue(window.isVisible())
+                window.quit_player()
+                self.assertTrue(window.closed)
 
     def test_album_grid_reflows_without_rebuilding_the_screen(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -114,6 +193,12 @@ class WindowTests(unittest.TestCase):
                 QTest.mouseDClick(window.chrome, Qt.MouseButton.LeftButton, pos=QPoint(40, 15))
                 self.assertFalse(window.isMaximized())
                 self.assertTrue(all(grip.isVisible() for grip in window.chrome.grips))
+                window.set_mode("Mini player")
+                self.wait_for(window.mode_container.isVisible)
+                self.assertFalse(window.split.isVisible())
+                self.assertTrue(window.play_button.isVisible())
+                window.set_mode("")
+                self.assertTrue(window.split.isVisible())
                 QTest.mouseClick(window.chrome.close_button, Qt.MouseButton.LeftButton)
                 self.assertTrue(window.closed)
             finally:
@@ -140,7 +225,7 @@ class WindowTests(unittest.TestCase):
 
             first = make_window()
             self.assertEqual(QFontInfo(first.song_title.font()).family(), "Geist")
-            self.assertEqual(QFontInfo(first.elapsed.font()).family(), "Geist Mono")
+            self.assertEqual(QFontInfo(first.elapsed.font()).family(), "Geist")
             first.import_paths([str(root)])
             self.wait_for(lambda: first.scan_thread is None and len(database.tracks()) == 2,
                           diagnostic=lambda: f"Import status: {first.notice}. {first.notice_label.toolTip()}")
@@ -184,7 +269,7 @@ class WindowTests(unittest.TestCase):
             self.assertTrue(first.active_table is not None)
             first.settings["reduce_motion"] = True
             first.navigate("Home")
-            self.assertFalse(first.page_transition.cover.isVisible())
+            self.assertIsNone(first.page.graphicsEffect())
             first.go(-1)
             other = database.tracks(search="arct")[0]
             first.enqueue([other.id], next_up=True)
@@ -214,3 +299,75 @@ class WindowTests(unittest.TestCase):
             second.navigate("Playlist", key)
             self.assertEqual(second.active_table.model().rowCount(), 2)
             second.close()
+
+    def test_cue_queue_and_software_output_recovery(self):
+        with tempfile.TemporaryDirectory() as temp, ExitStack() as cleanup:
+            root = Path(temp)
+            audio = root / "Album.wav"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=6", str(audio)], check=True)
+            cue = root / "Album.cue"
+            cue.write_text('TITLE "Queue album"\nFILE "Album.wav" WAVE\n'
+                           'TRACK 01 AUDIO\nTITLE "First"\nINDEX 01 00:00:00\n'
+                           'TRACK 02 AUDIO\nTITLE "Second"\nINDEX 01 00:02:00\n'
+                           'TRACK 03 AUDIO\nTITLE "Third"\nINDEX 01 00:04:00\n', encoding="utf-8")
+            database = Catalog(root / "state")
+            self.assertEqual(scan(database, [str(cue)], playback, lambda *_: None, lambda: False)[2:], (0, []))
+            first, second, third = database.file_track_ids(str(cue))
+
+            def new_sink():
+                sink = Gst.ElementFactory.make("fakesink")
+                sink.set_property("sync", True)
+                return sink
+
+            def new_window():
+                window = Window(database, AudioEngine(new_sink()))
+                cleanup.callback(window.close)
+                window.show()
+                return window
+
+            before = new_window()
+            before.play_collection([first, second, third])
+            self.wait_for(lambda: before.position > 150)
+            before.toggle_play()
+            before.seek(1750)
+            self.wait_for(lambda: 1650 <= before.position <= 1850)
+            self.assertFalse(before.is_playing)
+            with patch.object(before.engine, "continue_segment", wraps=before.engine.continue_segment) as advance:
+                before.toggle_play()
+                self.wait_for(lambda: before.current.id == second and before.position > 120)
+                advance.assert_called_once_with(2 * Gst.SECOND, 4 * Gst.SECOND)
+            before.next()
+            self.wait_for(lambda: before.current.id == third and before.position > 120)
+            before.toggle_play()
+            before.seek(850)
+            self.wait_for(lambda: 750 <= before.position <= 950)
+            before.close()
+            self.wait_for(lambda: before.closed)
+
+            after = new_window()
+            self.assertEqual(after.current.id, third)
+            self.assertFalse(after.is_playing)
+            self.wait_for(lambda: 750 <= after.position <= 950 and after.engine.pending_seek is None)
+            device = Mock()
+            device.create_element.return_value = new_sink()
+            with patch.object(after.engine, "devices", return_value={"external": ("Test endpoint", device)}):
+                after.change_device("external")
+            self.wait_for(lambda: after.engine.pending_seek is None)
+            after.toggle_play()
+            self.wait_for(lambda: after.position >= 950)
+            offset = after.position
+            with patch.object(after.engine, "poll", return_value=[("device-removed", "external")]):
+                after.poll_audio()
+            self.assertEqual(after.settings["device"], "external")
+            self.assertEqual(after.engine.device, "")
+            self.assertEqual(after.current.id, third)
+            self.wait_for(lambda: after.position > offset and after.engine.pending_seek is None)
+            self.assertTrue(after.is_playing)
+            after.seek(350)
+            with patch.object(after.engine, "devices", return_value={"external": ("Test endpoint", device)}):
+                after.change_device("external")
+            self.wait_for(lambda: after.engine.pending_seek is None)
+            error = playback.GLib.Error.new_literal(Gst.ResourceError.quark(), "Endpoint write failed", Gst.ResourceError.WRITE)
+            after.engine.bus.post(Gst.Message.new_error(after.engine.sink, error, "virtual endpoint test"))
+            self.wait_for(lambda: after.engine.device == "" and after.position > 400)
+            self.assertEqual(after.settings["device"], "external")
