@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 
 from . import playback
 from .brand import brand_pixmap
-from .library import PAGE, RULES, Catalog, clock, parse_search, read_playlist, scan
+from .library import OFFLINE, PAGE, RULES, Catalog, clock, parse_search, read_playlist, scan
 from .lyrics import load_lyrics
 from .playback import AudioEngine, PlayQueue
 from .ui import (
@@ -1368,8 +1368,8 @@ class Window(QMainWindow):
         self.queue_dirty = True
         track = self.db.track(key)
         if not track or track.missing or not Path(track.path).is_file():
-            if track:
-                self.db.write("UPDATE tracks SET missing=1 WHERE id=?", (key,))
+            if track and not track.missing:
+                self.db.write("UPDATE tracks SET missing=? WHERE id=? AND missing=0", (OFFLINE, key))
             self.engine.stop()
             self.current = None
             self.position = 0
@@ -1385,10 +1385,13 @@ class Window(QMainWindow):
         self.counted = bool(offset)
         self.levels = ()
         self.notify("")
-        if not self.engine.load(track.path, playing=playing, offset=offset):
+        upcoming = self.db.track(self.queue.peek())
+        if upcoming and upcoming.missing:
+            upcoming = None
+        self.prepared_key = upcoming.id if upcoming else None
+        if not self.engine.load(track.path, playing=playing, offset=offset, following=upcoming.path if upcoming else None):
             self.is_playing = False
             self.notify("Playback could not start. Check the audio device and installed decoders.")
-        self.prepare_following()
         self.lyrics = load_lyrics(track)
         self.update_transport()
         self.update_inspector()
@@ -1772,6 +1775,8 @@ class Window(QMainWindow):
         menu.addAction("Import playlist…", self.import_playlist)
         menu.addSeparator()
         menu.addAction("Rescan music folders", self.rescan)
+        if self.scan_thread or self.maintenance:
+            menu.addAction("Cancel library work", self.cancel_library_work)
         menu.addAction("Find exact duplicate files…", lambda: self.run_maintenance("duplicates"))
         menu.addAction("Music locations and backup…", self.library_settings)
         menu.exec(self.cursor().pos())
@@ -1802,6 +1807,12 @@ class Window(QMainWindow):
         elif self.sender() != self.rescan_timer:
             self.notify("Add a music folder to use rescanning.")
 
+    def cancel_library_work(self):
+        worker = self.maintenance or self.scan_thread
+        if worker:
+            worker.requestInterruption()
+            self.notify("Stopping library work after the current file…")
+
     def import_paths(self, paths, done=None):
         self.pending_imports.extend(paths)
         if done:
@@ -1830,6 +1841,7 @@ class Window(QMainWindow):
         if errors:
             self.notice_label.setToolTip("\n".join(errors))
         self.render()
+        self.prepare_following()
         self.update_transport()
 
     def scan_idle(self):
@@ -1839,7 +1851,7 @@ class Window(QMainWindow):
         if self.pending_imports and not self.closing:
             self.start_scan()
 
-    def run_maintenance(self, operation):
+    def run_maintenance(self, operation, *args):
         if self.maintenance or self.scan_thread:
             self.notify("Music maintenance is already running.")
             return
@@ -1847,6 +1859,7 @@ class Window(QMainWindow):
             "duplicates": (self.db.find_duplicates, "Checking files for exact duplicates…"),
             "artwork": (self.db.prune_artwork, "Pruning unused artwork…"),
             "files": (self.db.verify_files, "Checking music locations…"),
+            "remap": (lambda stopped: self.db.remap_root(*args, stopped), "Relinking music files…"),
         }[operation]
         self.notify(status)
         worker = MaintenanceThread(action, self)
@@ -1863,6 +1876,13 @@ class Window(QMainWindow):
             elif operation == "files":
                 self.navigate("Missing")
                 self.notify(f"Updated availability for {result:,} files.")
+            elif operation == "remap":
+                changed, skipped, canceled = result
+                self.render()
+                self.reload_current()
+                self.prepare_following()
+                self.notify(f"{changed:,} files relinked  ·  {skipped:,} need review"
+                            + ("  ·  canceled" if canceled else ""))
             else:
                 count, total = result
                 self.notify(f"Removed {count:,} unused covers  ·  {total / 1048576:.1f} MiB freed.")
@@ -1897,6 +1917,17 @@ class Window(QMainWindow):
                 entries.takeItem(entries.currentRow())
 
         row.addWidget(button("Stop watching selected", unwatch))
+
+        def relink():
+            item = entries.currentItem()
+            if not item:
+                return
+            directory = QFileDialog.getExistingDirectory(dialog, "Choose the replacement music folder")
+            if directory:
+                dialog.accept()
+                self.run_maintenance("remap", item.text(), directory)
+
+        row.addWidget(button("Relink selected…", relink))
         row.addWidget(button("Missing files", lambda: (dialog.accept(), self.navigate("Missing"))))
         row.addWidget(button("Verify files", lambda: (dialog.accept(), self.run_maintenance("files"))))
         layout.addWidget(tools)
@@ -2717,6 +2748,7 @@ class Window(QMainWindow):
 
 def smoke_test(app, file):
     """Open the native window and play an imported FLAC in an isolated profile."""
+    from os import environ
     from tempfile import TemporaryDirectory
 
     if not {"Geist", "Geist Mono"} <= register_fonts():

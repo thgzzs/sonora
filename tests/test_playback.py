@@ -10,7 +10,7 @@ import wave
 from pathlib import Path
 
 from sonora import playback
-from sonora.library import Catalog, scan
+from sonora.library import MISSING, OFFLINE, Catalog, scan
 from sonora.playback import AudioEngine, Gst
 from sonora.waveform import PEAKS, decode_peaks
 
@@ -96,12 +96,51 @@ class PlaybackTests(unittest.TestCase):
             return Gst.FlowReturn.OK
 
         sink.connect("new-sample", capture)
-        engine.load(self.file, playing=False)
-        engine.set_following(self.file)
-        engine.set_playing(True)
+        engine.load(self.file, following=self.root / "source.wav")
         events = self.until(engine, lambda events: ("ended", None) in events)
-        self.assertEqual(events.count(("advance", self.file.as_uri())), 1)
+        self.assertEqual(events.count(("advance", (self.root / "source.wav").as_uri())), 1)
         self.assertEqual(b"".join(chunk[2] for chunk in chunks), self.pcm * 2)
+
+    def test_decoder_format_matrix(self):
+        cases = (("mp3", "libmp3lame"), ("m4a", "aac"), ("ogg", "libvorbis"),
+                 ("opus", "libopus"), ("aiff", "pcm_s16be"))
+        for extension, encoder in cases:
+            with self.subTest(extension=extension):
+                source = self.root / f"codec.{extension}"
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                                "sine=frequency=499:sample_rate=48000:duration=0.4",
+                                "-c:a", encoder, str(source)], check=True)
+                engine, sink = self.make_engine("appsink", sync=False)
+                chunks = []
+                sink.set_property("caps", Gst.Caps.from_string("audio/x-raw,format=S16LE"))
+                sink.set_property("emit-signals", True)
+
+                def capture(appsink):
+                    sample = appsink.emit("pull-sample").get_buffer()
+                    chunks.append(sample.extract_dup(0, sample.get_size()))
+                    return Gst.FlowReturn.OK
+
+                sink.connect("new-sample", capture)
+                self.assertTrue(engine.load(source))
+                self.until(engine, lambda events: ("ended", None) in events)
+                decoded = b"".join(chunks)
+                self.assertGreater(len(decoded), 30_000)
+                self.assertGreater(max(decoded), 0)
+                engine.close()
+
+    def test_malformed_file_reports_error_and_engine_can_reload(self):
+        corrupted = self.root / "broken.flac"
+        corrupted.write_bytes(b"fLaC" + bytes(80))
+        engine, _ = self.make_engine()
+        engine.load(corrupted)
+        error = None
+        deadline = time.monotonic() + 4
+        while not error and time.monotonic() < deadline:
+            error = next((message for kind, message in engine.poll() if kind == "error"), None)
+            time.sleep(.008)
+        self.assertTrue(error)
+        self.assertTrue(engine.load(self.file))
+        self.until(engine, lambda events: ("ended", None) in events)
 
     def test_seek_pause_resume_and_dsp(self):
         engine, _ = self.make_engine()
@@ -147,7 +186,55 @@ class PlaybackTests(unittest.TestCase):
             self.assertEqual(run()[:3], (0, 1, 0))
             file.rename(root / "held")
             run()
-            self.assertTrue(db.track(track.id).missing)
+            self.assertEqual(db.track(track.id).missing, MISSING)
             (root / "held").rename(file)
             run()
             self.assertFalse(db.track(track.id).missing)
+
+    def test_moved_track_keeps_playlist_rating_and_history(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            music = root / "music"
+            album = music / "Album"
+            album.mkdir(parents=True)
+            shutil.copy2(self.file, album / "Title.flac")
+            db = Catalog(root / "data")
+            run = lambda: scan(db, [str(music)], playback, lambda *_: None, lambda: False)
+            run()
+            track = db.tracks()[0]
+            playlist = db.write("INSERT INTO playlists(name) VALUES ('Favorites')")
+            db.playlist_add(playlist, [track.id])
+            db.rate(track.id, 5)
+            db.mark_played(track.id)
+            (album / "Title.flac").rename(album / "Renamed.flac")
+            album.rename(music / "Moved")
+            run()
+            restored = db.track(track.id)
+            self.assertEqual(Path(restored.path), music / "Moved" / "Renamed.flac")
+            self.assertEqual((restored.rating, restored.plays), (5, 1))
+            self.assertEqual([t.id for t in db.tracks(playlist=playlist)], [track.id])
+            self.assertEqual(db.tracks(search="renamed")[0].id, track.id)
+
+    def test_offline_watch_folder_and_manual_remap(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            original = root / "Old"
+            original.mkdir()
+            source = Path(shutil.copy2(self.file, original))
+            db = Catalog(root / "data")
+            db.write("INSERT INTO roots VALUES (?)", (str(original),))
+            run = lambda: scan(db, [str(original)], playback, lambda *_: None, lambda: False)
+            run()
+            track = db.tracks()[0]
+            target = root / "Replacement"
+            # A byte-for-byte copy can have another filesystem identity.
+            shutil.copytree(original, target)
+            source.unlink()
+            original.rmdir()
+            run()
+            self.assertEqual(db.track(track.id).missing, OFFLINE)
+            self.assertEqual(db.tracks(view="Missing")[0].id, track.id)
+            self.assertEqual(db.remap_root(original, target, lambda: True), (0, 0, True))
+            self.assertEqual(db.remap_root(original, target, lambda: False), (1, 0, False))
+            self.assertEqual(Path(db.track(track.id).path), target / source.name)
+            self.assertEqual(db.query("SELECT path FROM roots"), [(str(target),)])

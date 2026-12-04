@@ -10,12 +10,12 @@ from pathlib import Path
 
 # GStreamer selects these components by name at runtime.
 PLUGINS = """
-app audioconvert audiofx audiomixer audioparsers audiorate audioresample audiotestsrc
+aiff app audioconvert audiofx audiomixer audioparsers audiorate audioresample audiotestsrc
 autodetect coreelements equalizer faad flac gio id3demux isomp4 lame libav matroska
 level mpg123 ogg opus opusparse playback replaygain spectrum taglib typefindfunctions volume
 vorbis wavpack wavparse wasapi wasapi2
 """.split()
-REQUIRED = {"app", "audioconvert", "audioresample", "coreelements", "flac", "level", "playback", "typefindfunctions"}
+REQUIRED = {"aiff", "app", "audioconvert", "audioresample", "coreelements", "flac", "level", "playback", "typefindfunctions"}
 
 
 def copy_item(source, destination):

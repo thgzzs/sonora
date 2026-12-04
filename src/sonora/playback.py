@@ -58,9 +58,10 @@ class AudioEngine:
         while self.bus.pop():
             pass
 
-    def load(self, path, *, playing=True, offset=0):
+    def load(self, path, *, playing=True, offset=0, following=None):
         self.stop()
         self.pipeline.set_property("uri", Path(path).absolute().as_uri())
+        self.set_following(following)
         self.pending_seek = offset if offset else None
         self.wanted = Gst.State.PLAYING if playing else Gst.State.PAUSED
         # Seek after preroll, before releasing the pipeline to start playback.
