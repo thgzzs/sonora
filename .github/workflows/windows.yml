@@ -42,15 +42,19 @@ jobs:
           python packaging/build-windows.py "$(cygpath -w "$MINGW_PREFIX")" dist/Sonora
           windres -i packaging/windows-icon.rc -o dist/sonora-icon.o
           gcc -municode -mwindows -Wall -Wextra -O2 packaging/windows-launcher.c dist/sonora-icon.o -o dist/Sonora/Sonora.exe
-          ffmpeg -v error -f lavfi -i sine=frequency=440:sample_rate=48000:duration=2 -c:a flac dist/portable-test.flac
+          mkdir dist/audio-tests
+          for spec in flac:flac:48000 mp3:libmp3lame:44100 m4a:aac:44100 ogg:libvorbis:44100 opus:libopus:48000 wav:pcm_s16le:48000 aiff:pcm_s24be:96000; do
+            IFS=: read -r extension encoder rate <<< "$spec"
+            ffmpeg -v error -f lavfi -i "sine=frequency=440:sample_rate=$rate:duration=2" -c:a "$encoder" "dist/audio-tests/fixture.$extension"
+          done
       - name: Build the Windows system media bridge
         shell: cmd
         run: |
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
           if errorlevel 1 exit /b 1
           cl /nologo /std:c++20 /EHsc /O2 /MT /LD packaging\windows-media.cpp /Fo:dist\windows-media.obj /link /OUT:dist\Sonora\runtime\bin\sonora-smtc.dll windowsapp.lib user32.lib
-      - name: Run packaged Windows desktop and FLAC smoke tests
-        timeout-minutes: 2
+      - name: Run packaged Windows desktop and codec smoke tests
+        timeout-minutes: 4
         shell: pwsh
         run: |
           $base = (Resolve-Path "dist/Sonora").Path
@@ -65,8 +69,11 @@ jobs:
           $env:SONORA_REQUIRE_SMTC = '1'
           & "$base\runtime\bin\python.exe" -c 'import gi; import mutagen; import PySide6.QtWidgets; from sonora.playback import AudioEngine; engine = AudioEngine(); assert AudioEngine.supports("flacdec"); engine.close()'
           if ($LASTEXITCODE -ne 0) { throw "Portable dependency check failed" }
-          $app = Start-Process -FilePath "$base\Sonora.exe" -ArgumentList '--smoke-test', ('"' + (Resolve-Path 'dist/portable-test.flac').Path + '"') -Wait -PassThru
-          if ($app.ExitCode -ne 0) { throw "Portable Sonora exited with code $($app.ExitCode)" }
+          foreach ($sample in Get-ChildItem dist/audio-tests -File) {
+            $app = Start-Process -FilePath "$base\Sonora.exe" -ArgumentList '--smoke-test', ('"' + $sample.FullName + '"') -Wait -PassThru
+            if ($app.ExitCode -ne 0) { throw "Portable Sonora exited with code $($app.ExitCode) for $($sample.Name)" }
+            Write-Output "Packaged decoder passed for $($sample.Name)"
+          }
           Compress-Archive -Path dist/Sonora -DestinationPath dist/Sonora-Windows-x64.zip
           Get-FileHash dist/Sonora-Windows-x64.zip -Algorithm SHA256
       - uses: actions/upload-artifact@v4

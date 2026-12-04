@@ -12,7 +12,7 @@ from .playback import GLib, Gst
 PEAKS = 320
 
 
-def decode_peaks(path, duration, canceled):
+def decode_peaks(path, duration, canceled, start=0, end=0):
     if canceled() or duration <= 0 or not Gst.ElementFactory.find("level"):
         return ()
     count = min(PEAKS, max(1, duration // 8))
@@ -50,8 +50,12 @@ def decode_peaks(path, duration, canceled):
                 continue
             last_message = now
             data = message.get_structure()
-            timestamp = data.get_value("stream-time")
+            timestamp = data.get_value("stream-time") - start
+            if timestamp < 0:
+                continue
             if timestamp >= total:
+                if end:
+                    break
                 continue
             peak = max(data.get_value("peak"), default=-60)
             bucket = min(count - 1, (timestamp + interval // 2) // interval)
@@ -59,6 +63,9 @@ def decode_peaks(path, duration, canceled):
                 peaks[bucket] = max(peaks[bucket], 10 ** (min(peak, 0) / 35))
     finally:
         decoder.set_state(Gst.State.NULL)
+    if end and not canceled():
+        ceiling = max(peaks) or 1
+        return tuple(peak / ceiling for peak in peaks)
     return ()
 
 
@@ -69,9 +76,9 @@ class PeakJob(QThread):
         self.peaks = None
 
     def run(self):
-        path, duration, _, _ = self.key
+        path, duration, _, _, start, end = self.key
         try:
-            peaks = decode_peaks(path, duration, self.isInterruptionRequested)
+            peaks = decode_peaks(path, duration, self.isInterruptionRequested, start, end)
         except (ValueError, TypeError, OSError, GLib.Error):
             peaks = ()
         if not self.isInterruptionRequested():
@@ -98,7 +105,7 @@ class WaveformLoader(QObject):
         if track and track.duration > 0:
             try:
                 info = Path(track.path).stat()
-                key = (track.path, track.duration, info.st_mtime_ns, info.st_size)
+                key = (track.path, track.duration, info.st_mtime_ns, info.st_size, track.segment_start, track.segment_end)
             except OSError:
                 pass
         if key == self.key:

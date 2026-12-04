@@ -32,7 +32,15 @@ def parse_lyrics(text):
 
 
 def load_lyrics(track):
-    path = Path(track.path)
+    lines = source_lyrics(Path(track.path))
+    if not (track.segment_start or track.segment_end):
+        return lines
+    start = track.segment_start // 1_000_000
+    return [(stamp - start, text) for stamp, text in lines
+            if stamp is not None and start <= stamp < start + track.duration]
+
+
+def source_lyrics(path):
     for extension in (".lrc", ".txt"):
         try:
             with path.with_suffix(extension).open("rb") as source:

@@ -900,12 +900,25 @@ class TrackModel(QAbstractTableModel):
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         if not index.isValid():
             return None
+        col = index.column()
+        if role not in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ForegroundRole, Qt.ItemDataRole.ToolTipRole) and (
+                col != 1 or role not in (Qt.ItemDataRole.DecorationRole, Qt.ItemDataRole.FontRole)):
+            return None
         track = self.track_at(index.row())
         if track is None:
             return None
-        col = index.column()
         if role == Qt.ItemDataRole.DisplayRole:
-            return ("▶" if track.id == self.active else str(index.row() + 1), track.title, track.credit, track.record, clock(track.duration))[col]
+            match col:
+                case 0:
+                    return "▶" if track.id == self.active else str(index.row() + 1)
+                case 1:
+                    return track.title
+                case 2:
+                    return track.credit
+                case 3:
+                    return track.record
+                case 4:
+                    return clock(track.duration)
         if role == Qt.ItemDataRole.DecorationRole and col == 1:
             return self.artwork.get(track.artwork, track.album or track.title, 29)
         if role == Qt.ItemDataRole.ForegroundRole:
@@ -915,6 +928,9 @@ class TrackModel(QAbstractTableModel):
             font.setWeight(QFont.Weight.DemiBold)
             return font
         if role == Qt.ItemDataRole.ToolTipRole:
+            if track.missing:
+                status = "File missing" if track.missing == 1 else "Location unavailable"
+                return f"{status}\n{track.path}"
             return track.path
         return None
 

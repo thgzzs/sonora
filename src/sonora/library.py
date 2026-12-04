@@ -16,6 +16,8 @@ from pathlib import Path
 
 import mutagen
 
+from .cue import read_cue
+
 AUDIO = frozenset(".flac .wav .wave .alac .aiff .aif .aifc .ape .wv .mp3 .mp2 .m4a .m4b .mp4 .aac .ogg .oga .opus .wma .mka .mpc .dsf".split())
 PAGE = 200
 ART_LIMIT = 8 * 1024 * 1024
@@ -47,6 +49,9 @@ class Track:
     added: int
     missing: int
     rating: int = 0
+    cue_path: str = ""
+    segment_start: int = 0
+    segment_end: int = 0
 
     @property
     def credit(self):
@@ -191,8 +196,11 @@ def embedded_art(file):
     return None
 
 
-TRACK_COLUMNS = ", ".join("COALESCE(NULLIF(t.custom_artwork, ''), t.artwork)" if field.name == "artwork"
-                          else "t." + field.name for field in fields(Track))
+TRACK_COLUMN_ALIASES = {
+    "artwork": "COALESCE(NULLIF(t.custom_artwork, ''), t.artwork)",
+    "path": "COALESCE(NULLIF(t.source_path, ''), t.path)",
+}
+TRACK_COLUMNS = ", ".join(TRACK_COLUMN_ALIASES.get(field.name, "t." + field.name) for field in fields(Track))
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tracks (
     id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, mtime INTEGER NOT NULL, size INTEGER NOT NULL,
@@ -220,6 +228,12 @@ CREATE TABLE IF NOT EXISTS listening_events(
     played_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS listening_recent ON listening_events(played_at DESC, id DESC);
+CREATE TABLE IF NOT EXISTS replaygain (
+    track INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    mtime INTEGER NOT NULL, size INTEGER NOT NULL,
+    track_gain REAL NOT NULL, track_peak REAL NOT NULL, album_gain REAL, album_peak REAL,
+    album_key TEXT NOT NULL DEFAULT ''
+);
 """
 SEARCH_SCHEMA = """
 CREATE VIRTUAL TABLE IF NOT EXISTS track_search USING fts5(
@@ -267,7 +281,9 @@ class Catalog:
                 for table, columns in {
                     "tracks": {"rating": "INTEGER NOT NULL DEFAULT 0 CHECK(rating BETWEEN 0 AND 5)",
                                "custom_artwork": "TEXT NOT NULL DEFAULT ''", "content_hash": "TEXT NOT NULL DEFAULT ''",
-                               "file_key": "TEXT NOT NULL DEFAULT ''"},
+                               "file_key": "TEXT NOT NULL DEFAULT ''",
+                               "source_path": "TEXT NOT NULL DEFAULT ''", "cue_path": "TEXT NOT NULL DEFAULT ''",
+                               "segment_start": "INTEGER NOT NULL DEFAULT 0", "segment_end": "INTEGER NOT NULL DEFAULT 0"},
                     "playlists": {"folder": "TEXT NOT NULL DEFAULT ''", "cover": "TEXT NOT NULL DEFAULT ''"},
                 }.items():
                     available = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
@@ -278,6 +294,7 @@ class Catalog:
                 db.execute("CREATE INDEX IF NOT EXISTS by_hash ON tracks(content_hash) WHERE content_hash<>'' AND missing=0")
                 db.execute("CREATE INDEX IF NOT EXISTS by_file_key ON tracks(file_key) WHERE file_key<>''")
                 db.execute("CREATE INDEX IF NOT EXISTS by_known_hash_size ON tracks(size) WHERE content_hash<>''")
+                db.execute("CREATE INDEX IF NOT EXISTS by_cue ON tracks(cue_path,number) WHERE cue_path<>''")
             try:
                 before = db.execute("SELECT 1 FROM sqlite_master WHERE name='track_search'").fetchone()
                 db.executescript(SEARCH_SCHEMA)
@@ -467,6 +484,12 @@ class Catalog:
             raise ValueError("Rating must be from zero to five.")
         self.write("UPDATE tracks SET rating=? WHERE id=?", (rating, track_id))
 
+    def replaygain(self, track_id):
+        rows = self.query("""SELECT r.track_gain,r.track_peak,r.album_gain,r.album_peak,r.album_key
+            FROM replaygain r JOIN tracks t ON t.id=r.track
+            WHERE t.id=? AND t.mtime=r.mtime AND t.size=r.size AND t.missing=0""", (track_id,))
+        return rows[0] if rows else None
+
     def cache_artwork(self, source):
         with Path(source).open("rb") as image:
             data = image.read(ART_LIMIT + 1)
@@ -481,7 +504,8 @@ class Catalog:
     def find_duplicates(self, stopped):
         # Only read files whose lengths match another indexed track.
         candidates = self.query("""SELECT id,path,size,mtime,content_hash FROM tracks
-            WHERE missing=0 AND size IN (SELECT size FROM tracks WHERE missing=0 GROUP BY size HAVING count(*)>1)""")
+            WHERE missing=0 AND cue_path='' AND size IN
+                (SELECT size FROM tracks WHERE missing=0 AND cue_path='' GROUP BY size HAVING count(*)>1)""")
         with closing(self.connect()) as db:
             for key, name, size, mtime, digest in candidates:
                 if stopped():
@@ -506,9 +530,23 @@ class Catalog:
         return self.tracks(view="Duplicates", count=True)
 
     def verify_files(self, stopped):
+        cues = {}
+
+        def status(path, source, number):
+            state = source_status(path, source)
+            if state != AVAILABLE or not source:
+                return state
+            if path not in cues:
+                try:
+                    cues[path] = {item.number for item in read_cue(path).tracks}
+                except (OSError, ValueError):
+                    cues[path] = None
+            return OFFLINE if cues[path] is None else AVAILABLE if number in cues[path] else MISSING
+
         with closing(self.connect()) as db:
-            rows = db.execute("SELECT id,path,missing FROM tracks ORDER BY id")
-            return update_availability(db, rows, path_status, stopped)
+            rows = db.execute("""SELECT id,COALESCE(NULLIF(cue_path,''),path),missing,source_path,number
+                FROM tracks ORDER BY id""")
+            return update_availability(db, rows, status, stopped)
 
     def remap_root(self, original, replacement, stopped):
         """Move catalog links in small commits. Previously saved batches survive cancellation."""
@@ -519,33 +557,47 @@ class Catalog:
         changed = skipped = 0
         with closing(self.connect()) as db:
             low, high = path_range(original)
-            cursor = 0
+            after = low
+            sheets = {}
             while not stopped():
-                rows = db.execute("""SELECT id,path,size,mtime,content_hash FROM tracks
-                    WHERE id>? AND path>=? AND path<? ORDER BY id LIMIT 128""", (cursor, low, high)).fetchall()
+                rows = db.execute("""SELECT id,path,size,mtime,content_hash,source_path,cue_path,number,segment_start
+                    FROM tracks WHERE path>? AND path<? ORDER BY path LIMIT 128""", (after, high)).fetchall()
                 if not rows:
                     break
                 updates = []
-                for key, name, size, mtime, digest in rows:
+                for key, name, size, mtime, digest, source, cue, number, start in rows:
                     if stopped():
                         break
-                    cursor = key
-                    target = replacement / Path(name).relative_to(original)
+                    after = name
                     try:
+                        target = replacement / Path(source or name).relative_to(original)
+                        cue_target = replacement / Path(cue).relative_to(original) if cue else None
                         info = target.stat()
                         if not stat_mode.S_ISREG(info.st_mode) or info.st_size != size:
                             raise ValueError()
                         verified = file_digest(target, info, stopped) == digest if digest else info.st_mtime_ns == mtime
-                        if not verified or db.execute("SELECT 1 FROM tracks WHERE path=?", (str(target),)).fetchone():
+                        identity = file_key(info)
+                        new_name = str(target)
+                        if cue_target:
+                            if cue_target not in sheets:
+                                sheets[cue_target] = {row.number: row for row in read_cue(cue_target).tracks}
+                            segment = sheets[cue_target].get(number)
+                            if segment is None or segment.source != target.resolve() or segment.start != start:
+                                raise ValueError()
+                            new_name = f"{cue_target}#sonora-track={number:02d}"
+                            identity = file_key(cue_target.stat())
+                        if not verified or db.execute("SELECT 1 FROM tracks WHERE path=?", (new_name,)).fetchone():
                             raise ValueError()
                     except (OSError, ValueError):
                         skipped += 1
                     else:
-                        updates.append((str(target), file_key(info), info.st_mtime_ns, key, name))
+                        updates.append((new_name, identity, info.st_mtime_ns, str(target) if cue else "",
+                                        str(cue_target) if cue_target else "", key, name))
                 with db:
                     for update in updates:
                         changed += db.execute("""UPDATE OR IGNORE tracks
-                            SET path=?,file_key=?,mtime=?,missing=0 WHERE id=? AND path=?""", update).rowcount
+                            SET path=?,file_key=?,mtime=?,source_path=?,cue_path=?,missing=0
+                            WHERE id=? AND path=?""", update).rowcount
             if changed or not stopped() and db.execute(
                     "SELECT 1 FROM tracks WHERE path>=? AND path<? LIMIT 1", path_range(replacement)).fetchone():
                 with db:
@@ -612,10 +664,10 @@ def update_availability(db, rows, status, stopped):
     changed = 0
     while batch := rows.fetchmany(128):
         updates = []
-        for key, filename, previous in batch:
+        for key, filename, previous, *source in batch:
             if stopped():
                 break
-            state = status(Path(filename))
+            state = status(Path(filename), *source)
             if state != previous:
                 updates.append((state, key, previous))
         if updates:
@@ -627,9 +679,15 @@ def update_availability(db, rows, status, stopped):
     return changed
 
 
+def source_status(path, source):
+    status = path_status(path)
+    return max(status, path_status(Path(source))) if source else status
+
+
 def moved_track(db, path, info, identity, stopped):
     if identity:
-        same_file = db.execute("""SELECT id,path FROM tracks WHERE file_key=? AND file_key<>'' AND size=? AND mtime=?""",
+        same_file = db.execute("""SELECT id,path FROM tracks
+                               WHERE file_key=? AND file_key<>'' AND size=? AND mtime=? AND cue_path=''""",
                                (identity, info.st_size, info.st_mtime_ns)).fetchall()
         if same_file:
             if len(same_file) == 1 and path_status(Path(same_file[0][1])) != AVAILABLE:
@@ -658,6 +716,7 @@ def scan(catalog: Catalog, paths: Iterable[str], gst, notify: Callable, stopped:
     now = time.time_ns()
     imported = set()
     unreadable = set()
+    cue_tracks = {}
     with closing(catalog.connect()) as db:
         def flush():
             if not (pending or restored):
@@ -676,6 +735,9 @@ def scan(catalog: Catalog, paths: Iterable[str], gst, notify: Callable, stopped:
         def index(path):
             nonlocal added, unchanged, failed
             path = path.absolute()
+            if path.suffix.lower() == ".cue":
+                index_cue(path)
+                return
             if path in imported or path.suffix.lower() not in AUDIO:
                 return
             imported.add(path)
@@ -718,6 +780,74 @@ def scan(catalog: Catalog, paths: Iterable[str], gst, notify: Callable, stopped:
                 if len(errors) < 10:
                     errors.append(f"{path.name}: {exc}")
 
+        def index_cue(path):
+            nonlocal added, unchanged, failed
+            if path in imported:
+                return
+            imported.add(path)
+            try:
+                sheet = read_cue(path)
+                if stopped():
+                    return
+                sources = {}
+                for source in dict.fromkeys(track.source for track in sheet.tracks):
+                    if stopped():
+                        return
+                    index(source)
+                    flush()
+                    row = db.execute(f"SELECT {TRACK_COLUMNS},mtime,size FROM tracks t WHERE t.path=? AND t.missing=0",
+                                     (str(source),)).fetchone()
+                    if row is None or path_status(source) != AVAILABLE:
+                        raise ValueError(f"CUE audio source is unavailable: {source.name}")
+                    sources[source] = (Track(*row[:-2]), row[-2], row[-1])
+                starts = {}
+                values = []
+                identity = file_key(path.stat())
+                for item in reversed(sheet.tracks):
+                    physical, mtime, size = sources[item.source]
+                    end = starts.get(item.source, 0)
+                    starts[item.source] = item.start
+                    duration = (end or physical.duration * 1_000_000) - item.start
+                    if duration <= 0 or end > physical.duration * 1_000_000:
+                        raise ValueError(f"Track {item.number:02d} is outside the audio source.")
+                    values.append(dict(
+                        path=f"{path}#sonora-track={item.number:02d}", cue_path=str(path), number=item.number,
+                        source_path=str(item.source), segment_start=item.start, segment_end=end,
+                        title=item.title or f"Track {item.number:02d}", album=sheet.title or physical.album or path.stem,
+                        artist=item.artist or sheet.artist or physical.artist,
+                        album_artist=sheet.artist or physical.album_artist, genre=physical.genre, year=physical.year,
+                        disc=physical.disc, duration=duration // 1_000_000, codec=physical.codec, rate=physical.rate,
+                        depth=physical.depth, channels=physical.channels, bitrate=physical.bitrate,
+                        artwork=physical.artwork, mtime=mtime, size=size, added=now, missing=0, file_key=identity,
+                    ))
+                with db:
+                    for value in values:
+                        key = value["path"]
+                        if not db.execute("SELECT 1 FROM tracks WHERE path=?", (key,)).fetchone() and identity:
+                            candidates = db.execute("""SELECT id,cue_path FROM tracks
+                                WHERE cue_path<>'' AND file_key=? AND number=? LIMIT 2""",
+                                                    (identity, value["number"])).fetchall()
+                            if len(candidates) == 1 and path_status(Path(candidates[0][1])) != AVAILABLE:
+                                db.execute("UPDATE tracks SET path=? WHERE id=?", (key, candidates[0][0]))
+                        columns = ",".join(value)
+                        params = ",".join(":" + column for column in value)
+                        changes = ",".join(f"{column}=excluded.{column}" for column in value if column not in ("path", "added"))
+                        changed = " OR ".join(f"tracks.{column} IS NOT excluded.{column}"
+                                              for column in value if column not in ("path", "added"))
+                        result = db.execute(f"""INSERT INTO tracks({columns}) VALUES({params})
+                            ON CONFLICT(path) DO UPDATE SET {changes} WHERE {changed}""", value)
+                        added += result.rowcount
+                        unchanged += 1 - result.rowcount
+                    numbers = tuple(item.number for item in sheet.tracks)
+                    slots = ",".join("?" for _ in numbers)
+                    db.execute(f"UPDATE tracks SET missing=1 WHERE cue_path=? AND number NOT IN ({slots})",
+                               (str(path), *numbers))
+                cue_tracks[path] = frozenset(numbers)
+            except (OSError, ValueError, gst.GLib.Error) as exc:
+                failed += 1
+                if len(errors) < 10:
+                    errors.append(f"{path.name}: {exc}")
+
         for name in paths:
             if stopped():
                 break
@@ -738,8 +868,13 @@ def scan(catalog: Catalog, paths: Iterable[str], gst, notify: Callable, stopped:
                 failed += len(traversal_errors)
                 errors.extend(str(error) for error in traversal_errors[: max(0, 10 - len(errors))])
                 if not traversal_errors and not stopped():
-                    rows = db.execute("SELECT id,path,missing FROM tracks WHERE path>=? AND path<?", path_range(path))
-                    def status(file):
+                    rows = db.execute("""SELECT id,COALESCE(NULLIF(cue_path,''),path),missing,source_path,number
+                        FROM tracks WHERE path>=? AND path<?""", path_range(path))
+                    def status(file, source, number):
+                        if source:
+                            if file in cue_tracks and number not in cue_tracks[file]:
+                                return MISSING
+                            return source_status(file, source)
                         if file in unreadable:
                             return path_status(file)
                         if file in imported:

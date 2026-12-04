@@ -5,6 +5,7 @@ import argparse
 import json
 import re
 import sys
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from sqlite3 import Error as DatabaseError
@@ -14,15 +15,17 @@ from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImageReader, QKeySeq
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QBoxLayout, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
     QFileDialog, QFormLayout, QFrame, QGridLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem,
-    QMainWindow, QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider,
+    QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSlider,
     QSpinBox, QSplitter, QSystemTrayIcon, QWidget,
 )
 
 from . import playback
 from .brand import brand_pixmap
 from .library import OFFLINE, PAGE, RULES, Catalog, clock, parse_search, read_playlist, scan
+from .loudness import analyze, fallback_gain
 from .lyrics import load_lyrics
 from .playback import AudioEngine, PlayQueue
+from .tags import FIELDS, MULTIPLE, apply_tags, prepare_tags, validate_tags
 from .ui import (
     AlbumGrid, Artwork, Canvas, Crossfade, ElidedLabel, GlassPanel,
     Spectrum, THEMES, TrackModel, TransportSlider, WindowChrome, button, chosen, icon, label,
@@ -61,17 +64,27 @@ class ScanThread(QThread):
 
 
 class MaintenanceThread(QThread):
-    completed = Signal(object, str)
+    progress = Signal(int, int)
 
     def __init__(self, action, parent):
         super().__init__(parent)
         self.action = action
+        self.result = None
+        self.error = ""
 
     def run(self):
+        last_update = 0.0
+
+        def progress(done, total):
+            nonlocal last_update
+            now = time.monotonic()
+            if done == total or now - last_update >= .15:
+                last_update = now
+                self.progress.emit(done, total)
         try:
-            self.completed.emit(self.action(self.isInterruptionRequested), "")
+            self.result = self.action(self.isInterruptionRequested, progress)
         except (OSError, ValueError, DatabaseError) as error:
-            self.completed.emit(None, str(error))
+            self.error = str(error)
 
 
 class Window(QMainWindow):
@@ -114,6 +127,7 @@ class Window(QMainWindow):
         self.inspect_view = "Playing"
         self.queue_page = 0
         self.levels = ()
+        self.signal_polled_at = 0.0
         self.inspect_visible = self.settings.get("inspector", True)
         self.sidebar_visible = self.settings.get("sidebar", True)
         self.compact_pane = None
@@ -127,6 +141,7 @@ class Window(QMainWindow):
         self.pending_imports = []
         self.closing = False
         self.closed = False
+        self.close_waiters = set()
         self.notice = ""
         self.lyrics = []
         self.setWindowTitle("Sonora")
@@ -927,6 +942,12 @@ class Window(QMainWindow):
             playlists.addAction(name, lambda pid=pid: self.add_to_playlist(pid, ids))
         playlists.addAction("New playlist…", lambda: self.create_playlist(ids=ids))
         menu.addAction("Edit file tags…", lambda: self.edit_tags(selected))
+        gain_menu = menu.addMenu("ReplayGain")
+        gain_menu.setEnabled(AudioEngine.supports("rganalysis") and not track.missing)
+        gain_menu.addAction("Analyze selected tracks", lambda: self.scan_gain(selected))
+        album_action = gain_menu.addAction("Analyze this album", lambda: self.scan_album_gain(track))
+        album_action.setEnabled(bool(track.album))
+        gain_menu.addAction("Preview writing results to FLAC tags…", lambda: self.preview_gain_tags(selected))
         menu.addAction("Open containing folder", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(track.path).parent))))
         menu.exec(widget.viewport().mapToGlobal(point))
 
@@ -1367,7 +1388,11 @@ class Window(QMainWindow):
     def open_track(self, key, *, playing=True, offset=0):
         self.queue_dirty = True
         track = self.db.track(key)
-        if not track or track.missing or not Path(track.path).is_file():
+        try:
+            available = track and not track.missing and Path(track.path).is_file()
+        except OSError:
+            available = False
+        if not available:
             if track and not track.missing:
                 self.db.write("UPDATE tracks SET missing=? WHERE id=? AND missing=0", (OFFLINE, key))
             self.engine.stop()
@@ -1386,10 +1411,13 @@ class Window(QMainWindow):
         self.levels = ()
         self.notify("")
         upcoming = self.db.track(self.queue.peek())
-        if upcoming and upcoming.missing:
+        if upcoming and (upcoming.missing or upcoming.cue_path or track.cue_path):
             upcoming = None
         self.prepared_key = upcoming.id if upcoming else None
-        if not self.engine.load(track.path, playing=playing, offset=offset, following=upcoming.path if upcoming else None):
+        if not self.engine.load(track.path, playing=playing, offset=offset,
+                                following=upcoming.path if upcoming else None,
+                                gain=self.track_gain(track), following_gain=self.track_gain(upcoming),
+                                segment=(track.segment_start, track.segment_end)):
             self.is_playing = False
             self.notify("Playback could not start. Check the audio device and installed decoders.")
         self.lyrics = load_lyrics(track)
@@ -1400,12 +1428,24 @@ class Window(QMainWindow):
 
     def prepare_following(self):
         upcoming = self.db.track(self.queue.peek())
-        if self.engine.set_following(upcoming.path if upcoming and not upcoming.missing else None):
+        if upcoming and (upcoming.missing or upcoming.cue_path or (self.current and self.current.cue_path)):
+            upcoming = None
+        if self.engine.set_following(upcoming.path if upcoming else None, gain=self.track_gain(upcoming)):
             self.prepared_key = upcoming.id if upcoming else None
+
+    def track_gain(self, track):
+        if track and self.dsp.get("replaygain"):
+            return fallback_gain(self.db.replaygain(track.id), self.dsp.get("album_gain", False), self.dsp.get("preamp", 0))
+        return 0.0
 
     def poll_audio(self):
         for event, message in self.engine.poll():
-            if event == "ended":
+            if event == "device-removed" and self.engine.device and message == self.engine.device:
+                self.recover_output()
+                break
+            elif event == "device-added" and not self.engine.device and message == self.settings.get("device"):
+                self.notify("Your preferred output is available again. Select it in the audio output menu.")
+            elif event == "ended":
                 target = self.queue.advance()
                 if target is not None:
                     self.open_track(target)
@@ -1455,8 +1495,12 @@ class Window(QMainWindow):
                 self.db.mark_played(self.current.id)
                 self.counted = True
             self.refresh_clock()
-            if self.output_label:
-                self.output_label.setText(self.engine.signal_format() or "Output format unavailable")
+            now = time.monotonic()
+            if self.output_label and self.output_label.isVisible() and now - self.signal_polled_at >= .5:
+                self.signal_polled_at = now
+                value = self.engine.signal_format() or "Negotiated sink input unavailable"
+                if self.output_label.text() != value:
+                    self.output_label.setText(value)
             if self.lyrics and self.lyrics[0][0] is not None:
                 import bisect
                 row = bisect.bisect_right(self.lyrics, self.position, key=lambda line: line[0]) - 1
@@ -1700,6 +1744,15 @@ class Window(QMainWindow):
             self.open_track(self.current.id, playing=self.is_playing, offset=offset)
         self.save_state()
 
+    def recover_output(self):
+        """Keep the preferred device saved while temporarily using system output."""
+        track, position, playing = self.current, self.position, self.is_playing
+        self.engine.choose_device("")
+        if track:
+            self.open_track(track.id, playing=playing, offset=position)
+        self.update_inspector()
+        self.notify("Audio output disconnected. Using the system default.")
+
     def set_mode(self, mode):
         old = self.mode
         self.mode = mode
@@ -1783,7 +1836,7 @@ class Window(QMainWindow):
 
     def pick_files(self):
         from .library import AUDIO
-        extensions = " ".join("*" + extension for extension in sorted(AUDIO))
+        extensions = " ".join("*" + extension for extension in sorted(AUDIO | {".cue"}))
         paths, _ = QFileDialog.getOpenFileNames(self, "Add audio files", "", f"Audio files ({extensions});;All files (*)")
         if paths:
             self.import_paths(paths)
@@ -1835,14 +1888,14 @@ class Window(QMainWindow):
 
     def scan_finished(self, result, callbacks):
         added, unchanged, failed, errors = result
-        for callback in callbacks:
-            callback()
         self.notify(f"{added:,} updated  ·  {unchanged:,} unchanged" + (f"  ·  {failed:,} skipped" if failed else ""))
         if errors:
             self.notice_label.setToolTip("\n".join(errors))
         self.render()
         self.prepare_following()
         self.update_transport()
+        for callback in callbacks:
+            callback()
 
     def scan_idle(self):
         if self.scan_thread:
@@ -1852,25 +1905,14 @@ class Window(QMainWindow):
             self.start_scan()
 
     def run_maintenance(self, operation, *args):
-        if self.maintenance or self.scan_thread:
-            self.notify("Music maintenance is already running.")
-            return
         action, status = {
             "duplicates": (self.db.find_duplicates, "Checking files for exact duplicates…"),
             "artwork": (self.db.prune_artwork, "Pruning unused artwork…"),
             "files": (self.db.verify_files, "Checking music locations…"),
             "remap": (lambda stopped: self.db.remap_root(*args, stopped), "Relinking music files…"),
         }[operation]
-        self.notify(status)
-        worker = MaintenanceThread(action, self)
-        self.maintenance = worker
-
-        def finish(result, error):
-            if self.closing:
-                return
-            if error:
-                self.notify(error)
-            elif operation == "duplicates":
+        def finish(result):
+            if operation == "duplicates":
                 self.navigate("Duplicates")
                 self.notify(f"{result:,} files have an exact copy in the library.")
             elif operation == "files":
@@ -1887,15 +1929,30 @@ class Window(QMainWindow):
                 count, total = result
                 self.notify(f"Removed {count:,} unused covers  ·  {total / 1048576:.1f} MiB freed.")
 
+        self.run_library_job(lambda stopped, _: action(stopped), status, finish)
+
+    def run_library_job(self, action, status, finish):
+        if self.maintenance or self.scan_thread:
+            self.notify("Music maintenance is already running.")
+            return
+        self.notify(status)
+        worker = MaintenanceThread(action, self)
+        self.maintenance = worker
+
         def release():
             self.maintenance = None
+            if not self.closing:
+                if worker.error:
+                    self.notify(worker.error)
+                else:
+                    finish(worker.result)
             worker.deleteLater()
-            if self.pending_imports and not self.closing:
+            if self.pending_imports and not self.closing and self.maintenance is None and self.scan_thread is None:
                 self.start_scan()
 
-        worker.completed.connect(finish)
+        worker.progress.connect(lambda done, total: self.notify(f"{status}  {done:,} of {total:,}"))
         worker.finished.connect(release)
-        worker.start()
+        worker.start(QThread.Priority.LowPriority)
 
     def library_settings(self):
         dialog = QDialog(self)
@@ -2303,49 +2360,156 @@ class Window(QMainWindow):
             self.render()
 
     def edit_tags(self, tracks):
-        import mutagen
+        if any(track.cue_path for track in tracks):
+            self.notify("Edit the CUE sheet for logical track metadata, or select the source file to edit its tags.")
+            return
         dialog = QDialog(self)
         dialog.setWindowTitle("Edit audio file tags")
         layout = stack(dialog, margins=15, spacing=10)
-        desc = label(f"Saving writes tags to {len(tracks)} original audio {'file' if len(tracks) == 1 else 'files'}. Blank fields are left as they are.", "muted")
+        desc = label(f"Edit tags for {len(tracks):,} selected tracks. Leave a field blank to keep it. "
+                     "Separate artists and genres with semicolons.", "muted")
         desc.setWordWrap(True)
         layout.addWidget(desc)
         form = QFormLayout()
         entries = {}
-        for key, name, tag in (("title", "Title", "title"), ("artist", "Artist", "artist"), ("album", "Album", "album"),
-                               ("album_artist", "Album artist", "albumartist"), ("genre", "Genre", "genre"),
-                               ("year", "Year", "date")):
-            editor = QLineEdit(getattr(tracks[0], key) if len(tracks) == 1 else "")
+        for key, name, field in FIELDS:
+            value = getattr(tracks[0], field) if len(tracks) == 1 else ""
+            if key in MULTIPLE and isinstance(value, str):
+                value = value.replace(" · ", "; ")
+            editor = QLineEdit(str(value or ""))
             editor.setPlaceholderText("Keep current values")
-            entries[tag] = editor
+            entries[key] = editor
             form.addRow(name, editor)
         layout.addLayout(form)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        preview = buttons.addButton("Preview changes", QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+
+        def review():
+            try:
+                edits = validate_tags({key: field.text() for key, field in entries.items()})
+            except ValueError as exc:
+                QMessageBox.warning(dialog, "Check tag values", str(exc))
+                return
+            if not edits:
+                return
+            dialog.accept()
+            paths = [track.path for track in tracks]
+            self.run_library_job(lambda stopped, progress: prepare_tags(paths, edits, stopped, progress),
+                                 "Reading current tags…", self.preview_tags)
+
+        preview.clicked.connect(review)
+        dialog.exec()
+
+    def scan_album_gain(self, track):
+        if self.db.query("""SELECT 1 FROM tracks WHERE album=? AND COALESCE(NULLIF(album_artist,''),artist)=?
+            AND missing<>0 LIMIT 1""", (track.album, track.album_artist or track.artist)):
+            self.notify("Reconnect the entire album before analyzing album gain.")
+            return
+        tracks = self.db.tracks(group=("album", (track.album, track.album_artist or track.artist)),
+                                sort="album", limit=-1)
+        self.scan_gain(tracks, album=True)
+
+    def scan_gain(self, tracks, *, album=False):
+        def finish(result):
+            saved, cached, errors, canceled = result
+            self.prepare_following()
+            self.notify(f"{saved:,} measured  ·  {cached:,} cached  ·  {len(errors):,} skipped"
+                        + ("  ·  canceled" if canceled else ""))
+            if errors:
+                self.notice_label.setToolTip("\n".join(errors[:100]))
+        self.run_library_job(lambda stopped, progress: analyze(self.db, tracks, album, stopped, progress),
+                             "Analyzing ReplayGain…", finish)
+
+    def preview_gain_tags(self, tracks):
+        def prepare(stopped, progress):
+            edits, errors = [], []
+            for index, track in enumerate(tracks, 1):
+                if stopped():
+                    break
+                gains = self.db.replaygain(track.id)
+                if track.cue_path or not gains or Path(track.path).suffix.lower() != ".flac":
+                    errors.append(f"{Path(track.path).name}: requires a cached analysis and a FLAC file.")
+                    progress(index, len(tracks))
+                    continue
+                tags = {key: (format(value, unit),) for key, value, unit in (
+                    ("replaygain_track_gain", gains[0], "+.2f"), ("replaygain_track_peak", gains[1], ".8f"),
+                    ("replaygain_album_gain", gains[2], "+.2f"), ("replaygain_album_peak", gains[3], ".8f"),
+                ) if value is not None}
+                for key in ("replaygain_track_gain", "replaygain_album_gain"):
+                    if key in tags:
+                        tags[key] = (tags[key][0] + " dB",)
+                tags["replaygain_reference_loudness"] = ("89.0 dB",)
+                ready, failed, _ = prepare_tags([track.path], tags, stopped, lambda *_: None)
+                edits.extend(ready)
+                errors.extend(failed)
+                progress(index, len(tracks))
+            return edits, errors, stopped()
+        self.run_library_job(prepare, "Reading current ReplayGain tags…", self.preview_tags)
+
+    def preview_tags(self, result):
+        edits, errors, canceled = result
+        if canceled:
+            self.notify("Tag preview canceled.")
+            return
+        if not edits:
+            self.notify("There are no tag changes to save.")
+            if errors:
+                self.notice_label.setToolTip("\n".join(errors[:100]))
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Preview tag changes")
+        dialog.resize(620, 450)
+        layout = stack(dialog, margins=15, spacing=10)
+        layout.addWidget(label(f"{len(edits):,} files to update  ·  {len(errors):,} skipped", "strong"))
+        detail = QPlainTextEdit()
+        detail.setReadOnly(True)
+        detail.setAccessibleName("Before and after tag values")
+        layout.addWidget(detail, 1)
+        page = QSpinBox()
+        page.setAccessibleName("Preview page")
+        page.setPrefix("Page ")
+        page.setRange(1, max(1, (len(edits) + len(errors) + 49) // 50))
+        page.setVisible(page.maximum() > 1)
+        layout.addWidget(page)
+        names = {key: text for key, text, _ in FIELDS}
+
+        def page_text(index):
+            start = (index - 1) * 50
+            items = []
+            for edit in edits[start:start + 50]:
+                fields = [f"  {names.get(key, key)}  {'; '.join(before) or '—'} → {'; '.join(after)}"
+                          for key, before, after in edit.changes]
+                items.append("\n".join([str(edit.location), *fields]))
+            offset = max(0, start - len(edits))
+            items.extend(errors[offset:offset + 50 - len(items)])
+            detail.setPlainText("\n\n".join(items))
+
+        page.valueChanged.connect(page_text)
+        page_text(1)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-        updated, failed = [], []
-        for track in tracks:
-            try:
-                original = mutagen.File(track.path, easy=True)
-                supported = (".flac", ".mp3", ".m4a", ".mp4", ".ogg", ".oga", ".opus", ".wv")
-                if original is None or Path(track.path).suffix.lower() not in supported:
-                    raise ValueError("Tag editing is unavailable for this format.")
-                if original.tags is None:
-                    original.add_tags()
-                for key, widget in entries.items():
-                    if widget.text().strip():
-                        original[key] = [widget.text().strip()]
-                original.save()
-                updated.append(track.path)
-            except (OSError, ValueError, KeyError, mutagen.MutagenError) as error:
-                failed.append(f"{Path(track.path).name}: {error}")
-        if failed:
-            QMessageBox.warning(self, "Some tags could not be saved", "\n".join(failed[:10]))
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.run_library_job(lambda stopped, progress: apply_tags(edits, stopped, progress),
+                                 "Saving audio tags…", self.tags_saved)
+
+    def tags_saved(self, result):
+        updated, errors, canceled = result
+        summary = f"{len(updated):,} files updated  ·  {len(errors):,} skipped" + ("  ·  canceled" if canceled else "")
+
+        def show_result():
+            self.reload_current()
+            self.notify(summary)
+            if errors:
+                self.notice_label.setToolTip("\n".join(errors[:100]))
+
         if updated:
-            self.import_paths(updated, self.reload_current)
+            self.import_paths(updated, show_result)
+        else:
+            show_result()
 
     def reload_current(self):
         if self.current:
@@ -2478,6 +2642,11 @@ class Window(QMainWindow):
         gain.setEnabled(AudioEngine.supports("rgvolume"))
         gain.setChecked(gain.isEnabled() and self.dsp["replaygain"])
         audio.addRow("ReplayGain", gain)
+        album_gain = QCheckBox("Prefer album gain")
+        album_gain.setChecked(self.dsp.get("album_gain", False))
+        album_gain.setEnabled(gain.isChecked())
+        gain.toggled.connect(album_gain.setEnabled)
+        audio.addRow("", album_gain)
         preamp = QSpinBox()
         preamp.setRange(-20, 12)
         preamp.setSuffix(" dB")
@@ -2572,7 +2741,7 @@ class Window(QMainWindow):
         if any(not value or "Unknown" in value for value in sequences) or len(sequences) != len(set(sequences)):
             self.notify("Settings were unchanged because a keyboard shortcut is invalid or duplicated.")
             return
-        dsp = dict(replaygain=gain.isChecked(), bands=[field.value() for field in gains], preamp=preamp.value(), balance=balance.value() / 100,
+        dsp = dict(replaygain=gain.isChecked(), album_gain=album_gain.isChecked(), bands=[field.value() for field in gains], preamp=preamp.value(), balance=balance.value() / 100,
                    spectrum=analyzer.isChecked(), spectrum_bands=bands_count.currentData() or 32)
         changed_audio = (dsp != self.dsp or device.currentData() != self.engine.device
                          or buffer.value() != self.settings.get("buffer_ms", 0))
@@ -2714,24 +2883,19 @@ class Window(QMainWindow):
             super().closeEvent(event)
             return
         self.closing = True
-        waveform = self.waveforms.stop()
-        if waveform and not waveform.wait(100):
-            waveform.finished.connect(self.close)
+        waiting = False
+        for worker in (self.waveforms.stop(), self.maintenance, self.scan_thread):
+            if worker and worker.isRunning():
+                if worker not in self.close_waiters:
+                    self.close_waiters.add(worker)
+                    worker.finished.connect(self.close)
+                worker.requestInterruption()
+                waiting |= worker.isRunning()
+        if waiting:
+            self.notify("Finishing background work before closing…")
             event.ignore()
             return
-        if self.maintenance and self.maintenance.isRunning():
-            self.maintenance.requestInterruption()
-            if not self.maintenance.wait(200):
-                self.maintenance.finished.connect(self.close)
-                event.ignore()
-                return
-        if self.scan_thread and self.scan_thread.isRunning():
-            self.scan_thread.requestInterruption()
-            if not self.scan_thread.wait(200):
-                self.notify("Finishing the current music file before closing…")
-                self.scan_thread.finished.connect(self.close)
-                event.ignore()
-                return
+        self.close_waiters.clear()
         self.closed = True
         self.audio_timer.stop()
         self.save_timer.stop()
@@ -2747,7 +2911,7 @@ class Window(QMainWindow):
 
 
 def smoke_test(app, file):
-    """Open the native window and play an imported FLAC in an isolated profile."""
+    """Open the native window and play an imported audio file in an isolated profile."""
     from os import environ
     from tempfile import TemporaryDirectory
 
@@ -2760,23 +2924,31 @@ def smoke_test(app, file):
     if sink is None:
         return 4
     sink.set_property("sync", True)
+    app.setQuitOnLastWindowClosed(False)
     with TemporaryDirectory(prefix="sonora-smoke-") as temp:
         window = Window(Catalog(temp), AudioEngine(sink))
         window.show()
 
         def play_import():
             track = next(iter(window.db.tracks(limit=1)), None)
-            if track is None or track.codec != "FLAC":
+            if track is None or not track.codec or not track.duration:
                 finish(5)
             else:
                 window.play_collection([track.id])
 
         def finish(status):
+            nonlocal exit_status
+            if exit_status is not None:
+                return
+            exit_status = status
             window.close()
-            app.exit(status)
 
         def check_audio():
             nonlocal reached_playback
+            if exit_status is not None:
+                if window.closed:
+                    app.exit(exit_status)
+                return
             reached_playback |= bool(window.isVisible() and window.current and window.position >= 300
                                      and any(window.seekbar.peaks))
             media = window.windows_media
@@ -2786,6 +2958,7 @@ def smoke_test(app, file):
                 finish(0)
 
         reached_playback = False
+        exit_status = None
         require_media = sys.platform == "win32" and environ.get("SONORA_REQUIRE_SMTC") == "1"
         check = QTimer(window)
         check.timeout.connect(check_audio)
@@ -2823,7 +2996,8 @@ def main(argv=None):
             file_ids = []
             for path in paths:
                 if path.is_file():
-                    result = window.db.query("SELECT id FROM tracks WHERE path=? AND missing=0", (str(path),))
+                    result = window.db.query("""SELECT id FROM tracks WHERE (path=? OR cue_path=?) AND missing=0
+                                              ORDER BY number,id""", (str(path), str(path)))
                     if result:
                         file_ids.append(result[0][0])
             if file_ids:

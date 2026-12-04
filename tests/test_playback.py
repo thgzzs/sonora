@@ -142,6 +142,29 @@ class PlaybackTests(unittest.TestCase):
         self.assertTrue(engine.load(self.file))
         self.until(engine, lambda events: ("ended", None) in events)
 
+    def test_cached_replaygain_changes_at_stream_boundary(self):
+        engine, sink = self.make_engine("appsink", sync=True)
+        if not Gst.ElementFactory.find("rgvolume"):
+            self.skipTest("ReplayGain plug-in unavailable")
+        sink.set_property("caps", Gst.Caps.from_string("audio/x-raw,format=F32LE,channels=2,rate=96000"))
+        sink.set_property("emit-signals", True)
+        data = bytearray()
+
+        def capture(appsink):
+            buffer = appsink.emit("pull-sample").get_buffer()
+            data.extend(buffer.extract_dup(0, buffer.get_size()))
+            return Gst.FlowReturn.OK
+
+        sink.connect("new-sample", capture)
+        engine.configure_dsp(replaygain=True)
+        engine.load(self.file, following=self.root / "source.wav", following_gain=-6.020599913)
+        self.until(engine, lambda events: ("ended", None) in events)
+        samples = struct.unpack(f"<{len(data) // 4}f", data)
+        midpoint = self.samples * 2
+        self.assertEqual(len(samples), midpoint * 2)
+        first_peak, second_peak = max(map(abs, samples[:midpoint])), max(map(abs, samples[midpoint:]))
+        self.assertAlmostEqual(second_peak / first_peak, .5, delta=.02)
+
     def test_seek_pause_resume_and_dsp(self):
         engine, _ = self.make_engine()
         self.assertTrue(engine.load(self.file, playing=False, offset=110))
