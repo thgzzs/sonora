@@ -73,6 +73,9 @@ class AudioEngine:
             self.pipeline.set_state(self.wanted)
 
     def seek(self, milliseconds):
+        if self.pending_seek is not None:
+            self.pending_seek = max(0, int(milliseconds))
+            return True
         return self.pipeline.seek_simple(
             Gst.Format.TIME, Gst.SeekFlags.FLUSH | Gst.SeekFlags.ACCURATE,
             max(0, int(milliseconds)) * Gst.MSECOND,

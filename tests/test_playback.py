@@ -12,6 +12,7 @@ from pathlib import Path
 from sonora import playback
 from sonora.library import Catalog, scan
 from sonora.playback import AudioEngine, Gst
+from sonora.waveform import PEAKS, decode_peaks
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is used only to generate test files")
@@ -68,6 +69,19 @@ class PlaybackTests(unittest.TestCase):
         self.assertTrue(engine.load(self.file))
         self.until(engine, lambda events: ("ended", None) in events)
         self.assertEqual(b"".join(chunks), self.pcm)
+
+    def test_waveform_retains_silence_and_a_right_only_signal(self):
+        Gst.init(None)
+        source = self.root / "silence then stereo.wav"
+        with wave.open(str(source), "wb") as audio:
+            audio.setparams((2, 2, 16000, 0, "NONE", "not compressed"))
+            audio.writeframes(bytes(16000 * 4) + struct.pack("<hhhh", 0, 12000, 0, -12000) * 8000)
+        peaks = decode_peaks(source, 2000, lambda: False)
+        self.assertTrue(peaks)
+        self.assertLessEqual(len(peaks), PEAKS)
+        self.assertLess(max(peaks[:len(peaks) // 3]), .02)
+        self.assertGreater(min(peaks[len(peaks) * 2 // 3: -2]), .7)
+        self.assertEqual(decode_peaks(source, 2000, lambda: True), ())
 
     def test_gapless_handoff_at_sink(self):
         engine, sink = self.make_engine("appsink", sync=True)

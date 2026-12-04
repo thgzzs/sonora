@@ -67,8 +67,9 @@ def generate(root, seconds=12):
                 "title": title, "artist": artist, "album_artist": artist, "album": album,
                 "genre": genre, "date": year, "track": str(number),
             }
+            envelope = "volume='0.62*(0.12+0.88*abs(sin(t*1.11))*abs(sin(t*4.2+0.8)))':eval=frame"
             command = ["ffmpeg", "-loglevel", "error", "-nostdin", "-y", "-f", "lavfi", "-i", source,
-                       "-af", "volume=0.6", "-ac", "2", "-sample_fmt", "s32", "-c:a", "flac"]
+                       "-af", envelope, "-ac", "2", "-sample_fmt", "s32", "-c:a", "flac"]
             for tag, value in tags.items():
                 command.extend(["-metadata", f"{tag}={value}"])
             subprocess.run([*command, str(file)], check=True)

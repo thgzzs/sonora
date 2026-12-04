@@ -1,0 +1,70 @@
+"""Draw Sonora's ribbon mark for the interface and packaging assets."""
+from __future__ import annotations
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QBrush
+
+
+def paint_mark(painter, bounds, brush):
+    painter.save()
+    painter.translate(bounds.left(), bounds.top())
+    painter.scale(bounds.width() / 100, bounds.height() / 100)
+    path = QPainterPath(QPointF(78, 15))
+    path.cubicTo(64, 13, 34, 24, 23, 35)
+    path.cubicTo(12, 47, 20, 59, 35, 59)
+    path.cubicTo(40, 59, 45, 55, 49, 51)
+    path.cubicTo(37, 52, 28, 48, 33, 43)
+    path.cubicTo(41, 37, 65, 29, 78, 29)
+    path.cubicTo(91, 29, 90, 17, 78, 15)
+    path.closeSubpath()
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(brush)
+    painter.drawPath(path)
+    painter.translate(100, 100)
+    painter.rotate(180)
+    painter.drawPath(path)
+    painter.restore()
+
+    center = QPainterPath()
+    center.moveTo(.50, .33)
+    center.quadTo(.52, .48, .61, .50)
+    center.quadTo(.52, .52, .50, .67)
+    center.quadTo(.48, .52, .39, .50)
+    center.quadTo(.48, .48, .50, .33)
+    center.closeSubpath()
+    painter.save()
+    painter.translate(bounds.left(), bounds.top())
+    painter.scale(bounds.width(), bounds.height())
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(brush)
+    painter.drawPath(center)
+    painter.restore()
+
+
+def brand_pixmap(edge, ratio, color):
+    size = round(edge * ratio)
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    paint_mark(painter, QRectF(0, 0, size, size), QBrush(QColor(color)))
+    painter.end()
+    pixmap.setDevicePixelRatio(ratio)
+    return pixmap
+
+
+def paint_app_icon(painter, edge):
+    painter.scale(edge / 100, edge / 100)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    background = QLinearGradient(4, 4, 96, 96)
+    background.setColorAt(0, QColor("#392965"))
+    background.setColorAt(.60, QColor("#201933"))
+    background.setColorAt(1, QColor("#101121"))
+    painter.setBrush(background)
+    painter.setPen(QPen(QColor("#78649f"), 1.1))
+    painter.drawRoundedRect(QRectF(3.5, 3.5, 93, 93), 21, 21)
+    ink = QLinearGradient(0, 0, 100, 100)
+    ink.setColorAt(0, QColor("#e2cbff"))
+    ink.setColorAt(.58, QColor("#b6a4ff"))
+    ink.setColorAt(1, QColor("#92ccf5"))
+    paint_mark(painter, QRectF(7, 7, 86, 86), QBrush(ink))

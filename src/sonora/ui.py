@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QAbstractTableModel, QEvent, QEasingCurve, QModelIndex, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QVariantAnimation
 from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QGuiApplication, QIcon, QImageReader, QLinearGradient, QRadialGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
-from PySide6.QtWidgets import QAbstractItemView, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy, QSlider, QStyle, QStyleOptionButton, QStylePainter, QTableView, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractItemView, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy, QSlider, QStyle, QStyleOptionButton, QStylePainter, QTableView, QToolTip, QVBoxLayout, QWidget
 
 from .library import PAGE, clock
 
@@ -316,7 +316,6 @@ LINES = {
     "settings": [[(4,6),(20,6)],[(4,12),(20,12)],[(4,18),(20,18)],[(8,3),(8,9)],[(15,9),(15,15)],[(10,15),(10,21)]],
     "search": [[(15,15),(20,20)]],
     "history": [[(12,7),(12,12),(16,15)],[(2,5),(2,10),(7,10)]],
-    "brand": [[(3,10),(3,14)],[(7.5,6),(7.5,18)],[(12,3),(12,21)],[(16.5,7),(16.5,17)],[(21,10),(21,14)]],
     "up": [[(5,14),(12,7),(19,14)]],
     "down": [[(5,10),(12,17),(19,10)]],
     "more": [],
@@ -592,12 +591,132 @@ class AlbumGrid(QWidget):
         self.reflow(event.size().width())
 
 
-class JumpSlider(QSlider):
+class TransportSlider(QSlider):
+    """A Qt slider with exact pointer positioning and an optional track envelope."""
+
+    def __init__(self, colors, *, timeline=False):
+        super().__init__(Qt.Orientation.Horizontal)
+        self.colors = colors
+        self.timeline = timeline
+        self.peaks = ()
+        self.muted = False
+        self.shape_key = None
+        self.setMinimumWidth(56)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def set_peaks(self, peaks):
+        if peaks != self.peaks:
+            self.peaks = peaks
+            self.shape_key = None
+            self.update()
+
+    def set_muted(self, muted):
+        if muted != self.muted:
+            self.muted = muted
+            self.update()
+
+    def track(self):
+        return QRectF(7, 2, max(1, self.width() - 14), self.height() - 4)
+
+    def position_at(self, x):
+        track = self.track()
+        offset = round(max(0, min(track.width(), x - track.left())))
+        reverse = self.invertedAppearance() != self.isRightToLeft()
+        return QStyle.sliderValueFromPosition(self.minimum(), self.maximum(), offset, round(track.width()), reverse)
+
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
-            ratio = max(0, min(1, (event.position().x() - 5) / max(1, self.width() - 10)))
-            self.setValue(round(self.minimum() + (self.maximum() - self.minimum()) * ratio))
-        super().mousePressEvent(event)
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
+            self.setSliderDown(True)
+            self.setSliderPosition(self.position_at(event.position().x()))
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.isSliderDown():
+            self.setSliderPosition(self.position_at(event.position().x()))
+            event.accept()
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self.isSliderDown() and event.button() == Qt.MouseButton.LeftButton:
+            self.setSliderPosition(self.position_at(event.position().x()))
+            self.setSliderDown(False)
+            event.accept()
+        else:
+            super().mouseReleaseEvent(event)
+
+    def event(self, event):
+        if event.type() == QEvent.Type.UngrabMouse and self.isSliderDown():
+            self.setSliderPosition(self.value())
+            self.setSliderDown(False)
+        if event.type() == QEvent.Type.ToolTip and self.timeline and self.maximum() > self.minimum():
+            QToolTip.showText(event.globalPos(), clock(self.position_at(event.pos().x())), self)
+            return True
+        return super().event(event)
+
+    def waveform_shape(self, track):
+        reverse = self.invertedAppearance() != self.isRightToLeft()
+        key = (track.width(), track.height(), reverse)
+        if key != self.shape_key:
+            path = QPainterPath()
+            count = min(len(self.peaks), max(1, round(track.width() / 3)))
+            step = track.width() / count
+            width = min(2.4, step * .64)
+            length = len(self.peaks)
+            for i in range(count):
+                start = i * length // count
+                end = (i + 1) * length // count
+                level = max(self.peaks[start:end])
+                height = 2 + level * (track.height() - 4)
+                x = track.left() + ((count - i - 1 if reverse else i) + .5) * step
+                path.addRoundedRect(QRectF(x - width / 2, track.center().y() - height / 2, width, height), 1, 1)
+            self.shape = path
+            self.shape_key = key
+        return self.shape
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        track = self.track()
+        span = round(track.width())
+        reverse = self.invertedAppearance() != self.isRightToLeft()
+        position = QStyle.sliderPositionFromValue(self.minimum(), self.maximum(), self.sliderPosition(), span, reverse)
+        x = track.left() + position
+        y = track.center().y()
+        inactive = QColor(self.colors["line"])
+        active = QColor(self.colors["accent"])
+        if self.muted:
+            active = QColor(self.colors["dim"])
+        painter.setPen(Qt.PenStyle.NoPen)
+        if self.peaks:
+            shape = self.waveform_shape(track)
+            painter.fillPath(shape, blend(self.colors["dim"], self.colors["rail"], .34))
+            if position != (span if reverse else 0):
+                fill = QRectF(x if reverse else track.left(), 0, span - position if reverse else position, self.height())
+                painter.setClipRect(fill)
+                painter.fillPath(shape, active)
+                painter.setClipping(False)
+        else:
+            height = 6 if self.timeline else 5
+            painter.setBrush(inactive)
+            painter.drawRoundedRect(QRectF(track.left(), y - height / 2, span, height), height / 2, height / 2)
+            width = span - position if reverse else position
+            if width > 0:
+                painter.setBrush(active)
+                painter.drawRoundedRect(QRectF(x if reverse else track.left(), y - height / 2, width, height),
+                                        height / 2, height / 2)
+        if self.isEnabled():
+            painter.setBrush(active)
+            painter.setPen(QPen(QColor(self.colors["rail"]), 1.5))
+            painter.drawEllipse(QPointF(x, y), 4.8 if self.timeline else 4.4, 4.8 if self.timeline else 4.4)
+        if self.hasFocus():
+            painter.setPen(QPen(active, 1))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 6, 6)
 
 
 class Spectrum(QWidget):

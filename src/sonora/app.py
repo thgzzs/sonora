@@ -19,14 +19,16 @@ from PySide6.QtWidgets import (
 )
 
 from . import playback
+from .brand import brand_pixmap
 from .library import PAGE, RULES, Catalog, clock, parse_search, read_playlist, scan
 from .lyrics import load_lyrics
 from .playback import AudioEngine, PlayQueue
 from .ui import (
-    AlbumGrid, Artwork, Canvas, Crossfade, ElidedLabel, GlassPanel, JumpSlider,
-    Spectrum, THEMES, TrackModel, button, chosen, icon, label,
+    AlbumGrid, Artwork, Canvas, Crossfade, ElidedLabel, GlassPanel,
+    Spectrum, THEMES, TrackModel, TransportSlider, button, chosen, icon, label,
     register_fonts, rule, stack, stylesheet, table, theme_palette,
 )
+from .waveform import WaveformLoader
 
 NAV = (
     ("Home", "home"), ("Songs", "music"), ("Albums", "albums"), ("Artists", "artist"),
@@ -87,10 +89,13 @@ class Window(QMainWindow):
         self.saved_preferences = dict(self.settings)
         self.saved_position = self.db.setting("play_offset", self.state.get("offset", 0))
         self.current = None
+        self.seek_track = None
+        self.waveforms = WaveformLoader(self)
+        self.waveforms.updated.connect(self.update_waveform)
         self.is_playing = False
         self.counted = False
         self.position = self.saved_position
-        self.volume = self.settings.get("volume", 74)
+        self.volume = min(100, max(0, self.settings.get("volume", 74)))
         self.muted = self.settings.get("muted", False)
         self.selection = ("Home", None)
         self.history = [self.selection]
@@ -194,7 +199,7 @@ class Window(QMainWindow):
         brand = QWidget()
         row = stack(brand, horizontal=True, margins=(7, 3, 0, 15), spacing=8)
         logo = label()
-        logo.setPixmap(icon("brand", self.colors()["accent"], 28).pixmap(28, 28))
+        logo.setPixmap(brand_pixmap(self.ui_size(29), self.devicePixelRatioF(), self.colors()["accent"]))
         row.addWidget(logo)
         row.addWidget(label("sonora", "wordmark"))
         row.addStretch()
@@ -991,21 +996,23 @@ class Window(QMainWindow):
             playback_buttons.addWidget(entry)
         self.transport_controls.addWidget(playback_row)
         timeline = QWidget()
-        timeline_row = stack(timeline, horizontal=True, spacing=4)
+        timeline_row = stack(timeline, horizontal=True, spacing=5)
         self.elapsed = label("0:00", "mono")
         self.elapsed.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.elapsed.setMinimumWidth(33)
         timeline_row.addWidget(self.elapsed)
-        self.seekbar = JumpSlider(Qt.Orientation.Horizontal)
+        self.seekbar = TransportSlider(self.colors(), timeline=True)
         self.seekbar.setAccessibleName("Playback position")
-        self.seekbar.setFixedHeight(15)
+        self.seekbar.setAccessibleDescription("Use the arrow keys to seek by five seconds.")
+        self.seekbar.setFixedHeight(max(26, self.ui_size(26)))
+        self.seekbar.setTracking(False)
         self.seekbar.setPageStep(5000)
         self.seekbar.setSingleStep(5000)
         self.seekbar.setRange(0, 0)
+        self.seekbar.set_peaks(self.waveforms.peaks if self.settings.get("waveform", True) else ())
+        self.seekbar.sliderMoved.connect(self.show_position)
         self.seekbar.valueChanged.connect(self.seek)
         timeline_row.addWidget(self.seekbar, 1)
         self.remaining = label("−0:00", "mono")
-        self.remaining.setMinimumWidth(38)
         timeline_row.addWidget(self.remaining)
         self.transport_controls.addWidget(timeline, 1)
         self.player_controls = controls
@@ -1041,14 +1048,19 @@ class Window(QMainWindow):
         extra_row.addWidget(self.control("Choose output device", "device", self.output_menu, size=29))
         self.volume_button = self.control("Mute or unmute", "volume", self.toggle_mute, size=29)
         extra_row.addWidget(self.volume_button)
-        self.volume_bar = JumpSlider(Qt.Orientation.Horizontal)
+        self.volume_bar = TransportSlider(self.colors())
         self.volume_bar.setRange(0, 100)
         self.volume_bar.setValue(self.volume)
+        self.volume_bar.setSingleStep(2)
+        self.volume_bar.setPageStep(10)
         self.volume_bar.setAccessibleName("Volume")
-        self.volume_bar.setFixedWidth(55)
-        self.volume_bar.setFixedHeight(17)
+        self.volume_bar.setFixedWidth(self.ui_size(82))
+        self.volume_bar.setFixedHeight(max(24, self.ui_size(24)))
         self.volume_bar.valueChanged.connect(self.change_volume)
         extra_row.addWidget(self.volume_bar)
+        self.volume_readout = label("", "mono")
+        self.volume_readout.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        extra_row.addWidget(self.volume_readout)
         extra_row.addWidget(self.control("Enter or leave full-screen player", "full", self.toggle_fullscreen, size=29))
         self.player_tools = extra
         self.player_extras = [extra_row.itemAt(i).widget() for i in range(1, extra_row.count())]
@@ -1068,8 +1080,9 @@ class Window(QMainWindow):
             row.setColumnStretch(0, 1 if compact else 4)
             row.setColumnStretch(1, 0 if compact else 2)
             row.setColumnStretch(2, 0 if compact else 2)
+        direct_volume = (self.volume_button, self.volume_bar, self.volume_readout)
         for entry in self.player_extras:
-            if entry is not self.format_button:
+            if entry is not self.format_button and entry not in direct_volume:
                 entry.setVisible(not narrow)
         self.format_button.setVisible(bool(self.current) and not narrow)
         self.player_more.setVisible(narrow)
@@ -1082,10 +1095,6 @@ class Window(QMainWindow):
         menu.addAction("Audio output", self.output_menu)
         menu.addAction("Full screen", self.toggle_fullscreen)
         menu.addAction("Focus view", lambda: self.set_mode("Focus"))
-        volume = menu.addMenu("Volume")
-        volume.addAction("Unmute" if self.muted else "Mute", self.toggle_mute)
-        for amount in (25, 50, 75, 100):
-            volume.addAction(f"{amount}%", lambda amount=amount: self.volume_bar.setValue(amount))
         menu.exec(self.player_more.mapToGlobal(self.player_more.rect().bottomLeft()))
 
     def open_current_details(self):
@@ -1123,14 +1132,21 @@ class Window(QMainWindow):
         self.repeat_button.setIcon(icon("repeat", accent if self.queue.repeat else dim))
         self.repeat_button.setToolTip(("Repeat off", "Repeat queue", "Repeat track")[self.queue.repeat])
         self.repeat_button.setAccessibleName(self.repeat_button.toolTip())
-        self.volume_button.setIcon(icon("mute" if self.muted else "volume", dim))
+        self.update_volume_display()
         chosen(self.shuffle_button, self.queue.shuffled)
         chosen(self.repeat_button, self.queue.repeat > 0)
         self.format_button.setText(track.codec if track and track.codec else "Audio")
         self.format_button.setVisible(bool(track) and not self.transport_mode[1])
         with QSignalBlocker(self.seekbar):
+            if self.seek_track != (track.id if track else None):
+                self.seek_track = track.id if track else None
+                self.seekbar.setSliderDown(False)
             self.seekbar.setRange(0, min(track.duration, 2_147_483_647) if track else 0)
             self.seekbar.setEnabled(bool(track and track.duration))
+        maximum = clock(track.duration if track else 0)
+        self.elapsed.setMinimumWidth(self.elapsed.fontMetrics().horizontalAdvance(maximum))
+        self.remaining.setMinimumWidth(self.remaining.fontMetrics().horizontalAdvance("−" + maximum))
+        self.waveforms.select(track if self.settings.get("waveform", True) else None)
         self.refresh_clock()
         for model in self.page.findChildren(TrackModel):
             model.set_active(track.id if track else None)
@@ -1182,6 +1198,7 @@ class Window(QMainWindow):
         tint = self.art.tint(self.current.artwork, self.current.album or self.current.title) if self.current else accent
         self.inspector.set_tint(tint, animate=self.motion_enabled())
         self.output_label = None
+        self.processing_label = None
         self.inspector_cover = None
         self.lyric_list = None
         self.spectrum = None
@@ -1238,15 +1255,9 @@ class Window(QMainWindow):
                 inside.addWidget(source_line)
             if track.bitrate:
                 inside.addWidget(label(f"Source bitrate  {track.bitrate // 1000} kbps", "mono"))
-            filters = {
-                "rgvolume": "ReplayGain", "equalizer-10bands": "EQ", "volume": "Preamp", "audiopanorama": "Balance",
-            }
-            processing = [filters[key] for key in self.engine.filters if key in filters]
-            if self.volume < 100 or self.muted:
-                processing.append("Software volume")
-            processor = label(" · ".join(processing) if processing else "GStreamer → system audio", "muted")
-            processor.setWordWrap(True)
-            inside.addWidget(processor)
+            self.processing_label = label(self.processing_summary(), "muted")
+            self.processing_label.setWordWrap(True)
+            inside.addWidget(self.processing_label)
             self.output_label = label(self.engine.signal_format() or "Output format unavailable", "mono")
             self.output_label.setWordWrap(True)
             inside.addWidget(self.output_label)
@@ -1438,21 +1449,29 @@ class Window(QMainWindow):
                         listing.setCurrentRow(row)
 
     def refresh_clock(self):
-        if self.current is None:
-            self.elapsed.setText("0:00")
-            self.remaining.setText("−0:00")
+        if self.seekbar.isSliderDown():
             return
+        position = self.position if self.current else 0
         with QSignalBlocker(self.seekbar):
-            if not self.seekbar.isSliderDown():
-                self.seekbar.setValue(self.position)
-        self.elapsed.setText(clock(self.position))
-        self.remaining.setText("−" + clock(self.current.duration - self.position))
+            self.seekbar.setValue(position)
+        self.show_position(position)
+
+    def show_position(self, position):
+        self.elapsed.setText(clock(position))
+        length = self.current.duration if self.current else 0
+        self.remaining.setText("−" + clock(length - position))
+
+    def update_waveform(self, peaks):
+        self.seekbar.set_peaks(peaks)
 
     def seek(self, position):
-        if self.current and self.engine.wanted != playback.Gst.State.NULL:
-            if self.engine.seek(position):
+        if self.current and self.current.duration and not self.closing:
+            position = max(0, min(position, self.current.duration))
+            if self.engine.wanted == playback.Gst.State.NULL:
+                self.open_track(self.current.id, playing=False, offset=position)
+            elif self.engine.seek(position):
                 self.position = position
-                self.refresh_clock()
+            self.refresh_clock()
 
     def toggle_play(self):
         if not self.current:
@@ -1546,16 +1565,44 @@ class Window(QMainWindow):
         self.render()
 
     def toggle_mute(self):
+        if self.volume == 0:
+            self.volume_bar.setValue(self.settings.get("last_volume", 74))
+            return
         self.muted = not self.muted
-        self.change_volume(self.volume)
-        self.update_transport()
+        self.apply_volume()
 
     def change_volume(self, value):
         self.volume = value
+        if value > 0:
+            self.muted = False
+            self.settings["last_volume"] = value
+        self.apply_volume()
+
+    def apply_volume(self):
         self.engine.volume(self.volume / 100, self.muted)
         self.settings.update(volume=self.volume, muted=self.muted)
-        if self.inspect_view == "Playing":
-            self.update_inspector()
+        self.update_volume_display()
+        if self.processing_label:
+            self.processing_label.setText(self.processing_summary())
+
+    def update_volume_display(self):
+        silent = self.muted or self.volume == 0
+        self.volume_bar.set_muted(silent)
+        action = "Unmute" if silent else "Mute"
+        self.volume_button.setIcon(icon("mute" if silent else "volume", self.colors()["dim"]))
+        self.volume_button.setAccessibleName(action)
+        self.volume_button.setToolTip(action)
+        level = f"{self.volume}%"
+        self.volume_bar.setToolTip(f"Muted · {level}" if self.muted else level)
+        self.volume_readout.setMinimumWidth(self.volume_readout.fontMetrics().horizontalAdvance("100%") + 2)
+        self.volume_readout.setText(level)
+
+    def processing_summary(self):
+        filters = {"rgvolume": "ReplayGain", "equalizer-10bands": "EQ", "volume": "Preamp", "audiopanorama": "Balance"}
+        processing = [filters[key] for key in self.engine.filters if key in filters]
+        if self.volume < 100 or self.muted:
+            processing.append("Muted" if self.muted or not self.volume else "Software volume")
+        return " · ".join(processing) if processing else "GStreamer → system audio"
 
     def output_menu(self):
         menu = QMenu(self)
@@ -2390,6 +2437,9 @@ class Window(QMainWindow):
         reduce_motion = QCheckBox("Reduce motion")
         reduce_motion.setChecked(self.settings.get("reduce_motion", False))
         controls.addWidget(reduce_motion)
+        waveform = QCheckBox("Show waveform in the playback timeline")
+        waveform.setChecked(self.settings.get("waveform", True))
+        controls.addWidget(waveform)
         keys = QFormLayout()
         key_inputs = {}
         for command, (action, default) in self.shortcut_map().items():
@@ -2433,7 +2483,9 @@ class Window(QMainWindow):
         hidden = [navigation.item(i).text() for i in range(navigation.count())
                   if navigation.item(i).checkState() == Qt.CheckState.Unchecked]
         self.settings.update(theme=theme.currentText(), density=density.currentText(), accent=accent, scale=text_scale.value(), hidden_nav=hidden,
-                             always_on_top=top.isChecked(), tray=tray.isChecked(), buffer_ms=buffer.value(), reduce_motion=reduce_motion.isChecked(), shortcuts=overrides, dsp=self.dsp, device=self.engine.device)
+                             always_on_top=top.isChecked(), tray=tray.isChecked(), buffer_ms=buffer.value(),
+                             reduce_motion=reduce_motion.isChecked(), waveform=waveform.isChecked(),
+                             shortcuts=overrides, dsp=self.dsp, device=self.engine.device)
         self.capture_page()
         self.save_state()
         self.build()
@@ -2474,6 +2526,8 @@ class Window(QMainWindow):
             "Play on/off": (self.toggle_play, "Ctrl+Space"),
             "Next track": (self.next, "Ctrl+Right"),
             "Previous track": (self.previous, "Ctrl+Left"),
+            "Raise volume": (lambda: self.volume_bar.setValue(self.volume + 5), "Ctrl+Up"),
+            "Lower volume": (lambda: self.volume_bar.setValue(self.volume - 5), "Ctrl+Down"),
             "Show queue": (lambda: self.show_inspector("Queue"), "Ctrl+Q"),
             "Full screen": (self.toggle_fullscreen, "F11"),
         }
@@ -2544,6 +2598,11 @@ class Window(QMainWindow):
             super().closeEvent(event)
             return
         self.closing = True
+        waveform = self.waveforms.stop()
+        if waveform and not waveform.wait(100):
+            waveform.finished.connect(self.close)
+            event.ignore()
+            return
         if self.maintenance and self.maintenance.isRunning():
             self.maintenance.requestInterruption()
             if not self.maintenance.wait(200):
@@ -2598,7 +2657,7 @@ def smoke_test(app, file):
             app.exit(status)
 
         def check_audio():
-            if window.isVisible() and window.current and window.position >= 300:
+            if window.isVisible() and window.current and window.position >= 300 and any(window.seekbar.peaks):
                 finish(0)
 
         check = QTimer(window)

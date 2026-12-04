@@ -6,6 +6,6 @@ The Windows package is unsigned. It bundles the runtime and loads it from the di
 
 ## Build and verification
 
-The [Windows workflow](https://github.com/thgzzs/sonora/actions/workflows/windows.yml) uses a Windows x64 runner and MSYS2 UCRT64 dependencies. It runs the catalog, audio, and desktop tests on Windows, stages the portable runtime, and launches the packaged executable. The packaged smoke check opens a native Qt window, imports a test FLAC, and verifies that decoded audio advances through a software sink. The check also requires a WASAPI plug-in to be present. Sound through a physical Windows audio device is outside the CI environment.
+The [Windows workflow](https://github.com/thgzzs/sonora/actions/workflows/windows.yml) uses a Windows x64 runner and MSYS2 UCRT64 dependencies. It runs the catalog, audio, and desktop tests on Windows, stages the portable runtime, and launches the packaged executable. The packaged smoke check opens a native Qt window, imports a test FLAC, and verifies that decoded audio both advances through a software sink and produces a waveform. The check also requires a WASAPI plug-in to be present. Sound through a physical Windows audio device is outside the CI environment.
 
 See [the Sonora repository](https://github.com/thgzzs/sonora) for source code and build scripts. The portable bundle includes the MSYS2 package manifest and accompanying dependency notices.

@@ -1,4 +1,4 @@
 include CONTRIBUTING.md
-recursive-include docs *.md *.png
-recursive-include packaging *.desktop *.sh *.py *.c *.rc copyright
+recursive-include docs *.md *.png *.webp
+recursive-include packaging *.desktop *.sh *.py *.c *.rc *.ico copyright
 recursive-include tools *.py

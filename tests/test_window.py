@@ -12,9 +12,9 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QFontInfo
-from PySide6.QtTest import QTest
+from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication
 
 from sonora.app import Window
@@ -70,6 +70,7 @@ class WindowTests(unittest.TestCase):
                 self.assertTrue(all(tile.height() > cover.height() and cover.width() == cover.height()
                                     for tile, cover in grid.tiles))
                 self.assertTrue(window.player_more.isVisible())
+                self.assertTrue(window.volume_bar.isVisible())
                 window.show_inspector("Queue")
                 self.assertTrue(window.inspector.isVisible())
                 self.assertFalse(window.center.isVisible())
@@ -117,6 +118,31 @@ class WindowTests(unittest.TestCase):
             QTest.keyClick(first.active_table, Qt.Key.Key_Return)
             self.wait_for(lambda: first.current is not None and first.position >= 150)
             self.assertEqual(first.current.title, "Blue Current")
+            self.wait_for(lambda: any(first.seekbar.peaks))
+            first.toggle_play()
+            slider = first.seekbar
+            changes = QSignalSpy(slider.valueChanged)
+            before_seek = first.position
+            start = QPoint(round(slider.width() * .45), slider.height() // 2)
+            end = QPoint(round(slider.width() * .72), slider.height() // 2)
+            QTest.mousePress(slider, Qt.MouseButton.LeftButton, pos=start)
+            QTest.mouseMove(slider, end)
+            self.assertEqual(changes.count(), 0)
+            self.assertEqual(first.position, before_seek)
+            QTest.mouseRelease(slider, Qt.MouseButton.LeftButton, pos=end)
+            self.assertEqual(changes.count(), 1)
+            self.wait_for(lambda: abs(first.position - slider.position_at(end.x())) < 100)
+            first.toggle_play()
+            processor = first.processing_label
+            first.volume_bar.setValue(42)
+            self.assertIs(first.processing_label, processor)
+            self.assertEqual(first.volume_readout.text(), "42%")
+            first.toggle_mute()
+            self.assertTrue(first.engine.pipeline.get_property("mute"))
+            first.volume_bar.setValue(0)
+            first.toggle_mute()
+            self.assertEqual(first.volume, 42)
+            self.assertFalse(first.engine.pipeline.get_property("mute"))
             track_id = first.current.id
             QTest.mouseClick(first.song_title, Qt.MouseButton.LeftButton)
             self.assertEqual(first.selection, ("Track", track_id))
@@ -140,6 +166,7 @@ class WindowTests(unittest.TestCase):
             self.wait_for(lambda: 1350 <= first.position <= 1650)
             first.next()
             self.wait_for(lambda: first.current.id == other.id and first.position >= 150)
+            self.wait_for(lambda: first.seekbar.peaks is first.waveforms.peaks and any(first.seekbar.peaks))
             first.toggle_play()
             first.seekbar.setValue(1900)
             self.wait_for(lambda: 1750 <= first.position <= 2050)

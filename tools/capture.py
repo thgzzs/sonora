@@ -64,6 +64,7 @@ def main():
             db.mark_played(track.id)
         window.play_collection([track.id for track in tracks])
         until(lambda: window.position > 700)
+        until(lambda: any(window.seekbar.peaks))
         window.toggle_favorite(window.current.id)
         db.mark_played(window.current.id)
         window.seekbar.setValue(5650)

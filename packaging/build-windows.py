@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import re
 import shutil
-import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -13,10 +12,10 @@ from pathlib import Path
 PLUGINS = """
 app audioconvert audiofx audiomixer audioparsers audiorate audioresample audiotestsrc
 autodetect coreelements equalizer faad flac gio id3demux isomp4 lame libav matroska
-mpg123 ogg opus opusparse playback replaygain spectrum taglib typefindfunctions volume
+level mpg123 ogg opus opusparse playback replaygain spectrum taglib typefindfunctions volume
 vorbis wavpack wavparse wasapi wasapi2
 """.split()
-REQUIRED = {"app", "audioconvert", "audioresample", "coreelements", "flac", "playback", "typefindfunctions"}
+REQUIRED = {"app", "audioconvert", "audioresample", "coreelements", "flac", "level", "playback", "typefindfunctions"}
 
 
 def copy_item(source, destination):
@@ -120,10 +119,7 @@ def package(prefix, out, repo):
         "Build environment and Sonora source: https://github.com/thgzzs/sonora\n\n" + packages, encoding="utf-8")
     copy_item(repo / "LICENSE", out / "LICENSE")
     copy_item(repo / "docs" / "windows.md", out / "README.txt")
-    icon = (repo / "src" / "sonora" / "sonora.png").read_bytes()
-    # A single 256-pixel PNG entry is valid for a Windows icon resource.
-    resource = struct.pack("<HHHBBBBHHII", 0, 1, 1, 0, 0, 0, 0, 1, 32, len(icon), 22)
-    (out.parent / "sonora.ico").write_bytes(resource + icon)
+    copy_item(repo / "packaging" / "sonora.ico", out.parent / "sonora.ico")
 
 
 def main():

@@ -6,18 +6,18 @@ Sonora is a native desktop player for a local music collection. It uses Qt 6 for
 
 ![Sonora library with the playback inspector](docs/sonora-library.png)
 
-[0.3.0 release notes](docs/release-0.3.0.md) · [Portrait layout](docs/sonora-portrait.png) · [Light theme](docs/sonora-light.png)
+[0.4.0 release notes](docs/release-0.4.0.md) · [Portrait layout](docs/sonora-portrait.png) · [Light theme](docs/sonora-light.png) · [Brand assets](docs/brand/README.md)
 
 ## Run on Windows x64
 
-Open the latest successful [Windows build](https://github.com/thgzzs/sonora/actions/workflows/windows.yml) and download the **Sonora-Windows-x64** artifact. Extract the artifact, then extract the included `Sonora-Windows-x64.zip`. Open `Sonora/Sonora.exe` and leave the `runtime` folder next to it. The build bundles Python, Qt, and GStreamer. See [Windows packaging](docs/windows.md) for the build and smoke-test details.
+Download the Windows x64 ZIP from the [latest release](https://github.com/thgzzs/sonora/releases/latest), extract it, and open `Sonora/Sonora.exe`. Leave the `runtime` folder next to it. The build bundles Python, Qt, and GStreamer. See [Windows packaging](docs/windows.md) for the build and smoke-test details.
 
 ## Install on Debian 13
 
 Build the Debian package from a checkout with `./packaging/build-deb.sh`, then install it with:
 
 ```sh
-sudo apt install ./dist/sonora_0.3.0_all.deb
+sudo apt install ./dist/sonora_0.4.0_all.deb
 sonora
 ```
 
@@ -46,6 +46,7 @@ Use the system Python when creating the environment so it can see the distributi
 - The right pane switches between **Playing**, **Queue**, and **Lyrics**. Sonora reads matching local `.lrc` and `.txt` files or supported embedded plain-text lyrics.
 - **Settings** manages themes, density, accent, keyboard shortcuts, devices, ReplayGain, EQ, spectrum, balance, and preamp. The displayed source properties describe the indexed file. When available, sink caps describe what GStreamer negotiated at its sink input. They do not establish what the audio server or hardware delivers.
 - The floating transport has an output menu and a full-screen view. Click its track title to open the full song page, including local lyrics and file details. The compact transport groups additional controls in the overflow menu. Settings also opens a mini player. Playback session, position, queue, and the volume are restored on restart. Playback waits for the listener to press Play.
+- Drag the playback waveform to preview a time and release to seek. The volume and mute controls stay visible in portrait and mini-player layouts. The default volume shortcuts are Ctrl+Up and Ctrl+Down. Turn off waveform analysis in Settings if you prefer a plain timeline.
 
 ## Test and build
 
