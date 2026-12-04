@@ -10,12 +10,13 @@ from pathlib import Path
 
 # GStreamer selects these components by name at runtime.
 PLUGINS = """
-aiff app audioconvert audiofx audiomixer audioparsers audiorate audioresample
+aiff apetag app audioconvert audiofx audiomixer audioparsers audiorate audioresample
 autodetect coreelements equalizer faad flac gio id3demux isomp4 libav matroska
 level mpg123 ogg opus opusparse playback replaygain spectrum taglib typefindfunctions volume
 vorbis wavpack wavparse wasapi wasapi2
 """.split()
-REQUIRED = {"aiff", "app", "audioconvert", "audioresample", "coreelements", "flac", "level", "playback", "typefindfunctions"}
+REQUIRED = {"aiff", "apetag", "app", "audioconvert", "audioresample", "coreelements", "flac", "level", "playback",
+            "typefindfunctions", "wavpack"}
 PYTHON_DEV = {"site-packages", "test", "idlelib", "tkinter", "turtledemo", "ensurepip", "distutils", "venv", "pydoc_data"}
 COPY_IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "*.a", "*.lib", "*.h", "_test*.pyd",
                                      "_ctypes_test*.pyd", "_tkinter*.pyd", "xxlimited*.pyd")

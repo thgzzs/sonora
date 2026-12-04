@@ -10,9 +10,10 @@ import time
 import unittest
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 
 from sonora import playback
-from sonora.library import MISSING, OFFLINE, Catalog, scan
+from sonora.library import MISSING, OFFLINE, Catalog, scan, track_values
 from sonora.playback import AudioEngine, Gst
 from sonora.waveform import PEAKS, decode_peaks
 
@@ -132,6 +133,15 @@ class PlaybackTests(unittest.TestCase):
                 self.assertGreater(len(decoded), 30_000)
                 self.assertGreater(max(decoded), 0)
                 engine.close()
+
+    def test_duration_falls_back_to_the_audio_header(self):
+        Gst.init(None)
+        source = self.root / "source.wav"
+        discovered = playback.GstPbutils.Discoverer.new(Gst.SECOND).discover_uri(source.as_uri())
+        unknown_duration = SimpleNamespace(get_audio_streams=discovered.get_audio_streams, get_duration=lambda: Gst.CLOCK_TIME_NONE)
+        discoverer = SimpleNamespace(discover_uri=lambda uri: unknown_duration)
+        values = track_values(source, discoverer, self.root)
+        self.assertEqual(values["duration"], round(self.samples * 1000 / self.rate))
 
     def test_lossy_priming_and_padding(self):
         """Measure actual decoded frames and markers near both ends of an odd-length source."""

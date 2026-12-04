@@ -139,10 +139,12 @@ def track_values(file, discover, artwork_dir):
 
     metadata = {}
     artwork = ""
+    header_seconds = 0.0
     try:
         easy = mutagen.File(file, easy=True)
-        if easy:
+        if easy is not None:
             metadata = dict(easy.tags or {})
+            header_seconds = getattr(easy.info, "length", 0) or 0
         art = embedded_art(file)
         if not art:
             for name in ("cover.jpg", "cover.png", "folder.jpg", "Folder.jpg", "front.jpg"):
@@ -167,6 +169,8 @@ def track_values(file, discover, artwork_dir):
         return " · ".join(dict.fromkeys(metadata.get(key, []))) or tag(key)
 
     duration = info.get_duration()
+    if not 0 < duration < 2**63 and 0 < header_seconds < 2**63 / 1_000_000_000:
+        duration = round(header_seconds * 1_000_000_000)
     return dict(
         title=first("title", file.stem), artist=joined("artist"), album=first("album"),
         album_artist=first("albumartist", tag("album-artist")), genre=joined("genre"),

@@ -77,7 +77,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Portable PCM trim check failed" }
           foreach ($sample in Get-ChildItem dist/audio-tests -File) {
             $app = Start-Process -FilePath "$base\Sonora.exe" -ArgumentList '--smoke-test', ('"' + $sample.FullName + '"') -Wait -PassThru
-            if ($app.ExitCode -ne 0) { throw "Portable Sonora exited with code $($app.ExitCode) for $($sample.Name)" }
+            if ($app.ExitCode -ne 0) {
+              & "$base\runtime\bin\python.exe" -c 'import sys, tempfile; from sonora import playback; from sonora.library import Catalog, scan; profile = tempfile.TemporaryDirectory(); db = Catalog(profile.name); print(scan(db, [sys.argv[1]], playback, print, lambda: False)); print(db.tracks())' $sample.FullName
+              throw "Portable Sonora exited with code $($app.ExitCode) for $($sample.Name)"
+            }
             Write-Output "Packaged decoder passed for $($sample.Name)"
           }
       - name: Build the ZIP, solid 7z and size report
@@ -89,10 +92,15 @@ jobs:
           $base = (Resolve-Path 'dist/Sonora').Path
           $files = @(Get-ChildItem $base -Recurse -File)
           Compress-Archive -Path dist/Sonora -DestinationPath dist/Sonora-Windows-x64.zip
-          & $seven a -t7z -mx=9 -m0=lzma2 -md=32m -ms=on -mmt=4 'dist/Sonora-Windows-x64.7z' 'dist/Sonora'
-          if ($LASTEXITCODE -ne 0) { throw "Failed to compress package" }
-          & $seven t 'dist/Sonora-Windows-x64.7z'
-          if ($LASTEXITCODE -ne 0) { throw "Compact archive failed verification" }
+          Push-Location dist
+          try {
+            & $seven a -t7z -mx=9 -m0=lzma2 -md=32m -ms=on -mmt=4 'Sonora-Windows-x64.7z' 'Sonora'
+            if ($LASTEXITCODE -ne 0) { throw "Failed to compress package" }
+            & $seven t 'Sonora-Windows-x64.7z'
+            if ($LASTEXITCODE -ne 0) { throw "Compact archive failed verification" }
+          } finally {
+            Pop-Location
+          }
           $archives = Get-ChildItem 'dist/Sonora-Windows-x64.*' -File | ForEach-Object {
             @{ name = $_.Name; bytes = $_.Length; sha256 = (Get-FileHash $_.FullName -Algorithm SHA256).Hash }
           }
