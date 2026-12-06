@@ -101,3 +101,24 @@ On Debian 13 with offscreen Qt and a clocked GStreamer software sink, the harnes
 QT_QPA_PLATFORM=offscreen PYTHONPATH="$checkout/src" .venv/bin/python tools/transport_benchmark.py \
   "/tmp/sonora-fixtures/After the Rain/01 Silver Distance.flac"
 ```
+
+## Responsive transport and packaging audit
+
+The responsive regression test checks the original transport order in wide mode, the position of each control from 455 to 1,760 logical pixels, and Settings at 85%, 100%, and 155% text size. It uses the offscreen Qt renderer. Physical DPI changes and Windows taskbar hover are separate checks.
+
+The paired audit used the same Debian development host, Qt offscreen and GStreamer software sink for the preceding revision (`df2a517`) and the new responsive layout. Startup consists of two seven-launch medians with reversed run order. The library workload used 100,000 synthetic catalog rows, 1,000 copies of six local recordings spanning six formats, and 45 seconds of playback.
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| Startup to first paint, range of two medians | 188.9–223.2 ms | 204.7–243.9 ms |
+| Initial desktop RSS | 84.0 MiB | 84.0 MiB |
+| Search p95 in the library workload | 0.66 ms | 0.50 ms |
+| Viewport redraw p95 | 10.80 ms | 10.81 ms |
+| Import / rescan | 1.600 s / 16 ms | 1.589 s / 16 ms |
+| Five-second idle CPU / RSS | 32.6 ms / 112.3 MiB | 32.3 ms / 112.4 MiB |
+| 45-second playback CPU / RSS | 4,172.6 ms / 120.0 MiB | 3,363.4 ms / 120.4 MiB |
+| Track changes | 5 | 5 |
+
+The candidate started more slowly in both sampled pairs, while steady redraw timing and memory stayed close. The single playback sample does not establish a general CPU improvement. Reproduce with the same `tools/benchmark.py` and `tools/library_benchmark.py` commands above, six fixtures, and `--play-seconds 45`.
+
+For Windows package comparisons, the previous portable payload was 293.5 MiB extracted, 116.4 MiB ZIP, and 73.0 MiB solid 7z. The Windows job records the same numbers for the audio-only build and compares the available FFmpeg audio decoder factories to the full MSYS2 reference. File fixtures also test playback through the staged `Sonora.exe`, including audio from a video-containing MP4. The resulting codec and archive measurements are available in the [Windows workflow](https://github.com/thgzzs/sonora/actions/workflows/windows.yml) logs and size report.

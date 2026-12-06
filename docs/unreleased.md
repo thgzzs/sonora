@@ -3,9 +3,10 @@
 ## Desktop interface
 
 - Settings now fill the player window. Appearance, Audio, Equalizer, Desktop and Shortcuts have separate tabs. Appearance previews theme, accent and scale before applying. English and Brazilian Portuguese can be selected without restarting. The main views, settings and common dialogs use the selected language; fallback text remains available in English.
-- Dark, light and OLED themes use neutral surfaces tinted by the active accent. The accent also covers the waveform, navigation, settings, fallback artwork and the running app icon. The window has rounded corners in restored frameless mode. Page animations fade in current content and respect reduced-motion settings.
-- The centered playback controls, equal-width time labels and aligned volume controls adapt to compact windows. Lists use aligned numbers and durations, and menus use the same colors and font as the player. Play and pause update transport state without rebuilding track or inspector widgets.
+- Dark, light and OLED restore the original lavender defaults. Custom accents still tint neutral surfaces across the waveform, navigation, settings, fallback artwork and running app icon. The window has rounded corners in restored frameless mode. Library and Settings animations fade current content and respect reduced-motion settings.
+- The desktop transport shows previous, play/pause, next, shuffle and repeat, followed by the timeline, track information and volume/output controls. Narrow windows wrap those groups into two rows. Settings forms wrap and the equalizer reflows at larger text sizes. Play and pause update transport state without rebuilding track or inspector widgets.
 - In **Settings → Desktop**, enable **Keep playing when the window is closed** to send Sonora to the notification area. The tray menu restores the player, controls playback or quits. This setting is available when the desktop provides a system tray.
+- The Windows taskbar thumbnail offers previous track, play/pause and next track. The buttons follow playback and queue state. The notification area retains its separate controls when the player is hidden there.
 
 ## Playback
 
