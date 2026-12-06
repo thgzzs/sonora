@@ -157,6 +157,10 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QTabBar::tab {{ background:transparent; color:{c['dim']}; border:1px solid transparent; border-radius:9px; margin:0 3px; padding:8px 12px; font-weight:620; }}
     QTabBar::tab:selected {{ color:{c['accent']}; background:{c['raised']}; border-color:{surface_edge}; }}
     QTabBar::tab:hover {{ background:{c['hover']}; }}
+    QTabBar::scroller {{ width:66px; }}
+    QTabBar QToolButton {{ background:{c['panel']}; color:{c['text']}; border:1px solid {soft_line}; border-radius:8px; }}
+    QTabBar QToolButton:hover {{ background:{c['hover']}; }}
+    QTabBar QToolButton:disabled {{ color:{c['dim']}; }}
     QCheckBox {{ spacing:9px; }}
     QCheckBox::indicator {{ background:{c['raised']}; border:1px solid {c['line']}; border-radius:5px; width:15px; height:15px; }}
     QCheckBox::indicator:checked {{ background:{c['accent']}; border:3px solid {c['panel']}; }}
