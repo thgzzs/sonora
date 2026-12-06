@@ -17,6 +17,8 @@ if [[ "${installed%-*}" != "$version" ]]; then
 fi
 decoders=$(ffmpeg -hide_banner -decoders | awk 'length($1)==6 && substr($1,1,1)=="A" && $2!="=" {print $2}' | paste -sd, -)
 [[ -n "$decoders" ]]
+# These installed decoder display names differ from their configure symbols.
+decoders+=,adpcm_g722,adpcm_g726,ra_144,ra_288
 
 git -C "$work" init --quiet
 git -C "$work" fetch --quiet --depth=1 https://github.com/FFmpeg/FFmpeg.git "refs/tags/n$version"
