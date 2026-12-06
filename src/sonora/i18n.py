@@ -11,7 +11,7 @@ PORTUGUESE = {
     "Theme": "Tema", "Dark": "Escuro", "Light": "Claro", "Density": "Espaçamento",
     "Cozy": "Confortável", "Compact": "Compacto", "Interface text size": "Tamanho do texto",
     "Accent": "Cor de destaque", "Accent color": "Cor de destaque", "Custom color…": "Cor personalizada…",
-    "Theme default": "Padrão do tema", "Sea glass": "Verde-mar", "Sky": "Azul-céu", "Amber": "Âmbar",
+    "Theme default": "Padrão do tema", "Lavender": "Lavanda", "Sea glass": "Verde-mar", "Sky": "Azul-céu", "Amber": "Âmbar",
     "Rose": "Rosa", "Mint": "Menta", "Navigation": "Navegação", "Visible pages": "Páginas visíveis",
     "Appearance preset": "Predefinição de aparência", "Import preset": "Importar tema",
     "Export preset": "Exportar tema", "Import appearance preset": "Importar predefinição de aparência",

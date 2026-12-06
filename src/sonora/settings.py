@@ -5,7 +5,7 @@ import json
 import re
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox, QColorDialog, QFileDialog, QFormLayout, QGridLayout, QLineEdit, QListWidget,
@@ -13,12 +13,43 @@ from PySide6.QtWidgets import (
 )
 
 from .i18n import LANGUAGES
-from .ui import ChoiceBox, GlassPanel, NumberField, THEMES, button, label, stack, stylesheet, theme_palette, widget_palette
+from .ui import ChoiceBox, GlassPanel, NumberField, PageFade, THEMES, button, label, stack, stylesheet, theme_palette, widget_palette
 
 FREQUENCIES = ("29", "59", "119", "237", "474", "947", "1.89k", "3.77k", "7.53k", "15k")
 PRESETS = {"Flat": [0] * 10, "Warm": [3, 3, 2, 1, 0, 0, -1, -1, -2, -2],
            "Vocal presence": [-2, -2, -1, 0, 1, 2, 3, 2, 0, -1]}
-SWATCHES = {"Sea glass": "#54cbb1", "Sky": "#68a9ed", "Amber": "#e5a448", "Rose": "#da7793", "Mint": "#81c67b"}
+SWATCHES = {"Lavender": "#c1adff", "Sea glass": "#54cbb1", "Sky": "#68a9ed", "Amber": "#e5a448", "Rose": "#da7793", "Mint": "#81c67b"}
+
+
+class EqualizerGrid(QWidget):
+    def __init__(self, cells):
+        super().__init__()
+        self.cells = cells
+        self.columns = 0
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setSpacing(8)
+        self.arrange(5)
+
+    def arrange(self, columns):
+        if columns == self.columns:
+            return
+        for cell in self.cells:
+            self.grid.removeWidget(cell)
+        for column in range(max(self.columns, columns)):
+            self.grid.setColumnStretch(column, int(column < columns))
+        for index, cell in enumerate(self.cells):
+            self.grid.addWidget(cell, index // columns, index % columns)
+        self.columns = columns
+
+    def minimumSizeHint(self):
+        return QSize(max(cell.minimumSizeHint().width() for cell in self.cells), self.grid.minimumSize().height())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        gap = self.grid.spacing()
+        width = max(cell.minimumSizeHint().width() for cell in self.cells)
+        self.arrange(max(1, min(5, (event.size().width() + gap) // (width + gap))))
 
 
 class SettingsPage(QWidget):
@@ -30,6 +61,7 @@ class SettingsPage(QWidget):
         self.dsp = window.dsp
         self.accent = self.original.get("accent", "")
         self.outputs_loaded = False
+        self.tab_fade = None
         self.surfaces = []
         self.setObjectName("settingsPage")
         root = stack(self, margins=(2, 0, 2, 2), spacing=0)
@@ -76,7 +108,7 @@ class SettingsPage(QWidget):
     def tab(self, name):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         page = QWidget()
         page.setObjectName("settingsPage")
         layout = stack(page, margins=(1, 12, 1, 4))
@@ -107,6 +139,7 @@ class SettingsPage(QWidget):
     def row(self, form, caption, field):
         if caption:
             title = label(self.t(caption), "strong")
+            title.setWordWrap(True)
             title.setBuddy(field)
             if not field.accessibleName():
                 field.setAccessibleName(self.t(caption))
@@ -280,10 +313,8 @@ class SettingsPage(QWidget):
         preset.setEnabled(available)
         form = self.form(content)
         self.row(form, "Preset", preset)
-        grid = QGridLayout()
-        grid.setSpacing(8)
-        content.addLayout(grid)
         self.bands = []
+        cells = []
         for index, frequency in enumerate(FREQUENCIES):
             cell = QWidget()
             inside = stack(cell, spacing=5)
@@ -295,7 +326,8 @@ class SettingsPage(QWidget):
             level.setEnabled(available)
             inside.addWidget(level)
             self.bands.append(level)
-            grid.addWidget(cell, index // 5, index % 5)
+            cells.append(cell)
+        content.addWidget(EqualizerGrid(cells))
 
         def set_preset():
             for field, value in zip(self.bands, PRESETS.get(preset.currentData(), ())):
@@ -333,7 +365,13 @@ class SettingsPage(QWidget):
             self.row(form, command, self.keys[command])
 
     def tab_changed(self, index):
+        if index < 0:
+            return
         self.host.settings_tab = index
+        if self.tab_fade:
+            self.tab_fade.clear()
+        self.tab_fade = PageFade(self.tabs.widget(index))
+        self.tab_fade.show(self.host.motion_enabled() and not self.reduce_motion.isChecked())
         if index != 1 or self.outputs_loaded:
             return
         self.outputs_loaded = True

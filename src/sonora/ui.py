@@ -21,6 +21,17 @@ THEMES = {
     "OLED": dict(bg="#000000", rail="#090a0a", panel="#111313", raised="#1d2020", hover="#272b2b",
                  line="#3b4141", text="#f6f8f8", dim="#c3cbcb", tint="#77e2c6"),
 }
+CLASSIC = {
+    "Dark": dict(bg="#0d0e16", rail="#151725", panel="#1b1d2e", raised="#262941", hover="#353953",
+                 line="#3f435e", text="#f7f7ff", dim="#bac1d7", accent="#c1adff", on_accent="#191127",
+                 tint="#7859ee", canvas="#281e4b", rim="#c7bdff"),
+    "Light": dict(bg="#f3f1fc", rail="#eae7f8", panel="#fcfbff", raised="#ebe7f7", hover="#e1daf6",
+                  line="#cdc5e3", text="#221936", dim="#514864", accent="#5636ac", on_accent="#ffffff",
+                  tint="#734bdb", canvas="#e4dbff", rim="#ffffff"),
+    "OLED": dict(bg="#000000", rail="#0a0910", panel="#120f1b", raised="#211b30", hover="#2e2542",
+                 line="#3b3250", text="#f6f3ff", dim="#c2b8d0", accent="#cdbaff", on_accent="#1a122a",
+                 tint="#8969f3", canvas="#000000", rim="#b0a0d9"),
+}
 
 
 def _luminance(value):
@@ -36,10 +47,11 @@ def contrast(first, second):
 
 
 def theme_palette(theme, accent=""):
+    if not QColor(accent).isValid():
+        return CLASSIC.get(theme, CLASSIC["Dark"]).copy()
     colors = THEMES.get(theme, THEMES["Dark"]).copy()
     light = theme == "Light"
-    if QColor(accent).isValid():
-        colors["tint"] = QColor(accent).name()
+    colors["tint"] = QColor(accent).name()
     tint = colors["tint"]
     surfaces = {"bg": .025, "rail": .045, "panel": .04, "raised": .055, "hover": .08, "line": .14}
     for name, amount in surfaces.items():
@@ -225,8 +237,8 @@ class PageFade:
         effect = QGraphicsOpacityEffect(self.host)
         self.host.setGraphicsEffect(effect)
         self.motion = QPropertyAnimation(effect, b"opacity", self.host)
-        self.motion.setDuration(125)
-        self.motion.setStartValue(.78)
+        self.motion.setDuration(145)
+        self.motion.setStartValue(.86)
         self.motion.setEndValue(1.0)
         self.motion.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.motion.finished.connect(self.clear)
@@ -538,6 +550,7 @@ class WindowChrome(QWidget):
         super().__init__(canvas)
         self.host = window
         self.drag_start = None
+        self.mask_geometry = None
         row = stack(self, horizontal=True, margins=(0, 0, 6, 0), spacing=2)
         row.addStretch()
         self.minimize = window.control("Minimize window", "minimize", window.showMinimized, size=30)
@@ -591,6 +604,11 @@ class WindowChrome(QWidget):
             canvas.update()
         if QGuiApplication.platformName() == "offscreen":
             return
+        handle = self.host.windowHandle()
+        geometry = int(handle.winId()) if handle else 0, self.host.size(), radius
+        if geometry == self.mask_geometry:
+            return
+        self.mask_geometry = geometry
         if not radius:
             self.host.clearMask()
             return
@@ -651,6 +669,7 @@ class Artwork:
     def __init__(self, directory):
         self.directory = directory
         self.cache = OrderedDict()
+        self.cache_bytes = 0
         self.tint = "#65d9bc"
         self.base = "#101112"
 
@@ -658,6 +677,7 @@ class Artwork:
         if (self.tint, self.base) != (colors["tint"], colors["bg"]):
             self.tint, self.base = colors["tint"], colors["bg"]
             self.cache.clear()
+            self.cache_bytes = 0
 
     def get(self, key, title, size, ratio=1.0):
         physical = max(1, round(size * ratio))
@@ -667,10 +687,13 @@ class Artwork:
             return self.cache[token]
         pixmap = self._render(key, title, physical, ratio)
         pixmap.setDevicePixelRatio(ratio)
-        if pixmap.width() ** 2 * 4 <= 8_388_608:
+        cost = pixmap.width() * pixmap.height() * 4
+        if cost <= 8_388_608:
             self.cache[token] = pixmap
-        while len(self.cache) > 128 or sum(item.width() ** 2 * 4 for item in self.cache.values()) > 25_165_824:
-            self.cache.popitem(last=False)
+            self.cache_bytes += cost
+        while len(self.cache) > 128 or self.cache_bytes > 25_165_824:
+            _, evicted = self.cache.popitem(last=False)
+            self.cache_bytes -= evicted.width() * evicted.height() * 4
         return pixmap
 
     def _render(self, key, title, size, ratio):

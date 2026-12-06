@@ -133,6 +133,10 @@ class Window(QMainWindow):
         self.maintenance = None
         self.tray = None
         self.windows_media = None
+        self.windows_taskbar = None
+        if sys.platform == "win32":
+            from .windows_taskbar import WindowsTaskbar
+            self.windows_taskbar = WindowsTaskbar()
         self.media_snapshot = None
         self.scan_callbacks = []
         self.pending_imports = []
@@ -1036,20 +1040,16 @@ class Window(QMainWindow):
         self.transport_grid = row
         self.transport_mode = None
 
-        controls = QWidget()
-        self.transport_controls = stack(controls, spacing=2)
         playback_row = QWidget()
-        playback_buttons = stack(playback_row, horizontal=True, spacing=1)
+        playback_buttons = stack(playback_row, horizontal=True, spacing=2)
         self.previous_button = self.control("Previous track", "prev", self.previous, size=27)
         self.play_button = self.control("Play or pause", "play", self.toggle_play, style="round", size=40)
         self.next_button = self.control("Next track", "next", self.next, size=27)
         self.shuffle_button = self.control("Shuffle", "shuffle", self.toggle_shuffle, size=27)
         self.repeat_button = self.control("Repeat", "repeat", self.toggle_repeat, size=27)
-        playback_buttons.addStretch()
-        for entry in (self.shuffle_button, self.previous_button, self.play_button, self.next_button, self.repeat_button):
+        for entry in (self.previous_button, self.play_button, self.next_button, self.shuffle_button, self.repeat_button):
             playback_buttons.addWidget(entry, 0, Qt.AlignmentFlag.AlignVCenter)
-        playback_buttons.addStretch()
-        self.transport_controls.addWidget(playback_row)
+        self.player_controls = playback_row
         timeline = QWidget()
         timeline_row = stack(timeline, horizontal=True, spacing=5)
         self.elapsed = label("0:00", "mono")
@@ -1070,12 +1070,11 @@ class Window(QMainWindow):
         self.remaining = label("−0:00", "mono")
         self.remaining.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         timeline_row.addWidget(self.remaining)
-        self.transport_controls.addWidget(timeline)
-        self.player_controls = controls
+        self.player_timeline = timeline
 
         identity = QWidget()
         identity_row = stack(identity, horizontal=True, spacing=8)
-        self.track_icon = self.art.widget(size=46)
+        self.track_icon = self.art.widget(size=min(55, self.ui_size(46)))
         identity_row.addWidget(self.track_icon)
         titles = QWidget()
         flow = stack(titles, spacing=1)
@@ -1090,7 +1089,7 @@ class Window(QMainWindow):
         identity_row.addWidget(titles, 1)
         self.favorite = self.control("Favorite", "heart", lambda: self.toggle_favorite(self.current.id) if self.current else None)
         identity_row.addWidget(self.favorite)
-        identity.setMinimumWidth(109)
+        identity.setMinimumWidth(min(135, self.ui_size(112)))
         self.player_identity = identity
 
         extra = QWidget()
@@ -1112,7 +1111,7 @@ class Window(QMainWindow):
         self.volume_bar.setSingleStep(2)
         self.volume_bar.setPageStep(10)
         self.volume_bar.setAccessibleName(self.text("Volume"))
-        self.volume_bar.setFixedWidth(self.ui_size(82))
+        self.volume_bar.setFixedWidth(min(108, self.ui_size(82)))
         self.volume_bar.setFixedHeight(max(24, self.ui_size(24)))
         self.volume_bar.valueChanged.connect(self.change_volume)
         volume_row.addWidget(self.volume_bar, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -1130,24 +1129,25 @@ class Window(QMainWindow):
         return frame
 
     def update_transport_layout(self):
-        compact, narrow = self.width() < self.ui_size(935), self.width() < self.ui_size(690)
+        compact = self.width() < max(940, self.ui_size(1000))
+        narrow = self.width() < max(590, self.ui_size(675))
         if (compact, narrow) != self.transport_mode:
             self.transport_mode = (compact, narrow)
             row = self.transport_grid
-            row.addWidget(self.player_controls, 1 if compact else 0, 0 if compact else 1, 1, 3 if compact else 1)
-            row.addWidget(self.player_identity, 0, 0, Qt.AlignmentFlag.AlignVCenter)
-            row.addWidget(self.player_tools, 0, 1 if compact else 2, 1, 2 if compact else 1)
-            row.setColumnStretch(0, 1)
-            row.setColumnStretch(1, 0 if compact else 2)
-            row.setColumnStretch(2, 0 if compact else 1)
-        for entry in self.player_extras:
-            if entry is not self.format_button and entry is not self.volume_controls:
-                entry.setVisible(not narrow)
-        self.format_button.setVisible(bool(self.current) and not narrow)
-        self.player_more.setVisible(narrow)
-        side = 0 if compact else self.player_tools.minimumSizeHint().width()
-        self.transport_grid.setColumnMinimumWidth(0, side)
-        self.transport_grid.setColumnMinimumWidth(2, side)
+            for group in (self.player_controls, self.player_timeline, self.player_identity, self.player_tools):
+                row.removeWidget(group)
+            row.addWidget(self.player_controls, 0, 0, Qt.AlignmentFlag.AlignVCenter)
+            row.addWidget(self.player_timeline, 0, 1, 1, 3 if compact else 1)
+            row.addWidget(self.player_identity, int(compact), 0 if compact else 2, 1, 2 if compact else 1)
+            row.addWidget(self.player_tools, int(compact), 2 if compact else 3, 1, 2 if compact else 1)
+            for column, weight in enumerate((0, 3 if compact else 4, 0 if compact else 2, 0)):
+                row.setColumnStretch(column, weight)
+            for entry in self.player_extras:
+                if entry is not self.format_button and entry is not self.volume_controls:
+                    entry.setVisible(not narrow)
+            self.format_button.setVisible(bool(self.current) and not narrow)
+            self.player_more.setVisible(narrow)
+            self.volume_bar.setFixedWidth(min(108, self.ui_size(58 if narrow else 82)))
 
     def player_menu(self):
         menu = PlayerMenu(self)
@@ -1208,6 +1208,7 @@ class Window(QMainWindow):
         self.waveforms.select(track if self.settings.get("waveform", True) else None)
         self.refresh_clock()
         self.sync_windows_media(force=True)
+        self.sync_windows_taskbar()
         for model in self.page.findChildren(TrackModel):
             model.set_active(track.id if track else None)
 
@@ -1577,14 +1578,36 @@ class Window(QMainWindow):
 
     def nativeEvent(self, event_type, message):
         media = getattr(self, "windows_media", None)
-        if media and media.ready and bytes(event_type) == b"windows_generic_MSG":
+        taskbar = getattr(self, "windows_taskbar", None)
+        if (taskbar or media and media.ready) and bytes(event_type) == b"windows_generic_MSG":
             from ctypes.wintypes import MSG
             from .windows_media import MEDIA_MESSAGE
             event = MSG.from_address(int(message))
-            if event.message == MEDIA_MESSAGE:
+            if media and media.ready and event.message == MEDIA_MESSAGE:
                 self.media_command(event.wParam, event.lParam)
                 return True, 0
+            if taskbar and not self.closing:
+                if taskbar.created_message and event.message == taskbar.created_message:
+                    QTimer.singleShot(0, self.attach_windows_taskbar)
+                from .windows_taskbar import THUMB_CLICKED, THUMB_NEXT, THUMB_PREVIOUS, THUMB_TOGGLE, WM_COMMAND
+                if event.message == WM_COMMAND and event.wParam >> 16 == THUMB_CLICKED and not event.lParam:
+                    actions = {THUMB_PREVIOUS: self.previous, THUMB_TOGGLE: self.toggle_play, THUMB_NEXT: self.next}
+                    if action := actions.get(event.wParam & 0xffff):
+                        action()
+                        return True, 0
         return super().nativeEvent(event_type, message)
+
+    def attach_windows_taskbar(self):
+        if self.windows_taskbar and not self.closing:
+            self.windows_taskbar.attach(int(self.winId()))
+            self.sync_windows_taskbar()
+
+    def sync_windows_taskbar(self):
+        if self.windows_taskbar and self.windows_taskbar.handle:
+            self.windows_taskbar.update(
+                (self.is_playing, self.previous_button.isEnabled(), self.play_button.isEnabled(), self.next_button.isEnabled()),
+                (self.text("Previous track"), self.text("Pause" if self.is_playing else "Play"), self.text("Next track")),
+            )
 
     def media_command(self, command, position):
         if self.closing:
@@ -1646,6 +1669,8 @@ class Window(QMainWindow):
             self.spectrum.update_levels(())
         self.update_play_state()
         self.sync_windows_media(force=True)
+        if self.windows_taskbar and self.windows_taskbar.handle:
+            QTimer.singleShot(0, self.sync_windows_taskbar)
 
     def previous(self):
         if self.current and self.position > 3000:
@@ -2840,6 +2865,8 @@ class Window(QMainWindow):
         self.rescan_timer.stop()
         if self.windows_media:
             self.windows_media.close()
+        if self.windows_taskbar:
+            self.windows_taskbar.close()
         self.save_state()
         if self.tray:
             self.tray.hide()
@@ -2911,15 +2938,15 @@ def smoke_test(app, file):
                     command = None
                     if media_step == 0:
                         window.showMinimized()
-                        command = (2, 0)
+                        command = (WM_COMMAND, thumb_toggle, 0)
                     elif media_step == 1 and not window.is_playing:
-                        command = (6, 700)
+                        command = (message_id, 6, 700)
                     elif media_step == 2 and 600 <= window.position <= 800:
-                        command = (1, 0)
+                        command = (WM_COMMAND, thumb_toggle, 0)
                     elif media_step == 3 and window.is_playing and window.position >= 850:
                         finish(0)
                     if command:
-                        if not post_message(media.hwnd, message_id, *command):
+                        if not post_message(media.hwnd, *command):
                             finish(8)
                         media_step += 1
 
@@ -2931,6 +2958,8 @@ def smoke_test(app, file):
             import ctypes
             from ctypes.wintypes import BOOL, HWND, LPARAM, UINT, WPARAM
             from .windows_media import MEDIA_MESSAGE as message_id
+            from .windows_taskbar import THUMB_CLICKED, THUMB_TOGGLE, WM_COMMAND
+            thumb_toggle = (THUMB_CLICKED << 16) | THUMB_TOGGLE
             post_message = ctypes.windll.user32.PostMessageW
             post_message.argtypes = (HWND, UINT, WPARAM, LPARAM)
             post_message.restype = BOOL

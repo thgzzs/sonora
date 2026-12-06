@@ -39,13 +39,29 @@ jobs:
           export PYTHONPATH="$(cygpath -w "$PWD/src")"
           export QT_QPA_PLATFORM=offscreen
           python -m unittest discover -s tests -v
+      - name: Record the reference decoders and FFmpeg toolchain
+        id: codec-reference
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          PYTHONPATH="$(cygpath -w "$PWD/src")" python packaging/windows-codecs.py --record dist/reference-audio.json
+          packages=()
+          for name in ffmpeg gcc crt binutils nasm pkgconf gsm opencore-amr opus libvorbis speex liblc3; do
+            packages+=("$MINGW_PACKAGE_PREFIX-$name")
+          done
+          fingerprint=$(pacman -Q "${packages[@]}" | sha256sum | cut -d ' ' -f 1)
+          printf 'fingerprint=%s\n' "$fingerprint" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: audio-cache
+        with:
+          path: dist/audio-ffmpeg
+          key: sonora-ucrt64-ffmpeg-${{ hashFiles('packaging/build-audio-ffmpeg.sh') }}-${{ steps.codec-reference.outputs.fingerprint }}
       - name: Build audio-only FFmpeg DLLs
+        if: steps.audio-cache.outputs.cache-hit != 'true'
         timeout-minutes: 22
         shell: msys2 {0}
         run: |
-          set -e
-          mkdir -p dist
-          PYTHONPATH="$(cygpath -w "$PWD/src")" python packaging/windows-codecs.py --record dist/reference-audio.json
           bash packaging/build-audio-ffmpeg.sh "$PWD/dist/audio-ffmpeg"
       - name: Stage portable distribution
         shell: msys2 {0}
@@ -72,7 +88,7 @@ jobs:
         run: |
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
           if errorlevel 1 exit /b 1
-          cl /nologo /std:c++20 /EHsc /O2 /MT /LD packaging\windows-media.cpp /Fo:dist\windows-media.obj /link /OUT:dist\Sonora\runtime\bin\sonora-smtc.dll windowsapp.lib user32.lib
+          cl /nologo /std:c++20 /EHsc /O2 /MT /LD packaging\windows-media.cpp packaging\windows-taskbar.cpp /Fo:dist\ /link /OUT:dist\Sonora\runtime\bin\sonora-smtc.dll windowsapp.lib user32.lib ole32.lib gdi32.lib uuid.lib
       - name: Run packaged Windows desktop and codec smoke tests
         timeout-minutes: 4
         shell: pwsh
@@ -86,10 +102,10 @@ jobs:
           $env:GI_TYPELIB_PATH = "$base\runtime\lib\girepository-1.0"
           $env:GST_PLUGIN_SYSTEM_PATH_1_0 = "$base\runtime\lib\gstreamer-1.0"
           $env:GST_PLUGIN_SCANNER_1_0 = "$base\runtime\libexec\gstreamer-1.0\gst-plugin-scanner.exe"
-          $env:SONORA_REQUIRE_SMTC = '1'
-          & "$base\runtime\bin\python.exe" -c 'import gi; import mutagen; import PySide6.QtWidgets; from sonora.playback import AudioEngine; engine = AudioEngine(); assert AudioEngine.supports("flacdec"); engine.close()'
-          if ($LASTEXITCODE -ne 0) { throw "Portable dependency check failed" }
           $env:GST_REGISTRY_1_0 = Join-Path $env:RUNNER_TEMP 'sonora-audio-only-registry.bin'
+          $env:SONORA_REQUIRE_SMTC = '1'
+          & "$base\runtime\bin\python.exe" -c 'import ctypes, gi, mutagen, PySide6.QtWidgets, sys; from pathlib import Path; from sonora.playback import AudioEngine; assert ctypes.WinDLL(str(Path(sys.executable).with_name("sonora-smtc.dll"))).sonora_taskbar_update; engine = AudioEngine(); assert AudioEngine.supports("flacdec"); engine.close()'
+          if ($LASTEXITCODE -ne 0) { throw "Portable dependency check failed" }
           & "$base\runtime\bin\python.exe" packaging/windows-codecs.py dist/reference-audio.json
           if ($LASTEXITCODE -ne 0) { throw "Portable audio decoder registry differs from the reference" }
           if (!(Test-Path $env:SONORA_TEST_FFMPEG)) { throw "Fixture encoder not found" }

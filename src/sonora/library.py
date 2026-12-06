@@ -123,7 +123,13 @@ def track_values(file, discover, artwork_dir):
         raise ValueError("No supported audio stream")
     stream = streams[0]
     caps = stream.get_caps()
-    codec = caps.get_structure(0).get_name().removeprefix("audio/x-").removeprefix("audio/").upper()
+    media_type = caps.get_structure(0)
+    codec = media_type.get_name().removeprefix("audio/x-").removeprefix("audio/").upper()
+    display_codec = "PCM" if codec == "RAW" else codec
+    if codec == "MPEG":
+        version = media_type.get_value("mpegversion")
+        layer = media_type.get_value("layer")
+        display_codec = "AAC" if version in (2, 4) else f"MP{layer}" if layer in (1, 2, 3) else "MPEG audio"
     tags = stream.get_tags()
 
     def tag(name, fallback=""):
@@ -178,8 +184,7 @@ def track_values(file, discover, artwork_dir):
         disc=number(first("discnumber"), tags.get_uint("album-disc-number")[1] if tags else 0),
         number=number(first("tracknumber"), tags.get_uint("track-number")[1] if tags else 0),
         duration=duration // 1_000_000 if 0 < duration < 2**63 else 0,
-        codec="AAC" if codec == "MPEG" and caps.get_structure(0).get_value("mpegversion") in (2, 4)
-        else ("PCM" if codec == "RAW" else ("MP3" if codec == "MPEG" else codec)),
+        codec=display_codec,
         rate=stream.get_sample_rate(),
         depth=stream.get_depth() if codec in ("FLAC", "ALAC", "RAW", "WAVPACK", "APE", "AIFF") else 0,
         channels=stream.get_channels(), bitrate=stream.get_bitrate(), artwork=artwork,

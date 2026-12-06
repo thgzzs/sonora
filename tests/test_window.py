@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtGui import QFontInfo
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QSystemTrayIcon
@@ -51,9 +51,48 @@ class WindowTests(unittest.TestCase):
                 self.assertGreaterEqual(contrast(palette["accent"], palette["on_accent"]), 4.5)
         coral = theme_palette("Light", "#ad493e")
         teal = theme_palette("Light", "#218976")
+        self.assertEqual(theme_palette("Dark")["accent"], "#c1adff")
+        self.assertEqual(theme_palette("Dark")["panel"], "#1b1d2e")
         for role in ("bg", "rail", "panel", "raised", "hover", "canvas", "line", "rim", "tint", "accent"):
             self.assertNotEqual(coral[role], teal[role], role)
         self.assertGreaterEqual(contrast(coral["on_accent"], coral["accent"]), 4.5)
+
+    def test_transport_order_and_settings_fit_across_widths_and_text_sizes(self):
+        Gst.init(None)
+        for scale in (85, 100, 155):
+            with self.subTest(scale=scale), tempfile.TemporaryDirectory() as temp:
+                db = Catalog(temp)
+                db.configure("preferences", {"scale": scale, "reduce_motion": True})
+                window = Window(db, AudioEngine(Gst.ElementFactory.make("fakesink")))
+                try:
+                    window.show()
+                    window.resize(1760, 760)
+                    self.qt.processEvents()
+                    ordered = (window.previous_button, window.play_button, window.next_button, window.shuffle_button,
+                               window.repeat_button, window.elapsed, window.seekbar, window.remaining,
+                               window.track_icon, window.favorite, window.volume_button, window.fullscreen_button)
+                    centers = [widget.mapTo(window, widget.rect().center()) for widget in ordered]
+                    self.assertEqual([point.x() for point in centers], sorted(point.x() for point in centers))
+                    self.assertLessEqual(max(point.y() for point in centers) - min(point.y() for point in centers), 1)
+                    for width in (455, 520, 760, 1024, 1400):
+                        window.resize(width, 520)
+                        self.qt.processEvents()
+                        player = window.player_view
+                        for widget in (*ordered, window.volume_bar, window.volume_readout):
+                            box = QRect(widget.mapTo(player, QPoint()), widget.size())
+                            self.assertTrue(player.rect().contains(box), (width, widget.accessibleName(), box))
+                    window.resize(455, 380)
+                    window.preferences()
+                    settings = window.settings_view
+                    for index in (0, 2, 3, 4):
+                        settings.tabs.setCurrentIndex(index)
+                        self.qt.processEvents()
+                        pane = settings.tabs.currentWidget()
+                        self.assertGreater(pane.viewport().width(), 280)
+                        self.assertGreater(pane.viewport().height(), 130)
+                    self.assertTrue(all(field.isVisibleTo(settings.tabs.widget(2)) for field in settings.bands))
+                finally:
+                    window.close()
 
     def test_settings_integrates_tabs_localization_and_preview(self):
         with tempfile.TemporaryDirectory() as temp:

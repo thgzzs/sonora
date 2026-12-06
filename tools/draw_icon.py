@@ -61,5 +61,5 @@ if __name__ == "__main__":
     QFontDatabase.addApplicationFont(str(ROOT / "src/sonora/fonts/Geist.ttf"))
     (ROOT / "docs/brand").mkdir(exist_ok=True)
     app_icons()
-    lockup("light", "#8be5ce")
-    lockup("dark", "#19594d")
+    lockup("light", "#dacaff")
+    lockup("dark", "#302051")

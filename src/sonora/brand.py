@@ -53,7 +53,7 @@ def brand_pixmap(edge, ratio, color):
     return pixmap
 
 
-def paint_app_icon(painter, edge, *, accent="#74ddc6", surface="#1c3431", base="#121c1c", rim="#538076"):
+def paint_app_icon(painter, edge, *, accent="#c1adff", surface="#392965", base="#101121", rim="#78649f"):
     painter.scale(edge / 100, edge / 100)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     background = QLinearGradient(4, 4, 96, 96)
