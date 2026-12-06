@@ -67,20 +67,20 @@ class SettingsPage(QWidget):
         root = stack(self, margins=(2, 0, 2, 2), spacing=0)
         panel = self.surface(window.colors(), 21, floating=True)
         root.addWidget(panel)
-        layout = stack(panel, margins=(23, 17, 23, 17), spacing=14)
+        self.panel_layout = stack(panel, margins=(23, 17, 23, 17), spacing=14)
 
         head = QWidget()
         row = stack(head, horizontal=True, spacing=12)
         row.addWidget(label(self.t("Settings"), "heading"), 1)
         row.addWidget(window.control("Back to player", "close", window.leave_preferences))
-        layout.addWidget(head)
+        self.panel_layout.addWidget(head)
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         self.tabs.tabBar().setUsesScrollButtons(True)
         self.tabs.tabBar().setExpanding(False)
         self.tabs.tabBar().setDrawBase(False)
         self.tabs.setAccessibleName(self.t("Settings"))
-        layout.addWidget(self.tabs, 1)
+        self.panel_layout.addWidget(self.tabs, 1)
 
         self.build_appearance(navigation)
         self.build_audio()
@@ -92,13 +92,19 @@ class SettingsPage(QWidget):
         self.error = label("", "muted")
         self.error.setWordWrap(True)
         self.error.hide()
-        layout.addWidget(self.error)
+        self.panel_layout.addWidget(self.error)
         footer = QWidget()
         row = stack(footer, horizontal=True, spacing=9)
         row.addStretch()
         row.addWidget(button(self.t("Cancel"), window.leave_preferences, style="flat"))
         row.addWidget(button(self.t("Apply changes"), self.apply, style="primary"))
-        layout.addWidget(footer)
+        self.panel_layout.addWidget(footer)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        short = event.size().height() < 450
+        self.panel_layout.setContentsMargins(*(14, 7, 14, 7) if short else (23, 17, 23, 17))
+        self.panel_layout.setSpacing(5 if short else 14)
 
     def surface(self, colors, radius, **options):
         panel = GlassPanel(colors, radius=radius, vertical=True, **options)
