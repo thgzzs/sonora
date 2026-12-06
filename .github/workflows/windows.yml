@@ -109,7 +109,7 @@ jobs:
           $env:GST_PLUGIN_SYSTEM_PATH_1_0 = "$base\runtime\lib\gstreamer-1.0"
           $env:GST_PLUGIN_SCANNER_1_0 = "$base\runtime\libexec\gstreamer-1.0\gst-plugin-scanner.exe"
           $env:GST_REGISTRY_1_0 = Join-Path $env:RUNNER_TEMP 'sonora-audio-only-registry.bin'
-          $env:SONORA_REQUIRE_SMTC = '1'
+          $env:SONORA_SMOKE_REPORT = Join-Path $env:RUNNER_TEMP 'sonora-smoke.txt'
           & "$base\runtime\bin\python.exe" -c 'import ctypes, gi, mutagen, PySide6.QtWidgets, sys; from pathlib import Path; from sonora.playback import AudioEngine; assert ctypes.WinDLL(str(Path(sys.executable).with_name("sonora-smtc.dll"))).sonora_taskbar_update; engine = AudioEngine(); assert AudioEngine.supports("flacdec"); engine.close()'
           if ($LASTEXITCODE -ne 0) { throw "Portable dependency check failed" }
           & "$base\runtime\bin\python.exe" packaging/windows-codecs.py dist/reference-audio.json
@@ -118,8 +118,13 @@ jobs:
           & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_playback.py -k test_lossy_priming_and_padding -v
           if ($LASTEXITCODE -ne 0) { throw "Portable PCM trim check failed" }
           foreach ($sample in Get-ChildItem dist/audio-tests -File) {
+            # The WAV exercises native transport commands. Every fixture must import,
+            # decode and advance under the staged executable, independently of SMTC.
+            $env:SONORA_REQUIRE_SMTC = if ($sample.Extension -eq '.wav') { '1' } else { '0' }
+            Remove-Item $env:SONORA_SMOKE_REPORT -ErrorAction SilentlyContinue
             $app = Start-Process -FilePath "$base\Sonora.exe" -ArgumentList '--smoke-test', ('"' + $sample.FullName + '"') -Wait -PassThru
             if ($app.ExitCode -ne 0) {
+              if (Test-Path $env:SONORA_SMOKE_REPORT) { Get-Content $env:SONORA_SMOKE_REPORT }
               & "$base\runtime\bin\python.exe" -c 'import sys, tempfile; from sonora import playback; from sonora.library import Catalog, scan; profile = tempfile.TemporaryDirectory(); db = Catalog(profile.name); print(scan(db, [sys.argv[1]], playback, print, lambda: False)); print(db.tracks())' $sample.FullName
               throw "Portable Sonora exited with code $($app.ExitCode) for $($sample.Name)"
             }

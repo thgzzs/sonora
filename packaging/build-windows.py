@@ -73,7 +73,7 @@ def package(prefix, out, repo, audio_ffmpeg=None):
         install(prefix / "bin" / name)
     # GI typelibs load shared libraries at runtime, independently of the PE import table.
     for item in (prefix / "lib" / "girepository-1.0").glob("*.typelib"):
-        if item.name.startswith(("Gst", "GLib-", "GObject-", "GModule-", "Gio-", "GIRepository-")):
+        if item.name.startswith(("Gst", "GLib-", "GLibWin32-", "GObject-", "GModule-", "Gio-", "GIRepository-")):
             install(item)
     for pattern in ("libgstreamer-1.0-*.dll", "libgstpbutils-1.0-*.dll", "libgirepository-*.dll",
                     "libglib-2.0-*.dll", "libgobject-2.0-*.dll", "libgio-2.0-*.dll", "libgmodule-2.0-*.dll"):

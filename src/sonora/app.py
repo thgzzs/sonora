@@ -2916,6 +2916,16 @@ def smoke_test(app, file):
             if exit_status is not None:
                 return
             exit_status = status
+            if status and (report := environ.get("SONORA_SMOKE_REPORT")):
+                state = window.engine.wanted.value_nick
+                media = window.windows_media
+                info = (f"position={window.position}, peaks={any(window.seekbar.peaks)}, "
+                        f"pipeline={state}, playing={window.is_playing}, media_step={media_step}, "
+                        f"media_ready={media.ready if media else None}")
+                try:
+                    Path(report).write_text(info + "\n", encoding="utf-8")
+                except OSError:
+                    pass
             window.close()
 
         def check_audio():
