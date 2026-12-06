@@ -8,7 +8,7 @@ on:
 jobs:
   portable:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: msys2/setup-msys2@v2
@@ -16,8 +16,12 @@ jobs:
           msystem: UCRT64
           update: true
           install: >-
+            git
+            make
             mingw-w64-ucrt-x86_64-binutils
             mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-nasm
+            mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-python
             mingw-w64-ucrt-x86_64-python-gobject
             mingw-w64-ucrt-x86_64-python-pip
@@ -35,11 +39,19 @@ jobs:
           export PYTHONPATH="$(cygpath -w "$PWD/src")"
           export QT_QPA_PLATFORM=offscreen
           python -m unittest discover -s tests -v
+      - name: Build audio-only FFmpeg DLLs
+        timeout-minutes: 22
+        shell: msys2 {0}
+        run: |
+          set -e
+          mkdir -p dist
+          PYTHONPATH="$(cygpath -w "$PWD/src")" python packaging/windows-codecs.py --record dist/reference-audio.json
+          bash packaging/build-audio-ffmpeg.sh "$PWD/dist/audio-ffmpeg"
       - name: Stage portable distribution
         shell: msys2 {0}
         run: |
           set -e
-          python packaging/build-windows.py "$(cygpath -w "$MINGW_PREFIX")" dist/Sonora
+          python packaging/build-windows.py "$(cygpath -w "$MINGW_PREFIX")" dist/Sonora --audio-ffmpeg dist/audio-ffmpeg
           windres -i packaging/windows-icon.rc -o dist/sonora-icon.o
           gcc -municode -mwindows -Wall -Wextra -O2 packaging/windows-launcher.c dist/sonora-icon.o -o dist/Sonora/Sonora.exe
           mkdir dist/audio-tests
@@ -50,6 +62,11 @@ jobs:
           done
           ffmpeg -v error -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=2" -c:a alac dist/audio-tests/fixture-alac.m4a
           ffmpeg -v error -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=2" -c:a wavpack dist/audio-tests/fixture-wavpack.wv
+          ffmpeg -v error -f lavfi -i "sine=frequency=440:sample_rate=44100:duration=2" -c:a wmav2 dist/audio-tests/fixture-wma.wma
+          ffmpeg -v error -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=2" -c:a mp2 dist/audio-tests/fixture-mp2.mp2
+          ffmpeg -v error -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=2" -c:a aac -f adts dist/audio-tests/fixture-adts.aac
+          ffmpeg -v error -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=2" -c:a flac dist/audio-tests/fixture-matroska.mka
+          ffmpeg -v error -f lavfi -i "color=c=blue:s=48x48:d=2" -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=2" -c:v mpeg4 -c:a aac dist/audio-tests/fixture-video.mp4
       - name: Build the Windows system media bridge
         shell: cmd
         run: |
@@ -72,6 +89,9 @@ jobs:
           $env:SONORA_REQUIRE_SMTC = '1'
           & "$base\runtime\bin\python.exe" -c 'import gi; import mutagen; import PySide6.QtWidgets; from sonora.playback import AudioEngine; engine = AudioEngine(); assert AudioEngine.supports("flacdec"); engine.close()'
           if ($LASTEXITCODE -ne 0) { throw "Portable dependency check failed" }
+          $env:GST_REGISTRY_1_0 = Join-Path $env:RUNNER_TEMP 'sonora-audio-only-registry.bin'
+          & "$base\runtime\bin\python.exe" packaging/windows-codecs.py dist/reference-audio.json
+          if ($LASTEXITCODE -ne 0) { throw "Portable audio decoder registry differs from the reference" }
           if (!(Test-Path $env:SONORA_TEST_FFMPEG)) { throw "Fixture encoder not found" }
           & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_playback.py -k test_lossy_priming_and_padding -v
           if ($LASTEXITCODE -ne 0) { throw "Portable PCM trim check failed" }

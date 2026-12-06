@@ -20,6 +20,7 @@ REQUIRED = {"aiff", "apetag", "app", "audioconvert", "audioresample", "coreeleme
 PYTHON_DEV = {"site-packages", "test", "idlelib", "tkinter", "turtledemo", "ensurepip", "distutils", "venv", "pydoc_data"}
 COPY_IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "*.a", "*.lib", "*.h", "_test*.pyd",
                                      "_ctypes_test*.pyd", "_tkinter*.pyd", "xxlimited*.pyd")
+FFMPEG_DLL = re.compile(r"(?:avcodec|avformat|avfilter|avutil|avdevice|swresample|swscale|postproc)-\d+\.dll$", re.I)
 
 
 def copy_item(source, destination):
@@ -30,7 +31,7 @@ def copy_item(source, destination):
         shutil.copy2(source, destination)
 
 
-def package(prefix, out, repo):
+def package(prefix, out, repo, audio_ffmpeg=None):
     runtime = out / "runtime"
     if out.exists():
         raise FileExistsError(f"Choose a new staging directory: {out}")
@@ -97,6 +98,12 @@ def package(prefix, out, repo):
             if plugin.is_file():
                 install(plugin, Path("share/qt6/plugins") / group / name)
     lookup = {item.name.lower(): item for item in (prefix / "bin").iterdir() if item.suffix.lower() == ".dll"}
+    if audio_ffmpeg:
+        replacements = {item.name.lower(): item for item in (audio_ffmpeg / "bin").glob("*.dll")
+                        if FFMPEG_DLL.fullmatch(item.name)}
+        if not replacements or not {"libav"} <= available:
+            raise RuntimeError("The audio-only FFmpeg build and GStreamer libav plug-in are required.")
+        lookup = {name: source for name, source in lookup.items() if not FFMPEG_DLL.fullmatch(name)} | replacements
     linked = set()
     objdump = shutil.which("objdump")
     if not objdump:
@@ -109,15 +116,19 @@ def package(prefix, out, repo):
         imports = subprocess.check_output([objdump, "-p", str(binary)], text=True, encoding="utf-8", errors="replace")
         for dependency in re.findall(r"DLL Name: (\S+)", imports, re.IGNORECASE):
             source = lookup.get(dependency.lower())
+            if audio_ffmpeg and FFMPEG_DLL.fullmatch(dependency) and source is None:
+                raise RuntimeError(f"The audio-only build does not provide {dependency}, required by {binary.name}.")
             if source is not None:
                 destination = runtime / "bin" / source.name
                 if not destination.exists():
-                    install(source)
+                    install(source, Path("bin") / source.name)
 
     # MSYS2 records package names, corresponding build recipes and license notices.
     notices = prefix / "share" / "licenses"
     if notices.is_dir():
         copy_item(notices, out / "third-party-licenses")
+    if audio_ffmpeg:
+        copy_item(audio_ffmpeg / "share/sonora-ffmpeg", out / "third-party-licenses/sonora-ffmpeg")
     packages = subprocess.check_output(["pacman", "-Q"], text=True, encoding="utf-8")
     (out / "third-party-packages.txt").write_text(
         "MSYS2 packages in the build environment, including build-time tools.\n"
@@ -132,8 +143,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("prefix", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--audio-ffmpeg", type=Path)
     args = parser.parse_args()
-    package(args.prefix.resolve(), args.output.resolve(), Path(__file__).resolve().parents[1])
+    package(args.prefix.resolve(), args.output.resolve(), Path(__file__).resolve().parents[1],
+            args.audio_ffmpeg.resolve() if args.audio_ffmpeg else None)
 
 
 if __name__ == "__main__":
