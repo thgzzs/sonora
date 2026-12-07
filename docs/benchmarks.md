@@ -162,3 +162,18 @@ On the same Debian host with GStreamer 1.26.2, an eight-second 48 kHz PCM WAV wa
 | Unmute | 1,112–1,115 ms | 54–59 ms | 14–17 ms |
 
 The live-control regression checks audio samples while volume, mute and EQ change. The output-switch test verifies that a replacement stream receives the saved volume and mute before its first buffer. Separate checks verify 32-bit PCM at Flat EQ and continuity across a FLAC-to-WAV boundary between 10 ms blocks. Windows shared-mode WASAPI applies native gain at the output stream. The software benchmark does not measure an actual Windows audio device.
+
+## Desktop polish
+
+The same Debian host ran the before and after revisions with a clocked software sink, two source recordings copied to 300 local files, and 100,000 generated catalog rows. Each revision completed four track transitions in a 28-second playback sample. Exhaustive hardware checks and large real-library tests remain separate.
+
+| Metric | Before | After |
+| --- | ---: | ---: |
+| Search median / p95 | 0.42 / 0.66 ms | 0.41 / 0.74 ms |
+| Scroll redraw median / p95 | 10.10 / 15.39 ms | 8.06 / 11.16 ms |
+| Playback median RSS | 115.2 MiB | 115.0 MiB |
+| Playback process CPU time | 699 ms | 784 ms |
+| Longest observed playback stall | 57 ms | 55 ms |
+| Play/pause handler median across three 80-toggle runs | 0.21–0.24 ms | 0.13–0.15 ms |
+
+With the dock analyzer enabled, the paired playback sample used an additional 85 ms of process CPU over 28 seconds. The analyzer can be disabled in Audio settings. The one sample per revision estimates cost under this workload.

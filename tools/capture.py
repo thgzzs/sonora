@@ -6,6 +6,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from PySide6.QtCore import QPoint
+from PySide6.QtGui import QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -26,7 +28,13 @@ def until(test):
 
 def capture(window, destination):
     QTest.qWait(250)
-    if not window.grab().save(str(destination)):
+    frame = window.grab()
+    if window.equalizer_popup and window.equalizer_popup.isVisible():
+        popup = window.equalizer_popup
+        painter = QPainter(frame)
+        painter.drawPixmap(window.mapFromGlobal(popup.mapToGlobal(QPoint())), popup.grab())
+        painter.end()
+    if not frame.save(str(destination), "WEBP", 89):
         raise OSError(destination)
 
 
@@ -47,7 +55,7 @@ def main():
         window = Window(db, AudioEngine(sink))
         window.resize(1440, 900)
         window.show()
-        capture(window, destination / "sonora-first-launch.png")
+        capture(window, destination / "sonora-first-launch.webp")
         window.import_paths([str(args.fixtures.resolve())])
         until(lambda: window.scan_thread is None and len(db.tracks()) > 0)
         tracks = db.tracks(group=("album", ("After the Rain", "Iona Grey")), sort="album")
@@ -70,25 +78,34 @@ def main():
         window.seekbar.setValue(5650)
         window.notify("")
         window.render()
-        capture(window, destination / "sonora-library.png")
+        capture(window, destination / "sonora-library.webp")
         window.navigate("Track", window.current.id)
-        capture(window, destination / "sonora-track.png")
+        capture(window, destination / "sonora-track.webp")
         window.navigate("Playlist", playlist_key)
-        capture(window, destination / "sonora-playlist.png")
+        capture(window, destination / "sonora-playlist.webp")
         window.navigate("Album", ("After the Rain", "Iona Grey"))
         window.show_inspector("Queue")
-        capture(window, destination / "sonora-album-queue.png")
+        capture(window, destination / "sonora-album-queue.webp")
         window.resize(900, 650)
         window.navigate("Songs")
-        capture(window, destination / "sonora-compact.png")
+        capture(window, destination / "sonora-compact.webp")
         window.resize(480, 840)
         window.navigate("Albums")
-        capture(window, destination / "sonora-portrait.png")
+        capture(window, destination / "sonora-portrait.webp")
         window.resize(1680, 940)
-        window.settings.update(theme="Light", scale=115)
+        window.settings.update(theme="Light", scale=115, language="pt-BR")
         window.build()
         window.navigate("Home")
-        capture(window, destination / "sonora-light.png")
+        capture(window, destination / "sonora-light.webp")
+        window.toggle_repeat()
+        window.toggle_repeat()
+        window.toggle_focus()
+        capture(window, destination / "sonora-focus.webp")
+        window.toggle_equalizer()
+        preset = window.equalizer_popup.preset
+        preset.setCurrentIndex(preset.findData("Warm"))
+        capture(window, destination / "sonora-equalizer.webp")
+        window.equalizer_popup.close()
         window.close()
 
 

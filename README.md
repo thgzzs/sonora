@@ -4,9 +4,9 @@ Your music. Pure and simple.
 
 Sonora is a native desktop player for a local music collection. It uses Qt 6 for the interface, SQLite for its catalog, and GStreamer for audio. Sonora runs on Linux and has a portable Windows x64 build. Local playback requires no account or network connection. Geist and Geist Mono ship with the app.
 
-![Sonora library with the playback inspector](docs/sonora-library.png)
+![Sonora library with the playback inspector](docs/sonora-library.webp)
 
-[0.4.1 release notes](docs/release-0.4.1.md) · [Portrait layout](docs/sonora-portrait.png) · [Light theme](docs/sonora-light.png) · [Brand assets](docs/brand/README.md)
+[0.5.0 release notes](docs/release-0.5.0.md) · [Light theme](docs/sonora-light.webp) · [Focus mode](docs/sonora-focus.webp) · [Equalizer](docs/sonora-equalizer.webp) · [Brand assets](docs/brand/README.md)
 
 ## Run on Windows x64
 
@@ -17,7 +17,7 @@ Download the Windows x64 ZIP or the smaller 7z archive from the [latest release]
 Build the Debian package from a checkout with `./packaging/build-deb.sh`, then install it with:
 
 ```sh
-sudo apt install ./dist/sonora_0.4.1_all.deb
+sudo apt install ./dist/sonora_0.5.0_all.deb
 sonora
 ```
 
@@ -47,6 +47,7 @@ Use the system Python when creating the environment so it can see the distributi
 - **Settings** manages themes, density, accent, keyboard shortcuts, devices, ReplayGain, EQ, spectrum, balance, and preamp. The displayed source properties describe the indexed file. When available, sink caps describe what GStreamer negotiated at its sink input. They do not establish what the audio server or hardware delivers.
 - The floating transport has an output menu and a full-screen view. Click its track title to open the full song page, including local lyrics and file details. The compact transport groups additional controls in the overflow menu. Settings also opens a mini player. Playback session, position, queue, and the volume are restored on restart. Playback waits for the listener to press Play.
 - Drag the seek line to preview a time and release to seek. Hover or tab to the line to reveal its waveform. The **Equalizer** button to the left of **Audio output** opens ten vertical bands and presets. Volume and mute control Sonora's playback independently of the equalizer. The default volume shortcuts are Ctrl+Up and Ctrl+Down. The waveform can be disabled in Settings.
+- Press **Ctrl+Shift+F** for Focus mode with blurred album art behind the player, or press **F11** for full screen. The live spectrum behind the track title can be disabled under **Settings → Audio**.
 - Double-click a track or use its **Play** action to play it while preserving the upcoming queue. Use **Play all** to start a folder, album, or playlist in order.
 
 ## Test and build
@@ -58,6 +59,6 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -v
 ./packaging/build-deb.sh
 ```
 
-FFmpeg generates the integration test music and is optional at runtime. The screenshots were captured from the Qt application with generated recordings and artwork. Those recordings are absent from shipping builds. [First launch](docs/sonora-first-launch.png) · [Song and lyrics](docs/sonora-track.png) · [Playlist](docs/sonora-playlist.png) · [Album and queue](docs/sonora-album-queue.png) · [Compact view](docs/sonora-compact.png)
+FFmpeg generates the integration test music and is optional at runtime. The screenshots were captured from the Qt application with generated recordings and artwork. Those recordings are absent from shipping builds. [First launch](docs/sonora-first-launch.webp) · [Song and lyrics](docs/sonora-track.webp) · [Playlist](docs/sonora-playlist.webp) · [Album and queue](docs/sonora-album-queue.webp) · [Compact view](docs/sonora-compact.webp) · [Portrait layout](docs/sonora-portrait.webp)
 
 See [architecture](docs/architecture.md), [benchmarks](docs/benchmarks.md), [remaining work](docs/limitations.md), and [contributing](CONTRIBUTING.md). Sonora is licensed under [GPL-3.0-or-later](LICENSE).

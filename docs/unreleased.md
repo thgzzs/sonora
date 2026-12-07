@@ -2,6 +2,9 @@
 
 ## Desktop interface
 
+- The transport is translucent. Repeat has distinct off, queue, and one-track states, with an accented outline for both active states. Play and pause use a lit gradient. A live, muted spectrum sits behind the track title and can be turned off in Audio settings.
+- Focus and full-screen views fill the background with a cached, blurred album cover. **Ctrl+Shift+F** opens or exits Focus. The equalizer has shaded slider handles with a visible zero line. Menus and library tables have rounded, theme-aware edges and more labels are available in Brazilian Portuguese.
+
 - Settings fill the player window with Appearance, Audio, Desktop and Shortcuts tabs. Appearance previews theme, accent and scale before applying. English and Brazilian Portuguese can be selected without restarting. The sidebar wordmark uses the same bundled Geist Semibold as the exported Sonora lockup.
 - Dark, light and OLED restore the original lavender defaults. Custom accents still tint neutral surfaces across the waveform, navigation, settings, fallback artwork and running app icon. The window has rounded corners in restored frameless mode. Library and Settings animations fade current content and respect reduced-motion settings.
 - The desktop transport shows previous, play/pause, next, shuffle and repeat, followed by the timeline, track information and volume/output controls. Narrow windows wrap those groups into two rows. Settings forms wrap and the equalizer reflows at larger text sizes. Play and pause update transport state without rebuilding track or inspector widgets.

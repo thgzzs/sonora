@@ -16,7 +16,7 @@ level mpg123 ogg opus opusparse playback replaygain spectrum taglib typefindfunc
 vorbis wavpack wavparse wasapi wasapi2
 """.split()
 REQUIRED = {"aiff", "apetag", "app", "asf", "audiobuffersplit", "audioconvert", "audioresample", "coreelements", "flac", "level", "playback",
-            "typefindfunctions", "volume", "wasapi2", "wavpack"}
+            "spectrum", "typefindfunctions", "volume", "wasapi2", "wavpack"}
 PYTHON_DEV = {"site-packages", "test", "idlelib", "tkinter", "turtledemo", "ensurepip", "distutils", "venv", "pydoc_data"}
 COPY_IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "*.a", "*.lib", "*.h", "_test*.pyd",
                                      "_ctypes_test*.pyd", "_tkinter*.pyd", "xxlimited*.pyd")

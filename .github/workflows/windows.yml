@@ -160,7 +160,7 @@ jobs:
           $env:GST_PLUGIN_SCANNER_1_0 = "$base\runtime\libexec\gstreamer-1.0\gst-plugin-scanner.exe"
           $env:GST_REGISTRY_1_0 = Join-Path $env:RUNNER_TEMP 'sonora-audio-only-registry.bin'
           $env:SONORA_SMOKE_REPORT = Join-Path $env:RUNNER_TEMP 'sonora-smoke.txt'
-          & "$base\runtime\bin\python.exe" -c 'import ctypes, gi, mutagen, PySide6.QtWidgets, sys; from pathlib import Path; from sonora.playback import AudioEngine, Gst, GstAudio; assert ctypes.WinDLL(str(Path(sys.executable).with_name("sonora-smtc.dll"))).sonora_taskbar_update; engine = AudioEngine(); assert AudioEngine.supports("flacdec"); assert isinstance(Gst.ElementFactory.make("wasapi2sink"), GstAudio.StreamVolume); engine.close()'
+          & "$base\runtime\bin\python.exe" -c 'import ctypes, gi, mutagen, PySide6.QtWidgets, sys; from pathlib import Path; from sonora.playback import AudioEngine, Gst, GstAudio; assert ctypes.WinDLL(str(Path(sys.executable).with_name("sonora-smtc.dll"))).sonora_taskbar_update; engine = AudioEngine(); assert AudioEngine.supports("flacdec") and AudioEngine.supports("spectrum"); assert isinstance(Gst.ElementFactory.make("wasapi2sink"), GstAudio.StreamVolume); engine.close()'
           if ($LASTEXITCODE -ne 0) { throw "Portable dependency check failed" }
           & "$base\runtime\bin\python.exe" packaging/windows-codecs.py dist/reference-audio.json
           if ($LASTEXITCODE -ne 0) { throw "Portable audio decoder registry differs from the reference" }
