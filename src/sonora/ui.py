@@ -148,14 +148,14 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QPushButton#round:pressed {{ background:{play_shadow}; border-color:{surface_edge}; }}
     QPushButton#round:disabled {{ background:{c['raised']}; }}
     QLineEdit, QComboBox, QSpinBox, QPlainTextEdit {{ background:{c['raised']}; border:1px solid {surface_edge}; border-radius:9px; padding:7px 10px; selection-background-color:{c['accent']}; selection-color:{c['on_accent']}; }}
-    QComboBox {{ padding-right:25px; }}
+    QComboBox {{ padding-right:25px; combobox-popup:0; }}
     QComboBox::drop-down {{ width:24px; border:0; }}
     QComboBox::down-arrow, QSpinBox::up-arrow, QSpinBox::down-arrow {{ width:0; height:0; }}
     QSpinBox {{ padding-right:22px; }}
     QSpinBox::up-button, QSpinBox::down-button {{ subcontrol-origin:border; width:20px; border:0; }}
     QSpinBox::up-button {{ subcontrol-position:top right; }}
     QSpinBox::down-button {{ subcontrol-position:bottom right; }}
-    QComboBoxPrivateContainer {{ background:transparent; border:0; }}
+    QFrame#choiceShell {{ background:transparent; border:0; }}
     QListView#choicePopup, QMenu {{ background:{c['panel']}; border:1px solid {c['line']}; border-radius:11px; padding:5px; color:{c['text']}; outline:0; }}
     QMenu::item {{ padding:7px 23px 7px 13px; border-radius:7px; }}
     QMenu::item:selected {{ background:{c['hover']}; color:{c['text']}; }}
@@ -592,6 +592,9 @@ class ChoiceBox(QComboBox):
         self.setView(view)
         self.setItemDelegate(ChoiceDelegate(view))
         popup = view.window()
+        popup.setObjectName("choiceShell")
+        popup.setFrameShape(QFrame.Shape.NoFrame)
+        popup.layout().setContentsMargins(0, 0, 0, 0)
         popup.setWindowFlag(Qt.WindowType.FramelessWindowHint)
         popup.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
 
