@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 from . import playback
 from .brand import app_icon, brand_pixmap
 from .i18n import apply_popup_language, translate
-from .library import OFFLINE, PAGE, RULES, Catalog, clock, parse_search, read_playlist, scan
+from .library import OFFLINE, PAGE, RULES, Catalog, clock, parse_search, path_range, read_playlist, scan
 from .loudness import analyze, fallback_gain
 from .lyrics import load_lyrics
 from .playback import AudioEngine, PlayQueue
@@ -834,9 +834,10 @@ class Window(QMainWindow):
         self.update_feature_button()
         self.feature_play.setEnabled(not track.missing)
         row.addWidget(self.feature_play)
-        enqueue = self.control("Play next", "queue", lambda: self.enqueue([track.id]))
+        enqueue = self.control("Play next", "next", lambda: self.enqueue([track.id], True))
         enqueue.setEnabled(not track.missing)
         row.addWidget(enqueue)
+        row.addWidget(self.control("Playback queue", "queue", lambda: self.show_inspector("Queue")))
         favorite = self.control("Remove from favorites" if track.favorite else "Add to favorites", "heart",
                                 lambda: self.toggle_favorite(track.id), active=bool(track.favorite))
         chosen(favorite, bool(track.favorite))
@@ -953,8 +954,7 @@ class Window(QMainWindow):
             selected = [track]
         ids = [item.id for item in selected]
         menu = PlayerMenu(self)
-        if track.missing and not track.cue_path:
-            menu.addAction(self.text("Review replacement…"), lambda: self.review_replacement(track))
+        self.recovery_actions(menu, track)
         menu.addAction(self.text("Play"), lambda: self.play_table_track(reader, model, index.row()))
         menu.addAction(self.text("Track details"), lambda: self.navigate("Track", track.id))
         menu.addAction(self.text("Rate track…"), lambda: self.rate_track(track))
@@ -1387,6 +1387,16 @@ class Window(QMainWindow):
         listing.move_selected.connect(lambda delta: self.move_queue([start + row for row in listing.selection_rows()], delta))
         listing.remove_selected.connect(lambda: self.remove_queue([start + row for row in listing.selection_rows()]))
         listing.undo.connect(self.undo_queue)
+        listing.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+
+        def context_menu(point):
+            item = listing.itemAt(point)
+            if item and (track := lookup.get(keys[listing.row(item)])) and track.missing:
+                menu = PlayerMenu(self)
+                self.recovery_actions(menu, track)
+                menu.exec(listing.viewport().mapToGlobal(point))
+
+        listing.customContextMenuRequested.connect(context_menu)
         if not keys:
             hint = label(self.text("Drag tracks here or add them from a track menu."), "muted")
             hint.setWordWrap(True)
@@ -1450,6 +1460,7 @@ class Window(QMainWindow):
 
     def play_collection(self, ids, offset=0):
         if ids and 0 <= offset < len(ids):
+            self.queue_undo = None
             self.queue.start(ids, offset)
             self.open_track(ids[offset])
 
@@ -2108,6 +2119,24 @@ class Window(QMainWindow):
         if self.pending_imports and not self.closing:
             self.start_scan()
 
+    def recovery_actions(self, menu, track):
+        if not track.missing:
+            return
+        source = track.cue_path or track.path
+        menu.addAction(self.text("Retry availability"), lambda: self.import_paths([source]))
+        roots = (Path(path) for (path,) in self.db.query("SELECT path FROM roots"))
+        root = max((item for item in roots if Path(source).is_relative_to(item)),
+                   key=lambda item: len(item.parts), default=None)
+        if root is not None:
+            def locate():
+                replacement = QFileDialog.getExistingDirectory(self, self.text("Choose the replacement music folder"))
+                if replacement:
+                    self.review_folder_relink(root, replacement)
+
+            menu.addAction(self.text("Locate folder…"), locate)
+        if not track.cue_path:
+            menu.addAction(self.text("Review replacement…"), lambda: self.review_replacement(track))
+
     def review_replacement(self, track):
         target, _ = QFileDialog.getOpenFileName(self, "Choose the replacement audio file")
         if not target:
@@ -2149,12 +2178,11 @@ class Window(QMainWindow):
         self.run_library_job(lambda stopped, _: self.db.prepare_relink(track.id, target, playback, stopped),
                              "Checking the replacement file…", review)
 
-    def run_maintenance(self, operation, *args):
+    def run_maintenance(self, operation):
         action, status = {
             "duplicates": (self.db.find_duplicates, "Checking files for exact duplicates…"),
             "artwork": (self.db.prune_artwork, "Pruning unused artwork…"),
             "files": (self.db.verify_files, "Checking music locations…"),
-            "remap": (lambda stopped: self.db.remap_root(*args, stopped), "Relinking music files…"),
         }[operation]
         def finish(result):
             if operation == "duplicates":
@@ -2163,18 +2191,61 @@ class Window(QMainWindow):
             elif operation == "files":
                 self.navigate("Missing")
                 self.notify(f"Updated availability for {result:,} files.")
-            elif operation == "remap":
-                changed, skipped, canceled = result
-                self.render()
-                self.reload_current()
-                self.prepare_following()
-                self.notify(f"{changed:,} files relinked  ·  {skipped:,} need review"
-                            + ("  ·  canceled" if canceled else ""))
             else:
                 count, total = result
                 self.notify(f"Removed {count:,} unused covers  ·  {total / 1048576:.1f} MiB freed.")
 
         self.run_library_job(lambda stopped, _: action(stopped), status, finish)
+
+    def review_folder_relink(self, original, replacement):
+        def review(preview):
+            if preview is None:
+                self.notify(self.text("Relinking canceled."))
+                return
+            dialog = QDialog(self)
+            dialog.setWindowTitle(self.text("Review folder relink"))
+            dialog.resize(630, 380)
+            layout = stack(dialog, margins=16, spacing=9)
+            for caption, path in (("Original folder", preview.original), ("Replacement folder", preview.replacement)):
+                line = label(f"{self.text(caption)}\n{path}", "strong")
+                line.setWordWrap(True)
+                line.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                layout.addWidget(line)
+            for caption, count in (
+                ("Ready to relink", len(preview.matches)),
+                ("Files missing in the replacement folder", preview.missing),
+                ("Conflicting or unverified matches", preview.review),
+            ):
+                layout.addWidget(label(f"{self.text(caption)}  ·  {count:,}"))
+            if preview.matches:
+                examples = QListWidget()
+                for match in preview.matches[:10]:
+                    item = QListWidgetItem(Path(match.original).name)
+                    item.setToolTip(f"{match.original}\n→ {match.target}")
+                    examples.addItem(item)
+                layout.addWidget(examples, 1)
+            actions = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+            actions.rejected.connect(dialog.reject)
+            apply = actions.addButton(self.text("Apply relink"), QDialogButtonBox.ButtonRole.AcceptRole)
+            apply.setEnabled(bool(preview.matches))
+            actions.accepted.connect(dialog.accept)
+            layout.addWidget(actions)
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                self.run_library_job(lambda stopped, _: self.db.apply_root_relink(preview, stopped),
+                                     self.text("Relinking music files…"), finish)
+
+        def finish(result):
+            changed, skipped, canceled = result
+            if canceled:
+                self.notify(self.text("Relinking canceled."))
+                return
+            self.render()
+            self.reload_current()
+            self.prepare_following()
+            self.notify(f"{changed:,} {self.text('files relinked')}  ·  {skipped:,} {self.text('left for review')}")
+
+        self.run_library_job(lambda stopped, _: self.db.prepare_root_relink(original, replacement, stopped),
+                             self.text("Checking replacement folder…"), review)
 
     def run_library_job(self, action, status, finish):
         if self.maintenance or self.scan_thread:
@@ -2206,7 +2277,16 @@ class Window(QMainWindow):
         layout = stack(dialog, margins=16, spacing=12)
         layout.addWidget(label(self.text("Music locations"), "section"))
         entries = QListWidget()
-        entries.addItems([path for (path,) in self.db.query("SELECT path FROM roots ORDER BY path")])
+        for (path,) in self.db.query("SELECT path FROM roots ORDER BY path"):
+            location = path_range(Path(path))
+            available = self.db.query("SELECT 1 FROM tracks WHERE path>? AND path<? AND missing=0 LIMIT 1", location)
+            offline = not available and self.db.query(
+                "SELECT 1 FROM tracks WHERE path>? AND path<? AND missing=? LIMIT 1", (*location, OFFLINE))
+            title = f"{path} · {self.text('Location unavailable')}" if offline else path
+            item = QListWidgetItem(title)
+            item.setData(Qt.ItemDataRole.UserRole, path)
+            item.setToolTip(path)
+            entries.addItem(item)
         layout.addWidget(entries, 1)
         tools = QWidget()
         row = stack(tools, horizontal=True, spacing=8)
@@ -2215,7 +2295,7 @@ class Window(QMainWindow):
         def unwatch():
             item = entries.currentItem()
             if item:
-                self.db.write("DELETE FROM roots WHERE path=?", (item.text(),))
+                self.db.write("DELETE FROM roots WHERE path=?", (item.data(Qt.ItemDataRole.UserRole),))
                 entries.takeItem(entries.currentRow())
 
         row.addWidget(button(self.text("Stop watching selected"), unwatch))
@@ -2224,12 +2304,13 @@ class Window(QMainWindow):
             item = entries.currentItem()
             if not item:
                 return
-            directory = QFileDialog.getExistingDirectory(dialog, "Choose the replacement music folder")
+            directory = QFileDialog.getExistingDirectory(dialog, self.text("Choose the replacement music folder"))
             if directory:
+                original = item.data(Qt.ItemDataRole.UserRole)
                 dialog.accept()
-                self.run_maintenance("remap", item.text(), directory)
+                self.review_folder_relink(original, directory)
 
-        row.addWidget(button(self.text("Relink selected…"), relink))
+        row.addWidget(button(self.text("Relink folder…"), relink))
         row.addWidget(button(self.text("Missing files"), lambda: (dialog.accept(), self.navigate("Missing"))))
         row.addWidget(button(self.text("Verify files"), lambda: (dialog.accept(), self.run_maintenance("files"))))
         layout.addWidget(tools)

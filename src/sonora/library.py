@@ -74,6 +74,30 @@ class RelinkPreview:
     matched_hash: bool
 
 
+@dataclass(frozen=True, slots=True)
+class FolderRelinkMatch:
+    key: int
+    original: str
+    size: int
+    mtime: int
+    digest: str
+    target: str
+    identity: str
+    target_mtime: int
+    source: str
+    cue: str
+
+
+@dataclass(frozen=True, slots=True)
+class FolderRelinkPreview:
+    original: Path
+    replacement: Path
+    matches: tuple[FolderRelinkMatch, ...]
+    checks: tuple[tuple[Path, tuple[int, ...]], ...]
+    missing: int
+    review: int
+
+
 def clock(milliseconds):
     seconds = max(0, int(milliseconds)) // 1000
     minutes, seconds = divmod(seconds, 60)
@@ -584,64 +608,117 @@ class Catalog:
                 FROM tracks ORDER BY id""")
             return update_availability(db, rows, status, stopped)
 
-    def remap_root(self, original, replacement, stopped):
-        """Move catalog links in small commits. Previously saved batches survive cancellation."""
+    def prepare_root_relink(self, original, replacement, stopped):
         original, replacement = Path(original), Path(replacement).resolve(strict=True)
         if (not replacement.is_dir() or original == replacement or original in replacement.parents
                 or replacement in original.parents):
             raise ValueError("Choose a different folder outside the original location.")
-        changed = skipped = 0
+        low, high = path_range(original)
+        missing = review = 0
+        matches = []
+        checks = {}
+        sheets = {}
+        hashes = {}
+        resolved_names = set()
         with closing(self.connect()) as db:
-            low, high = path_range(original)
             after = low
-            sheets = {}
             while not stopped():
                 rows = db.execute("""SELECT id,path,size,mtime,content_hash,source_path,cue_path,number,segment_start
                     FROM tracks WHERE path>? AND path<? ORDER BY path LIMIT 128""", (after, high)).fetchall()
                 if not rows:
                     break
-                updates = []
                 for key, name, size, mtime, digest, source, cue, number, start in rows:
                     if stopped():
-                        break
+                        return None
                     after = name
                     try:
                         target = replacement / Path(source or name).relative_to(original)
                         cue_target = replacement / Path(cue).relative_to(original) if cue else None
+                        if not target.resolve().is_relative_to(replacement):
+                            raise ValueError()
                         info = target.stat()
                         if not stat_mode.S_ISREG(info.st_mode) or info.st_size != size:
                             raise ValueError()
-                        verified = file_digest(target, info, stopped) == digest if digest else info.st_mtime_ns == mtime
-                        identity = file_key(info)
+                        snapshot = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                        if target in checks and checks[target] != snapshot:
+                            raise ValueError()
+                        if digest and target not in hashes:
+                            hashes[target] = file_digest(target, info, stopped)
+                            if fingerprint(target) != snapshot:
+                                raise ValueError()
+                        verified = hashes.get(target) == digest if digest else info.st_mtime_ns == mtime
                         new_name = str(target)
+                        identity = file_key(info)
+                        cue_snapshot = None
                         if cue_target:
+                            if not cue_target.resolve().is_relative_to(replacement):
+                                raise ValueError()
+                            cue_snapshot = fingerprint(cue_target)
+                            if cue_target in checks and checks[cue_target] != cue_snapshot:
+                                raise ValueError()
                             if cue_target not in sheets:
                                 sheets[cue_target] = {row.number: row for row in read_cue(cue_target).tracks}
                             segment = sheets[cue_target].get(number)
                             if segment is None or segment.source != target.resolve() or segment.start != start:
                                 raise ValueError()
+                            if fingerprint(cue_target) != cue_snapshot:
+                                raise ValueError()
                             new_name = f"{cue_target}#sonora-track={number:02d}"
-                            identity = file_key(cue_target.stat())
-                        if not verified or db.execute("SELECT 1 FROM tracks WHERE path=?", (new_name,)).fetchone():
+                            identity = f"{cue_snapshot[0]:x}:{cue_snapshot[1]:x}" if cue_snapshot[1] else ""
+                        if (not verified or new_name in resolved_names or
+                                db.execute("SELECT 1 FROM tracks WHERE path=?", (new_name,)).fetchone()):
                             raise ValueError()
+                    except FileNotFoundError:
+                        missing += 1
                     except (OSError, ValueError):
-                        skipped += 1
+                        review += 1
                     else:
-                        updates.append((new_name, identity, info.st_mtime_ns, str(target) if cue else "",
-                                        str(cue_target) if cue_target else "", key, name))
-                with db:
-                    for update in updates:
-                        changed += db.execute("""UPDATE OR IGNORE tracks
-                            SET path=?,file_key=?,mtime=?,source_path=?,cue_path=?,missing=0
-                            WHERE id=? AND path=?""", update).rowcount
-            if changed or not stopped() and db.execute(
-                    "SELECT 1 FROM tracks WHERE path>=? AND path<? LIMIT 1", path_range(replacement)).fetchone():
-                with db:
-                    db.execute("INSERT OR IGNORE INTO roots(path) VALUES(?)", (str(replacement),))
-                    if not stopped() and not db.execute(
-                            "SELECT 1 FROM tracks WHERE path>=? AND path<? LIMIT 1", (low, high)).fetchone():
-                        db.execute("DELETE FROM roots WHERE path=?", (str(original),))
-        return changed, skipped, stopped()
+                        matches.append(FolderRelinkMatch(key, name, size, mtime, digest, new_name, identity,
+                                                        info.st_mtime_ns, str(target) if cue else "",
+                                                        str(cue_target) if cue_target else ""))
+                        resolved_names.add(new_name)
+                        checks[target] = snapshot
+                        if cue_snapshot is not None:
+                            checks[cue_target] = cue_snapshot
+        return None if stopped() else FolderRelinkPreview(
+            original, replacement, tuple(matches), tuple(checks.items()), missing, review)
+
+    def apply_root_relink(self, preview, stopped):
+        skipped = preview.missing + preview.review
+        if not preview.matches:
+            return 0, skipped, stopped()
+        for target, snapshot in preview.checks:
+            if stopped():
+                return 0, skipped, True
+            try:
+                valid = fingerprint(target) == snapshot
+            except OSError:
+                valid = False
+            if not valid:
+                raise ValueError("A replacement file changed after preview. Review the folder again.")
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            for match in preview.matches:
+                if stopped():
+                    db.rollback()
+                    return 0, skipped, True
+                changed = db.execute("""UPDATE OR IGNORE tracks SET path=?,file_key=?,mtime=?,source_path=?,cue_path=?,missing=0
+                    WHERE id=? AND path=? AND size=? AND mtime=? AND content_hash=?""",
+                    (match.target, match.identity, match.target_mtime, match.source, match.cue,
+                     match.key, match.original, match.size, match.mtime, match.digest)).rowcount
+                if changed != 1:
+                    raise ValueError("The library changed after preview. Review the folder again.")
+            db.execute("INSERT OR IGNORE INTO roots(path) VALUES(?)", (str(preview.replacement),))
+            if not db.execute("SELECT 1 FROM tracks WHERE path>? AND path<? LIMIT 1", path_range(preview.original)).fetchone():
+                db.execute("DELETE FROM roots WHERE path=?", (str(preview.original),))
+            if stopped():
+                db.rollback()
+                return 0, skipped, True
+        return len(preview.matches), skipped, False
+
+    def remap_root(self, original, replacement, stopped):
+        preview = self.prepare_root_relink(original, replacement, stopped)
+        return self.apply_root_relink(preview, stopped) if preview else (0, 0, True)
 
     def prepare_relink(self, key, replacement, gst, stopped):
         track = self.track(key)

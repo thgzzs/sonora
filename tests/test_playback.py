@@ -360,6 +360,30 @@ class PlaybackTests(unittest.TestCase):
             self.assertEqual([track.id for track, _ in db.listening_history()], [second.id])
             self.assertEqual([row[1] for row in db.playlist_items(folder)], [second.id, first.id, second.id])
 
+    def test_folder_relink_reports_unmatched_entries_and_rolls_back_conflicts(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            original, target = root / "Old", root / "Replacement"
+            original.mkdir()
+            for index in range(4):
+                shutil.copy2(self.file, original / f"{index}.flac")
+            shutil.copytree(original, target)
+            db = Catalog(root / "data")
+            index = lambda paths: scan(db, paths, playback, lambda *_: None, lambda: False)
+            index([str(original), str(target / "0.flac")])
+            db.write("INSERT INTO roots VALUES (?)", (str(original),))
+            (target / "3.flac").unlink()
+            shutil.rmtree(original)
+            ids = [track.id for track in db.tracks() if Path(track.path).parent == original]
+            preview = db.prepare_root_relink(original, target, lambda: False)
+            self.assertEqual((len(preview.matches), preview.missing, preview.review), (2, 1, 1))
+            stale = preview.matches[-1]
+            db.write("UPDATE tracks SET mtime=mtime+1 WHERE id=?", (stale.key,))
+            with self.assertRaisesRegex(ValueError, "library changed after preview"):
+                db.apply_root_relink(preview, lambda: False)
+            self.assertTrue(all(Path(db.track(key).path).parent == original for key in ids))
+            self.assertEqual(db.query("SELECT path FROM roots"), [(str(original),)])
+
     def test_offline_watch_folder_and_manual_remap(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -392,7 +416,20 @@ class PlaybackTests(unittest.TestCase):
             shutil.rmtree(original)
             run()
             self.assertEqual(db.remap_root(original, target, lambda: True), (0, 0, True))
-            self.assertEqual(db.remap_root(original, target, lambda: False), (1, 0, False))
+            preview = db.prepare_root_relink(original, target, lambda: False)
+            self.assertEqual((len(preview.matches), preview.missing, preview.review), (1, 0, 0))
+            self.assertEqual(db.track(track.id).path, str(source))
+            self.assertEqual(db.apply_root_relink(preview, lambda: True), (0, 0, True))
+            candidate = target / source.name
+            stamp = candidate.stat().st_mtime_ns
+            os.utime(candidate, ns=(stamp, stamp + 1_000_000_000))
+            with self.assertRaisesRegex(ValueError, "changed after preview"):
+                db.apply_root_relink(preview, lambda: False)
+            self.assertEqual(db.track(track.id).path, str(source))
+            os.utime(candidate, ns=(stamp, stamp))
+            preview = db.prepare_root_relink(original, target, lambda: False)
+            self.assertEqual(db.apply_root_relink(preview, lambda: False), (1, 0, False))
+            self.assertEqual(db.remap_root(original, target, lambda: False), (0, 0, False))
             restored = db.track(track.id)
             self.assertEqual(Path(restored.path), target / source.name)
             self.assertEqual((restored.rating, restored.plays, restored.artwork), (4, 1, "stored-cover"))

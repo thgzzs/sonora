@@ -122,3 +122,19 @@ The paired audit used the same Debian development host, Qt offscreen and GStream
 The candidate started more slowly in both sampled pairs, while steady redraw timing and memory stayed close. The single playback sample does not establish a general CPU improvement. Reproduce with the same `tools/benchmark.py` and `tools/library_benchmark.py` commands above, six fixtures, and `--play-seconds 45`.
 
 For Windows package comparisons, the previous portable payload was 293.5 MiB extracted, 116.4 MiB ZIP, and 73.0 MiB solid 7z. The Windows job records the same numbers for the audio-only build and compares the available FFmpeg audio decoder factories to the full MSYS2 reference. File fixtures also test playback through the staged `Sonora.exe`, including audio from a video-containing MP4. The resulting codec and archive measurements are available in the [Windows workflow](https://github.com/thgzzs/sonora/actions/workflows/windows.yml) logs and size report.
+
+## Seek line, queue and folder preview
+
+On the same Debian host, compare the previous draft (`7ce20f7`) with the seek, shutdown, queue, and relink revision. Use the existing `tools/benchmark.py` for seven startup runs and `tools/library_benchmark.py` with a FLAC carrying an embedded PNG cover, a second Opus recording, `--files 300`, and `--play-seconds 30`. The library workload uses 100,000 synthetic rows for search and scrolling, 300 copies for scanning, and a clocked software sink for playback.
+
+| Measurement | Previous draft | This revision |
+| --- | ---: | ---: |
+| Startup to first paint, median | 207.6 ms | 228.4 ms |
+| Initial desktop RSS, median | 84.0 MiB | 84.2 MiB |
+| Warm library search p95 | 0.49 ms | 0.49 ms |
+| Viewport redraw p95 | 11.48 ms | 11.12 ms |
+| Import / rescan | 0.524 s / 5 ms | 0.531 s / 5 ms |
+| Playback RSS, median | 114.6 MiB | 114.6 MiB |
+| Track changes in 30 seconds | 5 | 5 |
+
+Startup was slower in this seven-run pair. The other measurements were close. The benchmark separates search, scrolling, and scanning from sustained playback. It does not establish Windows endpoint behavior or how a representative real collection performs with all actions running together.
