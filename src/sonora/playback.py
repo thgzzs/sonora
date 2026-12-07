@@ -289,6 +289,7 @@ class AudioEngine:
         if "spectrum" in filters:
             filters["spectrum"].set_property("bands", spectrum_bands if spectrum_bands in (16, 32, 64) else 32)
             filters["spectrum"].set_property("interval", 100_000_000)
+            filters["spectrum"].set_property("threshold", -80)
         splitter = Gst.ElementFactory.make("audiobuffersplit")
         if splitter:
             Gst.util_set_object_arg(splitter, "output-buffer-duration", "1/100")

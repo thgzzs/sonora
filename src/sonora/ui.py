@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QAbstractTableModel, QEvent, QEasingCurve, QMimeData, QModelIndex, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QBrush, QColor, QDrag, QFont, QFontDatabase, QGuiApplication, QIcon, QImageReader, QKeySequence, QLinearGradient, QPalette, QRadialGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRegion
-from PySide6.QtWidgets import QAbstractItemView, QApplication, QComboBox, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QListWidget, QMenu, QPushButton, QSizePolicy, QSlider, QSpinBox, QStyle, QStyleOptionButton, QStyleOptionComboBox, QStyleOptionSpinBox, QStylePainter, QTableView, QToolTip, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractItemView, QApplication, QComboBox, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QListView, QListWidget, QMenu, QPushButton, QSizePolicy, QSlider, QSpinBox, QStyle, QStyledItemDelegate, QStyleOptionButton, QStyleOptionComboBox, QStyleOptionSpinBox, QStyleOptionViewItem, QStylePainter, QTableView, QToolTip, QVBoxLayout, QWidget
 
 from .library import PAGE, clock
 
@@ -103,7 +103,9 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     soft_line = blend(c["bg"], c["line"], .68).name()
     surface_edge = blend(c["line"], c["text"], .11).name()
     control_top = blend(c["raised"], c["accent"], .045).name()
-    play_highlight = blend(c['accent'], '#000000' if c['on_accent'] == '#ffffff' else '#ffffff', .15).name()
+    play_highlight = blend(c["accent"], c["on_accent"], .11).name()
+    play_shadow = blend(c["accent"], c["bg"], .18).name()
+    active_control = blend(c["raised"], c["accent"], .16).name()
     close_hover = '#f8cbd5' if _luminance(c['bg']) > .5 else '#602940'
     sheet = f"""
     QWidget {{ color:{c['text']}; font-family:'Geist','Inter','Segoe UI','DejaVu Sans'; font-size:13px; }}
@@ -139,9 +141,11 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QPushButton#flat:hover, QPushButton#nav:hover, QPushButton#tab:hover, QPushButton#icon:hover, QPushButton#album:hover {{ background:{c['hover']}; color:{c['text']}; }}
     QPushButton#flat:focus, QPushButton#nav:focus, QPushButton#tab:focus, QPushButton#icon:focus, QPushButton#album:focus {{ border-color:{c['accent']}; }}
     QPushButton#icon {{ padding:0; }}
+    QPushButton#icon[transportToggle="true"][chosen="true"] {{ background:{active_control}; border-color:{c['accent']}; }}
     QPushButton#icon[windowClose="true"]:hover {{ background:{close_hover}; }}
-    QPushButton#round {{ background:qlineargradient(x1:0,y1:0,x2:.75,y2:1,stop:0 {play_highlight},stop:1 {c['accent']}); border:1px solid {surface_edge}; padding:0; border-radius:20px; }}
-    QPushButton#round:hover, QPushButton#round:focus {{ border-color:{c['text']}; }}
+    QPushButton#round {{ background:qradialgradient(cx:.32,cy:.15,radius:.91,fx:.32,fy:.15,stop:0 {play_highlight},stop:.49 {c['accent']},stop:1 {play_shadow}); border:2px solid {blend(c['accent'], c['rim'], .45).name()}; border-bottom-color:{blend(c['accent'], c['line'], .65).name()}; padding:0; border-radius:20px; }}
+    QPushButton#round:hover, QPushButton#round:focus {{ border-color:{c['accent']}; border-top-color:{c['rim']}; outline:0; }}
+    QPushButton#round:pressed {{ background:{play_shadow}; border-color:{surface_edge}; }}
     QPushButton#round:disabled {{ background:{c['raised']}; }}
     QLineEdit, QComboBox, QSpinBox, QPlainTextEdit {{ background:{c['raised']}; border:1px solid {surface_edge}; border-radius:9px; padding:7px 10px; selection-background-color:{c['accent']}; selection-color:{c['on_accent']}; }}
     QComboBox {{ padding-right:25px; }}
@@ -151,7 +155,8 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QSpinBox::up-button, QSpinBox::down-button {{ subcontrol-origin:border; width:20px; border:0; }}
     QSpinBox::up-button {{ subcontrol-position:top right; }}
     QSpinBox::down-button {{ subcontrol-position:bottom right; }}
-    QComboBox QAbstractItemView, QMenu {{ background:{c['panel']}; border:1px solid {c['line']}; border-radius:11px; padding:5px; selection-background-color:{c['hover']}; color:{c['text']}; }}
+    QComboBoxPrivateContainer {{ background:transparent; border:0; }}
+    QListView#choicePopup, QMenu {{ background:{c['panel']}; border:1px solid {c['line']}; border-radius:11px; padding:5px; color:{c['text']}; outline:0; }}
     QMenu::item {{ padding:7px 23px 7px 13px; border-radius:7px; }}
     QMenu::item:selected {{ background:{c['hover']}; color:{c['text']}; }}
     QMenu::item:disabled {{ color:{c['dim']}; }}
@@ -183,9 +188,6 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QSlider::groove:horizontal {{ height:4px; border-radius:2px; background:{c['line']}; }}
     QSlider::sub-page:horizontal {{ background:{c['accent']}; border-radius:2px; }}
     QSlider::handle:horizontal {{ background:{c['accent']}; width:9px; border-radius:4px; margin:-3px 0; }}
-    QSlider#equalizerBand::groove:vertical {{ width:4px; border-radius:2px; background:{c['line']}; }}
-    QSlider#equalizerBand::handle:vertical {{ background:{c['accent']}; height:10px; margin:0 -6px; border-radius:5px; }}
-    QSlider#equalizerBand::handle:vertical:hover {{ background:{c['text']}; }}
     QSlider:focus {{ border:1px solid {c['accent']}; border-radius:4px; }}
     QSlider:disabled::handle {{ background:{c['line']}; }}
     QToolTip {{ background:{c['panel']}; color:{c['text']}; border:1px solid {c['line']}; padding:5px; }}
@@ -206,6 +208,24 @@ class Canvas(QWidget):
         super().__init__()
         self.colors = colors
         self.radius = 0
+        self.backdrop_key = None
+        self.backdrop = QPixmap()
+
+    def set_backdrop(self, path):
+        if path == self.backdrop_key:
+            return
+        self.backdrop_key = path
+        self.backdrop = QPixmap()
+        if path:
+            reader = QImageReader(str(path))
+            size = reader.size()
+            if size.isValid():
+                reader.setScaledSize(size.scaled(QSize(28, 28), Qt.AspectRatioMode.KeepAspectRatio))
+                source = reader.read()
+                if not source.isNull():
+                    self.backdrop = QPixmap.fromImage(source.scaled(
+                        QSize(340, 340), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        self.update()
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -217,6 +237,16 @@ class Canvas(QWidget):
             painter.setClipPath(shape)
         base = QColor(self.colors["bg"])
         painter.fillRect(bounds, base)
+        if not self.backdrop.isNull() and bounds.width() and bounds.height():
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            photo = QRectF(self.backdrop.rect())
+            scale = max(bounds.width() / photo.width(), bounds.height() / photo.height())
+            crop = QRectF(0, 0, bounds.width() / scale, bounds.height() / scale)
+            crop.moveCenter(photo.center())
+            painter.drawPixmap(QRectF(bounds), self.backdrop, crop)
+            base.setAlpha(181 if _luminance(base) > .5 else 184)
+            painter.fillRect(bounds, base)
+            return
         if self.colors["bg"] == "#000000":
             return
         radius = max(bounds.width() * .68, 1)
@@ -258,13 +288,14 @@ class PageFade:
 class GlassPanel(QFrame):
     """Artwork-tinted depth and a soft highlight on custom desktop surfaces."""
 
-    def __init__(self, colors, *, radius=17, bright=False, vertical=False, floating=False):
+    def __init__(self, colors, *, radius=17, bright=False, vertical=False, floating=False, opacity=255):
         super().__init__()
         self.colors = colors
         self.radius = radius
         self.bright = bright
         self.vertical = vertical
         self.floating = floating
+        self.opacity = opacity
         self.tint = QColor(colors["tint"])
         self.target_tint = self.tint
         self.tint_motion = None
@@ -310,9 +341,11 @@ class GlassPanel(QFrame):
         base = self.colors["panel"]
         end = box.bottomLeft() if self.vertical else box.bottomRight()
         surface = QLinearGradient(box.topLeft(), end)
-        surface.setColorAt(0, blend(base, self.tint, .28 if self.bright else .17))
-        surface.setColorAt(.54, blend(base, self.tint, .11))
-        surface.setColorAt(1, blend(base, self.colors["bg"], .38))
+        for position, shade in ((0, blend(base, self.tint, .28 if self.bright else .17)),
+                                (.54, blend(base, self.tint, .11)),
+                                (1, blend(base, self.colors["bg"], .38))):
+            shade.setAlpha(self.opacity)
+            surface.setColorAt(position, shade)
         painter.fillPath(edge, surface)
         if self.colors["bg"] != "#000000":
             center = QPointF(box.left() + box.width() * .25, box.top() - box.height() * .06)
@@ -381,6 +414,12 @@ LINES = {
 
 
 def icon(name, color, size=20):
+    return _icon(name, QColor(color).rgba(), size)
+
+
+@lru_cache(maxsize=256)
+def _icon(name, rgba, size):
+    color = QColor.fromRgba(rgba)
     pixmap = QPixmap(size * 2, size * 2)
     pixmap.fill(Qt.GlobalColor.transparent)
     p = QPainter(pixmap)
@@ -388,8 +427,10 @@ def icon(name, color, size=20):
     p.scale(size / 12, size / 12)
     pen = QPen(QColor(color), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
     p.setPen(pen)
-    for line in LINES.get(name, ()):
+    for line in LINES.get("repeat" if name == "repeat-one" else name, ()):
         p.drawPolyline(QPolygonF([QPointF(*point) for point in line]))
+    if name == "repeat-one":
+        p.drawPolyline(QPolygonF([QPointF(10, 10), QPointF(12.5, 8.5), QPointF(12.5, 15.5)]))
     if name in ("play", "prev", "next"):
         vertices = {"play": [(8,5),(19,12),(8,19)], "prev": [(17,6),(7,12),(17,18)], "next": [(7,6),(17,12),(7,18)]}
         p.setBrush(QColor(color))
@@ -518,7 +559,42 @@ def paint_chevron(painter, center, color, direction=1):
                                    QPointF(x + 3.8, y - 1.9 * direction))))
 
 
+class ChoiceDelegate(QStyledItemDelegate):
+    def paint(self, painter, option, index):
+        item = QStyleOptionViewItem(option)
+        item.rect = option.rect.adjusted(3, 1, -3, -1)
+        highlight = item.state & (QStyle.StateFlag.State_Selected | QStyle.StateFlag.State_MouseOver)
+        if highlight:
+            colors = item.palette
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(blend(colors.color(QPalette.ColorRole.Base), colors.color(QPalette.ColorRole.Highlight), .18))
+            painter.drawRoundedRect(QRectF(item.rect), 6, 6)
+            painter.restore()
+        item.rect.adjust(5, 0, -5, 0)
+        item.state &= ~(QStyle.StateFlag.State_Selected | QStyle.StateFlag.State_MouseOver | QStyle.StateFlag.State_HasFocus)
+        super().paint(painter, item, index)
+
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        size.setHeight(max(size.height() + 7, 23))
+        size.setWidth(size.width() + 16)
+        return size
+
+
 class ChoiceBox(QComboBox):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        view = QListView()
+        view.setObjectName("choicePopup")
+        view.setMouseTracking(True)
+        self.setView(view)
+        self.setItemDelegate(ChoiceDelegate(view))
+        popup = view.window()
+        popup.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+        popup.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+
     def paintEvent(self, event):
         super().paintEvent(event)
         option = QStyleOptionComboBox()
@@ -1029,18 +1105,42 @@ class TransportSlider(QSlider):
 
 
 class Spectrum(QWidget):
-    def __init__(self, accent, base):
+    def __init__(self, accent, base, *, mirrored=False):
         super().__init__()
         self.accent = QColor(accent)
         self.base = QColor(base)
+        self.mirrored = mirrored
         self.levels = ()
 
     def update_levels(self, values):
+        if values == self.levels:
+            return
         self.levels = values
-        self.update()
+        if self.isVisible():
+            self.update()
 
     def paintEvent(self, event):
+        if self.mirrored and not self.levels:
+            return
         painter = QPainter(self)
+        if self.mirrored:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            x_center, y_center = self.width() / 2, self.height() / 2
+            count = min(16, len(self.levels))
+            step = x_center / count
+            for index in range(count):
+                start, end = index * len(self.levels) // count, (index + 1) * len(self.levels) // count
+                peak = max(self.levels[start:end])
+                height = max(0, min(1, (72 + float(peak)) / 64)) * (y_center * .84)
+                if height <= 1:
+                    continue
+                color = QColor(self.accent)
+                color.setAlpha(round(47 * (1 - .66 * index / count)))
+                painter.setPen(QPen(color, max(1.0, min(3, step * .43)), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                offset = (index + .5) * step
+                for x in (x_center - offset, x_center + offset):
+                    painter.drawLine(QPointF(x, y_center - height), QPointF(x, y_center + height))
+            return
         painter.setPen(self.base)
         painter.drawLine(0, self.height() - 1, self.width(), self.height() - 1)
         painter.setPen(Qt.PenStyle.NoPen)
@@ -1261,6 +1361,12 @@ class TrackModel(QAbstractTableModel):
 
 
 class TrackTable(QTableView):
+    def fit_rows(self):
+        self.ensurePolished()
+        heading = self.horizontalHeader().sizeHint().height()
+        self.setFixedHeight(heading + 2 * self.frameWidth()
+                            + self.verticalHeader().defaultSectionSize() * self.model().rowCount())
+
     def startDrag(self, supported_actions):
         rows = sorted(index.row() for index in self.selectionModel().selectedRows())
         ids = [track.id for row in rows if (track := self.model().track_at(row))]
@@ -1273,6 +1379,9 @@ class TrackTable(QTableView):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(self.rect()), 10, 10)
+        self.setMask(QRegion(clip.toFillPolygon().toPolygon()))
         width = self.viewport().width()
         for column, hidden in ((3, self.model().album_view or width < 630), (2, width < 340)):
             if self.isColumnHidden(column) != hidden:

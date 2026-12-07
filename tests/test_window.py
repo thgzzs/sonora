@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
-from PySide6.QtGui import QEnterEvent, QFocusEvent, QFont, QFontInfo
+from PySide6.QtGui import QEnterEvent, QFocusEvent, QFont, QFontInfo, QImage
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLabel, QPushButton, QSystemTrayIcon
 
@@ -137,6 +137,7 @@ class WindowTests(unittest.TestCase):
         slider.setValue(10_000)
         slider.set_peaks((.3, .9, .5, .7) * 15)
         self.assertEqual(slider.waveform_alpha, 0)
+
         track = slider.track()
         bounds = slider.waveform_shape(track).boundingRect()
         self.assertGreater(bounds.bottom(), track.center().y() + 10)
@@ -170,6 +171,56 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(slider.value(), slider.position_at(190))
         QTest.keyClick(slider, Qt.Key.Key_Right)
         self.assertEqual(slider.value(), slider.position_at(190) + 5_000)
+
+    def test_focus_shortcut_repeat_states_and_live_spectrum(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "tone.wav"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=947:duration=4",
+                            str(source)], check=True)
+            db = Catalog(root / "data")
+            scan(db, [str(source)], playback, lambda *_: None, lambda: False)
+            track = db.tracks(limit=1)[0]
+            image = QImage(50, 50, QImage.Format.Format_RGB32)
+            image.fill(Qt.GlobalColor.darkCyan)
+            cover = root / "cover.png"
+            self.assertTrue(image.save(str(cover)))
+            db.write("UPDATE tracks SET custom_artwork=? WHERE id=?", (db.cache_artwork(cover), track.id))
+            db.configure("preferences", {"language": "pt-BR", "reduce_motion": True})
+            sink = Gst.ElementFactory.make("fakesink")
+            sink.set_property("sync", True)
+            window = Window(db, AudioEngine(sink))
+            try:
+                window.show()
+                window.activateWindow()
+                window.play_track(track.id)
+                self.qt.processEvents()
+                self.assertEqual(window.repeat_button.toolTip(), "Repetição desativada")
+                window.toggle_repeat()
+                queue_icon = window.repeat_button.icon().pixmap(18).toImage()
+                self.assertTrue(window.repeat_button.property("chosen"))
+                window.toggle_repeat()
+                self.assertEqual(window.repeat_button.toolTip(), "Repetir faixa")
+                self.assertTrue(window.repeat_button.property("chosen"))
+                self.assertNotEqual(window.repeat_button.icon().pixmap(18).toImage(), queue_icon)
+                QTest.keyClick(window, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+                self.wait_for(lambda: window.mode == "Focus")
+                self.assertFalse(window.canvas.backdrop.isNull())
+                cached = window.canvas.backdrop.cacheKey()
+                window.resize(660, 500)
+                self.qt.processEvents()
+                self.assertEqual(window.canvas.backdrop.cacheKey(), cached)
+                if window.engine.supports("spectrum"):
+                    self.wait_for(lambda: window.transport_spectrum.levels
+                                  and max(window.transport_spectrum.levels) > -60)
+                    self.assertFalse(window.transport_spectrum.grab().isNull())
+                    window.toggle_play()
+                    self.assertFalse(window.transport_spectrum.levels)
+                QTest.keyClick(window, Qt.Key.Key_Escape)
+                self.wait_for(lambda: window.mode == "")
+                self.assertTrue(window.canvas.backdrop.isNull())
+            finally:
+                self.close_window(window)
 
     def test_pinned_library_targets_and_companion_inspector(self):
         Gst.init(None)
@@ -456,7 +507,14 @@ class WindowTests(unittest.TestCase):
                 self.assertFalse(window.player_view.isVisible())
                 self.assertEqual([settings.tabs.tabText(i) for i in range(settings.tabs.count())],
                                  ["Appearance", "Audio", "Desktop", "Shortcuts"])
-                settings.theme.setCurrentIndex(settings.theme.findData("Light"))
+                settings.theme.showPopup()
+                options = settings.theme.view()
+                self.qt.processEvents()
+                self.assertTrue(options.isVisible())
+                self.assertTrue(options.window().testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground))
+                light = options.model().index(settings.theme.findData("Light"), 0)
+                QTest.mouseClick(options.viewport(), Qt.MouseButton.LeftButton, pos=options.visualRect(light).center())
+                self.assertEqual(settings.theme.currentData(), "Light")
                 settings.choose_accent("#c2633d")
                 self.assertEqual(settings.surfaces[0].tint.name(), "#c2633d")
                 self.assertNotEqual(window.colors()["tint"], "#c2633d")

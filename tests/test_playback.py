@@ -449,13 +449,19 @@ class PlaybackTests(unittest.TestCase):
         engine, _ = self.make_engine()
         if not engine.supports("spectrum"):
             self.skipTest("GStreamer spectrum plug-in is unavailable")
+        recording = self.root / "spectrum.wav"
+        rate = 48_000
+        with wave.open(str(recording), "wb") as output:
+            output.setparams((1, 2, rate, 0, "NONE", ""))
+            pcm = (round(15_000 * math.sin(2 * math.pi * 3_100 * frame / rate)) for frame in range(rate // 3))
+            output.writeframes(struct.pack("<16000h", *pcm))
         engine.configure_dsp(spectrum=True)
-        self.assertTrue(engine.load(self.file))
+        self.assertTrue(engine.load(recording))
         events = self.until(engine, lambda events: ("ended", None) in events)
         magnitudes = [message for event, message in events if event == "spectrum"]
         self.assertTrue(magnitudes)
         self.assertTrue(all(len(bands) == 32 for bands in magnitudes))
-        self.assertTrue(any(max(bands) > -80 for bands in magnitudes))
+        self.assertTrue(any(max(bands) > -35 and min(bands) == -80 for bands in magnitudes))
 
     def test_index_incremental_missing_file_and_recovery(self):
         with tempfile.TemporaryDirectory() as temp:

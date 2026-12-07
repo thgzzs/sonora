@@ -167,7 +167,7 @@ class Window(QMainWindow):
         self.install_shortcuts()
         self.configure_tray()
         try:
-            self.engine.configure_dsp(**self.dsp)
+            self.engine.configure_dsp(**self.output_dsp(self.dsp, self.settings.get("transport_spectrum", True)))
             self.engine.configure_buffer(self.settings.get("buffer_ms", 0))
             device = self.settings.get("device", "")
             if device and not self.engine.sink and not self.engine.choose_device(device):
@@ -232,7 +232,7 @@ class Window(QMainWindow):
         self.setWindowIcon(app_icon(self.colors()))
         self.setPalette(widget_palette(self.colors()))
         self.setStyleSheet(stylesheet(self.colors(), self.settings.get("density", "Cozy"), self.settings.get("scale", 100)))
-        main = Canvas(self.colors())
+        main = self.canvas = Canvas(self.colors())
         main.setObjectName("main")
         shell = stack(main, margins=(8, 8, 8, 8), spacing=5)
         self.display_stack = QStackedWidget()
@@ -293,7 +293,7 @@ class Window(QMainWindow):
         self.search = QLineEdit()
         self.search.setPlaceholderText(self.text("Search your music"))
         self.search.setAccessibleName(self.text("Search your music"))
-        self.search.setToolTip('Try artist:"Miles Davis", codec:FLAC, year:1959, or rating:4+')
+        self.search.setToolTip(self.text('Try artist:"Miles Davis", codec:FLAC, year:1959, or rating:4+'))
         self.search.setClearButtonEnabled(True)
         self.search.setMinimumWidth(65)
         self.search.setMaximumWidth(self.ui_size(470))
@@ -731,7 +731,7 @@ class Window(QMainWindow):
             self.album_cards(layout, results[:count])
             self.pager(layout, len(results) > count)
         else:
-            layout.addWidget(label("No albums in your library.", "muted"))
+            layout.addWidget(label(self.text("No albums in your library."), "muted"))
         layout.addStretch(1)
 
     def toggle_album_view(self):
@@ -754,7 +754,7 @@ class Window(QMainWindow):
             layout.addWidget(listing)
             self.pager(layout, len(records) > PAGE)
         else:
-            layout.addWidget(label(f"No {view.lower()} in your library.", "muted"))
+            layout.addWidget(label(self.text("Nothing to show in this collection."), "muted"))
         layout.addStretch()
 
     def pager(self, layout, more):
@@ -768,7 +768,7 @@ class Window(QMainWindow):
         after.setEnabled(more)
         line.addWidget(prev)
         line.addStretch()
-        line.addWidget(label(f"Page {self.group_page + 1}", "muted"))
+        line.addWidget(label(self.text("Page {page}").format(page=self.group_page + 1), "muted"))
         line.addStretch()
         line.addWidget(after)
         layout.addWidget(footer)
@@ -886,7 +886,7 @@ class Window(QMainWindow):
         inside.addWidget(picture, 0, Qt.AlignmentFlag.AlignHCenter)
         artists = list(dict.fromkeys((track.artist, track.credit) for track in tracks if track.artist))[:4]
         if artists:
-            inside.addWidget(label("FEATURED ARTISTS", "caption"))
+            inside.addWidget(label(self.text("FEATURED ARTISTS"), "caption"))
             for identity, credit in artists:
                 inside.addWidget(button(credit, lambda _checked=False, identity=identity: self.navigate("Group", ("artist", identity)),
                                         style="nav", picture="artist", color=self.colors()["dim"]))
@@ -967,7 +967,7 @@ class Window(QMainWindow):
                 listing.itemActivated.connect(lambda item: self.seek_track_detail(track, item.data(Qt.ItemDataRole.UserRole)))
             layout.addWidget(listing)
         else:
-            layout.addWidget(label("No local lyrics for this track.", "muted"))
+            layout.addWidget(label(self.text("No local lyrics for this track."), "muted"))
 
         self.heading(layout, "File details", "Rate track", lambda: self.rate_track(track))
         details = [(name, value) for name, value in (
@@ -1012,22 +1012,22 @@ class Window(QMainWindow):
         model = TrackModel(reader, self.art, self.colors(), limit=limit, active=self.queue.current,
                            translate=self.text, album_view=album_view)
         if not model.rowCount():
-            hint = label("No matching tracks." if self.selection[0] == "Search" else "No tracks to show.", "muted")
+            hint = label(self.text("No matching tracks." if self.selection[0] == "Search" else "No tracks to show."), "muted")
             layout.addWidget(hint)
             if limit is None:
                 layout.addStretch()
             return
         widget = table(model, self.settings.get("density") == "Compact")
         model.setParent(widget)
+        layout.addWidget(widget, 0 if limit else 1)
         if limit:
-            widget.setFixedHeight(34 + widget.verticalHeader().defaultSectionSize() * model.rowCount())
+            widget.fit_rows()
             widget.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         else:
             self.active_table = widget
         widget.activated.connect(lambda index: self.play_table_track(model, index.row()))
         widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         widget.customContextMenuRequested.connect(lambda point: self.track_menu(widget, model, point))
-        layout.addWidget(widget, 0 if limit else 1)
 
     def play_table_track(self, model, row):
         track = model.track_at(row)
@@ -1061,7 +1061,8 @@ class Window(QMainWindow):
         menu.addAction(self.text("Play next"), lambda: self.enqueue(ids, True))
         menu.addAction(self.text("Add to queue"), lambda: self.enqueue(ids))
         menu.addSeparator()
-        menu.addAction("Remove favorite" if track.favorite else "Add to favorites", lambda: self.toggle_favorite(track.id))
+        menu.addAction(self.text("Remove favorite" if track.favorite else "Add to favorites"),
+                       lambda: self.toggle_favorite(track.id))
         playlists = menu.addMenu(self.text("Add to playlist"))
         for pid, name in self.db.query("SELECT id,name FROM playlists WHERE rules IS NULL ORDER BY name COLLATE NOCASE"):
             playlists.addAction(name, lambda pid=pid: self.add_to_playlist(pid, ids))
@@ -1081,10 +1082,10 @@ class Window(QMainWindow):
         size = 75
         events = self.db.listening_history(self.group_page * size, size + 1)
         if not events:
-            layout.addWidget(label("Played tracks will appear here.", "muted"))
+            layout.addWidget(label(self.text("Played tracks will appear here."), "muted"))
         else:
             listing = QListWidget()
-            listing.setAccessibleName("Listening events, newest first")
+            listing.setAccessibleName(self.text("Listening events, newest first"))
             for track, occurred in events[:size]:
                 timestamp = datetime.fromtimestamp(occurred / 1_000_000_000).strftime("%Y-%m-%d  %H:%M")
                 item = QListWidgetItem(f"{track.title}  ·  {track.credit}  ·  {timestamp}")
@@ -1097,7 +1098,7 @@ class Window(QMainWindow):
         layout.addStretch()
 
     def rate_track(self, track):
-        value, accepted = QInputDialog.getInt(self, "Rate track", "Rating (0 clears it)", track.rating, 0, 5)
+        value, accepted = QInputDialog.getInt(self, self.text("Rate track"), self.text("Rating (0 clears it)"), track.rating, 0, 5)
         if accepted:
             self.db.rate(track.id, value)
             self.reload_current()
@@ -1105,7 +1106,7 @@ class Window(QMainWindow):
             self.render()
 
     def choose_cover(self, table, key):
-        filename, _ = QFileDialog.getOpenFileName(self, "Choose artwork", "", "Images (*.jpg *.jpeg *.png *.webp *.bmp)")
+        filename, _ = QFileDialog.getOpenFileName(self, self.text("Choose artwork"), "", self.text("Images (*.jpg *.jpeg *.png *.webp *.bmp)"))
         if filename:
             try:
                 reader = QImageReader(filename)
@@ -1125,7 +1126,7 @@ class Window(QMainWindow):
 
     def filter_playlist(self, key):
         filters = getattr(self, "playlist_filters", {})
-        value, accepted = QInputDialog.getText(self, "Search this playlist", "Title, artist, or search filters",
+        value, accepted = QInputDialog.getText(self, self.text("Search this playlist"), self.text("Title, artist, or search filters"),
                                                text=filters.get(key, ""))
         if accepted:
             filters[key] = value.strip()
@@ -1134,7 +1135,7 @@ class Window(QMainWindow):
             self.render()
 
     def transport(self):
-        frame = GlassPanel(self.colors(), radius=19, bright=True, floating=True)
+        frame = GlassPanel(self.colors(), radius=19, bright=True, floating=True, opacity=204)
         self.transport_panel = frame
         row = QGridLayout(frame)
         row.setContentsMargins(14, 7, 14, 11)
@@ -1149,6 +1150,8 @@ class Window(QMainWindow):
         self.next_button = self.control("Next track", "next", self.next, size=27)
         self.shuffle_button = self.control("Shuffle", "shuffle", self.toggle_shuffle, size=27)
         self.repeat_button = self.control("Repeat", "repeat", self.toggle_repeat, size=27)
+        for toggle in (self.shuffle_button, self.repeat_button):
+            toggle.setProperty("transportToggle", True)
         for entry in (self.previous_button, self.play_button, self.next_button, self.shuffle_button, self.repeat_button):
             playback_buttons.addWidget(entry, 0, Qt.AlignmentFlag.AlignVCenter)
         self.player_controls = playback_row
@@ -1178,8 +1181,8 @@ class Window(QMainWindow):
         identity_row = stack(identity, horizontal=True, spacing=8)
         self.track_icon = self.art.widget(size=min(55, self.ui_size(46)))
         identity_row.addWidget(self.track_icon)
-        titles = QWidget()
-        flow = stack(titles, spacing=1)
+        titles = self.transport_spectrum = Spectrum(self.colors()["tint"], self.colors()["line"], mirrored=True)
+        flow = stack(titles, margins=(3, 0, 3, 0), spacing=1)
         flow.addStretch()
         self.song_title = button("", self.open_current_details, style="trackLink")
         self.song_credit = label("", "muted")
@@ -1291,10 +1294,12 @@ class Window(QMainWindow):
         self.next_button.setEnabled(self.queue.peek(automatic=False) is not None)
         self.repeat_button.setEnabled(bool(track))
         self.shuffle_button.setIcon(icon("shuffle", accent if self.queue.shuffled else dim))
-        self.repeat_button.setIcon(icon("repeat", accent if self.queue.repeat else dim))
+        mark = "repeat-one" if self.queue.repeat == 2 else "repeat"
+        self.repeat_button.setIcon(icon(mark, accent if self.queue.repeat else dim))
         self.repeat_button.setToolTip(self.text(("Repeat off", "Repeat queue", "Repeat track")[self.queue.repeat]))
         self.repeat_button.setAccessibleName(self.repeat_button.toolTip())
         self.update_volume_display()
+        self.update_spectrum(self.levels if self.is_playing else ())
         chosen(self.shuffle_button, self.queue.shuffled)
         chosen(self.repeat_button, self.queue.repeat > 0)
         self.format_button.setText(track.codec if track and track.codec else self.text("Audio"))
@@ -1440,7 +1445,7 @@ class Window(QMainWindow):
             self.output_label = label(self.engine.signal_format() or self.text("Output format unavailable"), "mono")
             self.output_label.setWordWrap(True)
             inside.addWidget(self.output_label)
-            if "spectrum" in self.engine.filters:
+            if self.dsp["spectrum"] and "spectrum" in self.engine.filters:
                 self.spectrum = Spectrum(self.colors()["accent"], self.colors()["line"])
                 self.spectrum.setAccessibleName(self.text("Spectrum analyzer"))
                 self.spectrum.setFixedHeight(56)
@@ -1554,7 +1559,7 @@ class Window(QMainWindow):
     def lyrics_panel(self):
         self.inspect_layout.addWidget(label(self.text("Lyrics"), "section"))
         if not self.lyrics:
-            hint = label("Lyrics appear here when a track has embedded lyrics, or a matching .lrc or .txt file.", "muted")
+            hint = label(self.text("Lyrics appear here when a track has embedded lyrics, or a matching .lrc or .txt file."), "muted")
             hint.setWordWrap(True)
             self.inspect_layout.addWidget(hint)
             self.inspect_layout.addStretch()
@@ -1704,9 +1709,7 @@ class Window(QMainWindow):
                     self.refresh_mode()
                     self.save_state()
             elif event == "spectrum":
-                self.levels = message if self.is_playing else ()
-                if self.spectrum:
-                    self.spectrum.update_levels(self.levels)
+                self.update_spectrum(message if self.is_playing else ())
             elif event == "error":
                 self.is_playing = False
                 self.engine.stop()
@@ -1860,8 +1863,8 @@ class Window(QMainWindow):
             return
         self.is_playing = not self.is_playing
         self.engine.set_playing(self.is_playing)
-        if not self.is_playing and self.spectrum:
-            self.spectrum.update_levels(())
+        if not self.is_playing:
+            self.update_spectrum(())
         self.update_play_state()
         self.sync_windows_media(force=True)
         if self.mpris:
@@ -2032,22 +2035,31 @@ class Window(QMainWindow):
     def update_volume_display(self):
         silent = self.muted or self.volume == 0
         self.volume_bar.set_muted(silent)
-        action = "Unmute" if silent else "Mute"
+        action = self.text("Unmute" if silent else "Mute")
         self.volume_button.setIcon(icon("mute" if silent else "volume", self.colors()["dim"]))
         self.volume_button.setAccessibleName(action)
         self.volume_button.setToolTip(action)
         level = f"{self.volume}%"
-        self.volume_bar.setToolTip(f"Muted · {level}" if self.muted else level)
+        self.volume_bar.setToolTip(f"{self.text('Muted')} · {level}" if self.muted else level)
         self.volume_readout.setMinimumWidth(self.volume_readout.fontMetrics().horizontalAdvance("100%") + 2)
         self.volume_readout.setText(level)
 
     def processing_summary(self):
         filters = {"rgvolume": "ReplayGain", "equalizer-10bands": "EQ", "volume": "Preamp", "audiopanorama": "Balance"}
-        processing = [filters[key] for key in self.engine.filters if key in filters
+        processing = [self.text(filters[key]) for key in self.engine.filters if key in filters
                       and (key != "equalizer-10bands" or any(self.dsp["bands"]))]
         if self.volume < 100 or self.muted:
-            processing.append("Muted" if self.muted or not self.volume else "App volume")
-        return " · ".join(processing) if processing else "GStreamer → system audio"
+            processing.append(self.text("Muted" if self.muted or not self.volume else "App volume"))
+        return " · ".join(processing) if processing else self.text("GStreamer → system audio")
+
+    def update_spectrum(self, levels):
+        self.levels = levels
+        self.transport_spectrum.update_levels(levels if self.settings.get("transport_spectrum", True) else ())
+        if getattr(self, "spectrum", None):
+            self.spectrum.update_levels(levels)
+
+    def output_dsp(self, dsp, transport_spectrum):
+        return dsp | {"spectrum": self.engine.supports("spectrum") and (dsp["spectrum"] or transport_spectrum)}
 
     def output_menu(self):
         menu = PlayerMenu(self)
@@ -2097,6 +2109,8 @@ class Window(QMainWindow):
         self.mode_container = None
         self.mode_art = None
         self.split.setVisible(not mode)
+        if not mode:
+            self.canvas.set_backdrop(None)
         if mode:
             self.mode_container = QWidget()
             self.mode_container.setObjectName("content")
@@ -2132,12 +2146,14 @@ class Window(QMainWindow):
         inside = self.mode_track.layout()
         self.empty(inside)
         track = self.current
+        artwork = track.artwork if track and self.mode != "Mini player" else ""
+        self.canvas.set_backdrop(self.art.directory / artwork if artwork else None)
         inside.addStretch()
         if self.mode != "Mini player":
             self.mode_art = self.art.widget(track.artwork if track else "", (track.album or track.title) if track else "",
                                             self.mode_cover_size())
             inside.addWidget(self.mode_art, 0, Qt.AlignmentFlag.AlignHCenter)
-        title = label(track.title if track else "Nothing playing", "heading")
+        title = label(track.title if track else self.text("Nothing playing"), "heading")
         title.setWordWrap(True)
         title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         inside.addWidget(title)
@@ -2151,31 +2167,36 @@ class Window(QMainWindow):
     def toggle_fullscreen(self):
         self.set_mode("" if self.mode == "Full screen" else "Full screen")
 
+    def toggle_focus(self):
+        self.set_mode("" if self.mode == "Focus" else "Focus")
+
     def import_menu(self):
         menu = PlayerMenu(self)
         menu.addAction(self.text("Play file…"), self.pick_play_file)
         menu.addAction(self.text("Add audio files…"), self.pick_files)
         menu.addAction(self.text("Add a music folder…"), self.pick_folder)
-        menu.addAction("Import playlist…", self.import_playlist)
+        menu.addAction(self.text("Import playlist…"), self.import_playlist)
         menu.addSeparator()
-        menu.addAction("Rescan music folders", self.rescan)
+        menu.addAction(self.text("Rescan music folders"), self.rescan)
         if self.scan_thread or self.maintenance:
             menu.addAction(self.text("Cancel library work"), self.cancel_library_work)
-        menu.addAction("Find exact duplicate files…", lambda: self.run_maintenance("duplicates"))
-        menu.addAction("Music locations and backup…", self.library_settings)
+        menu.addAction(self.text("Find exact duplicate files…"), lambda: self.run_maintenance("duplicates"))
+        menu.addAction(self.text("Music locations and backup…"), self.library_settings)
         menu.exec(self.cursor().pos())
 
     def pick_files(self):
         from .library import AUDIO
         extensions = " ".join("*" + extension for extension in sorted(AUDIO | {".cue"}))
-        paths, _ = QFileDialog.getOpenFileNames(self, "Add audio files", "", f"Audio files ({extensions});;All files (*)")
+        filters = self.text("Audio files ({extensions});;All files (*)").format(extensions=extensions)
+        paths, _ = QFileDialog.getOpenFileNames(self, self.text("Add audio files"), "", filters)
         if paths:
             self.import_paths(paths)
 
     def pick_play_file(self):
         from .library import AUDIO
         extensions = " ".join("*" + extension for extension in sorted(AUDIO))
-        path, _ = QFileDialog.getOpenFileName(self, self.text("Play file…"), "", f"Audio files ({extensions})")
+        filters = self.text("Audio files ({extensions})").format(extensions=extensions)
+        path, _ = QFileDialog.getOpenFileName(self, self.text("Play file…"), "", filters)
         if path:
             self.play_file(path)
 
@@ -2192,7 +2213,7 @@ class Window(QMainWindow):
         self.import_paths([str(file)], play_indexed_file)
 
     def pick_folder(self):
-        directory = QFileDialog.getExistingDirectory(self, "Add a music folder")
+        directory = QFileDialog.getExistingDirectory(self, self.text("Add a music folder"))
         if directory:
             self.add_root(directory)
 
@@ -2277,7 +2298,7 @@ class Window(QMainWindow):
             menu.addAction(self.text("Review replacement…"), lambda: self.review_replacement(track))
 
     def review_replacement(self, track):
-        target, _ = QFileDialog.getOpenFileName(self, "Choose the replacement audio file")
+        target, _ = QFileDialog.getOpenFileName(self, self.text("Choose the replacement audio file"))
         if not target:
             return
 
@@ -2464,7 +2485,7 @@ class Window(QMainWindow):
         dialog.exec()
 
     def backup(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Export Sonora backup", "sonora-library.zip", "Sonora backup (*.zip)")
+        path, _ = QFileDialog.getSaveFileName(self, self.text("Export Sonora backup"), "sonora-library.zip", self.text("Sonora backup (*.zip)"))
         if path:
             from zipfile import ZIP_DEFLATED, ZipFile
             import tempfile
@@ -2481,7 +2502,7 @@ class Window(QMainWindow):
                                 archive.write(item, "artwork/" + item.name)
                 self.notify(f"Backup saved to {path}")
             except (OSError, ValueError) as error:
-                QMessageBox.warning(self, "Backup failed", str(error))
+                QMessageBox.warning(self, self.text("Backup failed"), str(error))
 
     def restore_backup(self, parent):
         import shutil
@@ -2490,11 +2511,11 @@ class Window(QMainWindow):
         from contextlib import closing
         from zipfile import BadZipFile, ZipFile
         if self.scan_thread is not None or self.maintenance is not None:
-            QMessageBox.information(parent, "Music scan running", "Wait for the music scan to finish before restoring a backup.")
+            QMessageBox.information(parent, self.text("Music scan running"), self.text("Wait for the music scan to finish before restoring a backup."))
             return
-        path, _ = QFileDialog.getOpenFileName(parent, "Restore library backup", "", "Sonora backup (*.zip)")
+        path, _ = QFileDialog.getOpenFileName(parent, self.text("Restore library backup"), "", self.text("Sonora backup (*.zip)"))
         if not path or QMessageBox.question(
-            parent, "Restore library backup", "Replace the current library index, playlists and settings with this backup?"
+            parent, self.text("Restore library backup"), self.text("Replace the current library index, playlists and settings with this backup?")
         ) != QMessageBox.StandardButton.Yes:
             return
         try:
@@ -2516,7 +2537,7 @@ class Window(QMainWindow):
                         source.backup(current)
                 self.db.initialize()
         except (OSError, ValueError, KeyError, BadZipFile, sqlite3.Error) as error:
-            QMessageBox.warning(parent, "Restore failed", str(error))
+            QMessageBox.warning(parent, self.text("Restore failed"), str(error))
             return
         self.engine.stop()
         self.current = None
@@ -2534,7 +2555,7 @@ class Window(QMainWindow):
         self.inspect_visible = self.settings.get("inspector", True)
         self.sidebar_visible = self.settings.get("sidebar", True)
         self.art.cache.clear()
-        self.engine.configure_dsp(**self.dsp)
+        self.engine.configure_dsp(**self.output_dsp(self.dsp, self.settings.get("transport_spectrum", True)))
         self.engine.configure_buffer(self.settings.get("buffer_ms", 0))
         self.saved_preferences = dict(self.settings)
         self.configure_tray()
@@ -2556,12 +2577,12 @@ class Window(QMainWindow):
     def playlist_menu(self):
         menu = PlayerMenu(self)
         menu.addAction(self.text("New playlist…"), self.create_playlist)
-        menu.addAction("New smart playlist…", lambda: self.create_playlist(smart=True))
-        menu.addAction("Import playlist…", self.import_playlist)
+        menu.addAction(self.text("New smart playlist…"), lambda: self.create_playlist(smart=True))
+        menu.addAction(self.text("Import playlist…"), self.import_playlist)
         menu.exec(self.cursor().pos())
 
     def create_playlist(self, *, ids=(), smart=False):
-        name, accepted = QInputDialog.getText(self, "New playlist", "Name")
+        name, accepted = QInputDialog.getText(self, self.text("New playlist"), self.text("Name"))
         name = name.strip()
         if not accepted or not name:
             return
@@ -2575,9 +2596,9 @@ class Window(QMainWindow):
 
     def rule_dialog(self, initial):
         dialog = QDialog(self)
-        dialog.setWindowTitle("Smart playlist rules")
+        dialog.setWindowTitle(self.text("Smart playlist rules"))
         form = stack(dialog, margins=15, spacing=10)
-        form.addWidget(label("Include tracks that match every rule.", "muted"))
+        form.addWidget(label(self.text("Include tracks that match every rule."), "muted"))
         listing = QListWidget()
         conditions = [list(rule) for rule in initial]
 
@@ -2594,7 +2615,7 @@ class Window(QMainWindow):
         operator = ChoiceBox()
         operator.addItems(["contains", "=", ">=", "<="])
         value = QLineEdit()
-        value.setPlaceholderText("Value")
+        value.setPlaceholderText(self.text("Value"))
 
         def add_rule():
             field_name, expression, typed = field.currentText(), operator.currentText(), value.text().strip()
@@ -2604,7 +2625,7 @@ class Window(QMainWindow):
                 try:
                     day = datetime.strptime(typed, "%Y-%m-%d")
                 except ValueError:
-                    QMessageBox.information(dialog, "Date required", "Use YYYY-MM-DD with ≥ or ≤.")
+                    QMessageBox.information(dialog, self.text("Date required"), self.text("Use YYYY-MM-DD with ≥ or ≤."))
                     return
                 if expression not in (">=", "<="):
                     return
@@ -2613,7 +2634,7 @@ class Window(QMainWindow):
                 typed = int(day.timestamp() * 1_000_000_000) - (expression == "<=")
             elif field_name in ("rate", "plays", "favorite", "duration", "bitrate", "rating") and expression != "contains":
                 if not typed.isdecimal():
-                    QMessageBox.information(dialog, "Numeric value required", "Use a number. Duration is in milliseconds, sample rate in hertz, and date fields use Unix nanoseconds.")
+                    QMessageBox.information(dialog, self.text("Numeric value required"), self.text("Use a number. Duration is in milliseconds, sample rate in hertz, and date fields use Unix nanoseconds."))
                     return
                 typed = int(typed)
             conditions.append([field_name, expression, typed])
@@ -2644,7 +2665,7 @@ class Window(QMainWindow):
             self.render()
 
     def import_playlist(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Import playlist", "", "Playlists (*.m3u *.m3u8 *.pls)")
+        path, _ = QFileDialog.getOpenFileName(self, self.text("Import playlist"), "", "Playlists (*.m3u *.m3u8 *.pls)")
         if not path:
             return
         try:
@@ -2668,7 +2689,7 @@ class Window(QMainWindow):
         self.import_paths(files, finish)
 
     def export_playlist(self, key, name):
-        path, _ = QFileDialog.getSaveFileName(self, "Export playlist", name + ".m3u8", "M3U8 (*.m3u8);;M3U (*.m3u);;PLS (*.pls)")
+        path, _ = QFileDialog.getSaveFileName(self, self.text("Export playlist"), name + ".m3u8", "M3U8 (*.m3u8);;M3U (*.m3u);;PLS (*.pls)")
         if not path:
             return
         tracks = self.db.tracks(playlist=key, limit=-1)
@@ -2695,7 +2716,7 @@ class Window(QMainWindow):
         menu = PlayerMenu(self)
 
         def rename():
-            renamed, accepted = QInputDialog.getText(self, "Rename playlist", "Name", text=name)
+            renamed, accepted = QInputDialog.getText(self, self.text("Rename playlist"), self.text("Name"), text=name)
             if accepted and renamed.strip():
                 self.db.write("UPDATE playlists SET name=? WHERE id=?", (renamed.strip(), key))
                 self.render()
@@ -2708,7 +2729,8 @@ class Window(QMainWindow):
             self.navigate("Playlist", copy)
 
         def delete():
-            if QMessageBox.question(self, "Delete playlist", f"Delete “{name}”?") == QMessageBox.StandardButton.Yes:
+            question = self.text("Delete “{name}”?").format(name=name)
+            if QMessageBox.question(self, self.text("Delete playlist"), question) == QMessageBox.StandardButton.Yes:
                 self.db.write("DELETE FROM playlists WHERE id=?", (key,))
                 self.navigate("Home")
 
@@ -2719,24 +2741,24 @@ class Window(QMainWindow):
                 self.render()
 
         def set_folder():
-            name, accepted = QInputDialog.getText(self, "Playlist folder", "Folder name (blank moves to the top level)", text=folder)
+            name, accepted = QInputDialog.getText(self, self.text("Playlist folder"), self.text("Folder name (blank moves to the top level)"), text=folder)
             if accepted:
                 self.db.write("UPDATE playlists SET folder=? WHERE id=?", (name.strip(), key))
                 self.render()
 
-        menu.addAction("Rename…", rename)
-        menu.addAction("Move to folder…", set_folder)
-        menu.addAction("Choose playlist artwork…", lambda: self.choose_cover("playlists", key))
+        menu.addAction(self.text("Rename…"), rename)
+        menu.addAction(self.text("Move to folder…"), set_folder)
+        menu.addAction(self.text("Choose playlist artwork…"), lambda: self.choose_cover("playlists", key))
         if cover:
-            menu.addAction("Restore default artwork", lambda: self.apply_cover("playlists", key, ""))
+            menu.addAction(self.text("Restore default artwork"), lambda: self.apply_cover("playlists", key, ""))
         if rules:
-            menu.addAction("Edit smart rules…", edit_rules)
+            menu.addAction(self.text("Edit smart rules…"), edit_rules)
         else:
-            menu.addAction("Reorder or remove tracks…", lambda: self.edit_order(key, name))
-        menu.addAction("Duplicate", duplicate)
-        menu.addAction("Export…", lambda: self.export_playlist(key, name))
+            menu.addAction(self.text("Reorder or remove tracks…"), lambda: self.edit_order(key, name))
+        menu.addAction(self.text("Duplicate"), duplicate)
+        menu.addAction(self.text("Export…"), lambda: self.export_playlist(key, name))
         menu.addSeparator()
-        menu.addAction("Delete…", delete)
+        menu.addAction(self.text("Delete…"), delete)
         menu.exec(self.cursor().pos())
 
     def edit_order(self, key, name):
@@ -2744,7 +2766,7 @@ class Window(QMainWindow):
         dialog.resize(520, 475)
         dialog.setWindowTitle(f"Edit {name}")
         layout = stack(dialog, margins=15, spacing=10)
-        layout.addWidget(label("Drag tracks to reorder them.", "muted"))
+        layout.addWidget(label(self.text("Drag tracks to reorder them."), "muted"))
         listing = QListWidget()
         listing.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         listing.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
@@ -2829,7 +2851,7 @@ class Window(QMainWindow):
             self.notify("Edit the CUE sheet for logical track metadata, or select the source file to edit its tags.")
             return
         dialog = QDialog(self)
-        dialog.setWindowTitle("Edit audio file tags")
+        dialog.setWindowTitle(self.text("Edit audio file tags"))
         layout = stack(dialog, margins=15, spacing=10)
         desc = label(f"Edit tags for {len(tracks):,} selected tracks. Leave a field blank to keep it. "
                      "Separate artists and genres with semicolons.", "muted")
@@ -2842,7 +2864,7 @@ class Window(QMainWindow):
             if key in MULTIPLE and isinstance(value, str):
                 value = value.replace(" · ", "; ")
             editor = QLineEdit(str(value or ""))
-            editor.setPlaceholderText("Keep current values")
+            editor.setPlaceholderText(self.text("Keep current values"))
             entries[key] = editor
             form.addRow(name, editor)
         layout.addLayout(form)
@@ -2855,7 +2877,7 @@ class Window(QMainWindow):
             try:
                 edits = validate_tags({key: field.text() for key, field in entries.items()})
             except ValueError as exc:
-                QMessageBox.warning(dialog, "Check tag values", str(exc))
+                QMessageBox.warning(dialog, self.text("Check tag values"), str(exc))
                 return
             if not edits:
                 return
@@ -2938,11 +2960,11 @@ class Window(QMainWindow):
         layout.addWidget(label(f"{len(edits):,} files to update  ·  {len(errors):,} skipped", "strong"))
         detail = QPlainTextEdit()
         detail.setReadOnly(True)
-        detail.setAccessibleName("Before and after tag values")
+        detail.setAccessibleName(self.text("Before and after tag values"))
         layout.addWidget(detail, 1)
         page = NumberField()
-        page.setAccessibleName("Preview page")
-        page.setPrefix("Page ")
+        page.setAccessibleName(self.text("Preview page"))
+        page.setPrefix(self.text("Page "))
         page.setRange(1, max(1, (len(edits) + len(errors) + 49) // 50))
         page.setVisible(page.maximum() > 1)
         layout.addWidget(page)
@@ -3043,13 +3065,15 @@ class Window(QMainWindow):
         position = self.position
         previous_device = self.settings.get("device", self.engine.device) or ""
         device_changed = device != previous_device
-        dsp_changed = dsp != self.dsp
+        old_output = self.output_dsp(self.dsp, self.settings.get("transport_spectrum", True))
+        new_output = self.output_dsp(dsp, updates.get("transport_spectrum", True))
+        dsp_changed = new_output != old_output
         buffer_changed = updates["buffer_ms"] != self.settings.get("buffer_ms", 0)
         if device_changed and not self.engine.choose_device(device):
             return "The selected output device is unavailable."
         try:
             if dsp_changed:
-                self.engine.configure_dsp(**dsp)
+                self.engine.configure_dsp(**new_output)
             if buffer_changed:
                 self.engine.configure_buffer(updates["buffer_ms"])
         except RuntimeError as error:
@@ -3072,6 +3096,9 @@ class Window(QMainWindow):
         self.install_shortcuts()
         if (dsp_changed or device_changed or buffer_changed) and self.current:
             self.open_track(self.current.id, playing=self.is_playing, offset=position)
+        elif not appearance_changed:
+            self.update_spectrum(self.levels)
+            self.update_inspector()
         self.apply_window_flags()
         self.configure_tray()
         self.save_state()
@@ -3148,6 +3175,7 @@ class Window(QMainWindow):
             "Lower volume": (lambda: self.volume_bar.setValue(self.volume - 5), "Ctrl+Down"),
             "Show queue": (lambda: self.show_inspector("Queue"), "Ctrl+Q"),
             "Full screen": (self.toggle_fullscreen, "F11"),
+            "Focus view": (self.toggle_focus, "Ctrl+Shift+F"),
         }
 
     def install_shortcuts(self):

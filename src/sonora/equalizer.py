@@ -1,16 +1,84 @@
 """Floating ten-band equalizer anchored to the playback dock."""
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QSignalBlocker, Qt
-from PySide6.QtWidgets import QSlider, QWidget
+from PySide6.QtCore import QPoint, QPointF, QRectF, QSignalBlocker, Qt
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
+from PySide6.QtWidgets import QSizePolicy, QSlider, QStyle, QWidget
 
-from .ui import ChoiceBox, GlassPanel, label, stack
+from .ui import ChoiceBox, GlassPanel, blend, label, stack
 
 
 FREQUENCIES = ((29, "29"), (59, "59"), (119, "119"), (237, "237"), (474, "474"), (947, "947"),
                (1890, "1.9k"), (3770, "3.8k"), (7530, "7.5k"), (15000, "15k"))
 PRESETS = {"Flat": (0,) * 10, "Warm": (3, 3, 2, 1, 0, 0, -1, -1, -2, -2),
            "Vocal presence": (-2, -2, -1, 0, 1, 2, 3, 2, 0, -1)}
+
+
+class EqualizerBand(QSlider):
+    def __init__(self, colors, width):
+        super().__init__(Qt.Orientation.Vertical)
+        self.colors = colors
+        self.setFixedWidth(width)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
+        self.setRange(-12, 12)
+        self.setPageStep(3)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def limits(self):
+        inset = max(6, self.width() * .25)
+        return inset, max(inset + 1, self.height() - inset)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        x = self.width() / 2
+        top, bottom = self.limits()
+        center = (top + bottom) / 2
+        y = bottom - (bottom - top) * (self.sliderPosition() - self.minimum()) / (self.maximum() - self.minimum())
+        accent = self.colors["accent"] if self.isEnabled() else self.colors["line"]
+        p.setPen(QPen(QColor(self.colors["line"]), 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(x, top), QPointF(x, bottom))
+        p.setPen(QPen(QColor(accent), 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        if y != center:
+            p.drawLine(QPointF(x, center), QPointF(x, y))
+        p.setPen(QPen(QColor(self.colors["dim"]), 1))
+        p.drawLine(QPointF(x - 5, center), QPointF(x + 5, center))
+        handle = QRectF(x - self.width() * .34, y - 4, self.width() * .68, 8)
+        fill = QLinearGradient(handle.topLeft(), handle.bottomLeft())
+        fill.setColorAt(0, blend(accent, self.colors["rim"], .4))
+        fill.setColorAt(1, QColor(accent))
+        p.setPen(QPen(QColor(self.colors["text"] if self.hasFocus() else self.colors["line"]), 1))
+        p.setBrush(fill)
+        p.drawRoundedRect(handle, 4, 4)
+
+    def move_to(self, y):
+        top, bottom = self.limits()
+        self.setSliderPosition(QStyle.sliderValueFromPosition(self.minimum(), self.maximum(),
+                                                             round(y - top), round(bottom - top), True))
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
+            self.setSliderDown(True)
+            self.move_to(event.position().y())
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.isSliderDown():
+            self.move_to(event.position().y())
+            event.accept()
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self.isSliderDown() and event.button() == Qt.MouseButton.LeftButton:
+            self.move_to(event.position().y())
+            self.setSliderDown(False)
+            event.accept()
+        else:
+            super().mouseReleaseEvent(event)
 
 
 class EqualizerPopup(QWidget):
@@ -20,9 +88,9 @@ class EqualizerPopup(QWidget):
         self.setAccessibleName(host.text("Equalizer"))
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         root = stack(self, margins=2)
-        panel = GlassPanel(host.colors(), radius=19, vertical=True, floating=True, bright=True)
+        panel = GlassPanel(host.colors(), radius=21, vertical=True, floating=True, bright=True, opacity=246)
         root.addWidget(panel)
-        content = stack(panel, margins=(12, 9, 12, 11), spacing=9)
+        content = stack(panel, margins=(16, 12, 16, 14), spacing=11)
 
         header = QWidget()
         row = stack(header, horizontal=True, spacing=7)
@@ -46,11 +114,8 @@ class EqualizerPopup(QWidget):
             value = label("", "mono")
             value.setAlignment(Qt.AlignmentFlag.AlignCenter)
             controls.addWidget(value)
-            slider = QSlider(Qt.Orientation.Vertical)
-            slider.setObjectName("equalizerBand")
+            slider = EqualizerBand(host.colors(), min(25, host.ui_size(20)))
             slider.setAccessibleName(f"{frequency} Hz")
-            slider.setRange(-12, 12)
-            slider.setPageStep(3)
             slider.setEnabled(available)
             slider.valueChanged.connect(self.apply_sliders)
             controls.addWidget(slider, 1, Qt.AlignmentFlag.AlignHCenter)

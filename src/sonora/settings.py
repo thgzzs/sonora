@@ -270,12 +270,20 @@ class SettingsPage(QWidget):
         self.balance.setEnabled(self.host.engine.supports("audiopanorama"))
         self.row(form, "Stereo balance", self.balance)
         self.analyzer = self.check("Show spectrum in Now Playing", self.dsp["spectrum"])
-        self.analyzer.setEnabled(self.host.engine.supports("spectrum"))
+        self.dock_analyzer = self.check("Show spectrum behind the track title", self.original.get("transport_spectrum", True))
+        for analyzer in (self.dock_analyzer, self.analyzer):
+            analyzer.setEnabled(self.host.engine.supports("spectrum"))
+        self.row(form, "", self.dock_analyzer)
         self.row(form, "", self.analyzer)
         bands = (("Minimal · 16 bands", 16), ("Classic · 32 bands", 32), ("Detailed · 64 bands", 64))
         self.spectrum_size = self.combo(bands, self.dsp["spectrum_bands"])
-        self.spectrum_size.setEnabled(self.analyzer.isChecked() and self.analyzer.isEnabled())
-        self.analyzer.toggled.connect(self.spectrum_size.setEnabled)
+        def update_spectrum_size():
+            self.spectrum_size.setEnabled(self.analyzer.isEnabled()
+                                           and (self.analyzer.isChecked() or self.dock_analyzer.isChecked()))
+
+        update_spectrum_size()
+        self.analyzer.toggled.connect(update_spectrum_size)
+        self.dock_analyzer.toggled.connect(update_spectrum_size)
         self.row(form, "Spectrum preset", self.spectrum_size)
 
     def build_desktop(self):
@@ -347,6 +355,7 @@ class SettingsPage(QWidget):
                        scale=self.scale.value(), language=self.language.currentData(), hidden_nav=hidden,
                        always_on_top=self.always_on_top.isChecked(), tray=self.tray.isChecked(),
                        close_to_tray=self.close_to_tray.isChecked(), reduce_motion=self.reduce_motion.isChecked(),
-                       waveform=self.waveform.isChecked(), buffer_ms=self.buffer.value(), shortcuts=overrides)
+                       waveform=self.waveform.isChecked(), transport_spectrum=self.dock_analyzer.isChecked(),
+                       buffer_ms=self.buffer.value(), shortcuts=overrides)
         if error := self.host.apply_preferences(updates, dsp, self.device.currentData()):
             self.show_error(error)
