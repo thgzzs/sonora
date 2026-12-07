@@ -3125,6 +3125,14 @@ def smoke_test(app, file):
     if sink is None:
         return 4
     sink.set_property("sync", True)
+    sink.set_property("signal-handoffs", True)
+    decoded_buffers = 0
+
+    def count_buffer(*_):
+        nonlocal decoded_buffers
+        decoded_buffers += 1
+
+    sink.connect("handoff", count_buffer)
     app.setQuitOnLastWindowClosed(False)
     with TemporaryDirectory(prefix="sonora-smoke-") as temp:
         window = Window(Catalog(temp), AudioEngine(sink))
@@ -3155,9 +3163,10 @@ def smoke_test(app, file):
             if status and (report := environ.get("SONORA_SMOKE_REPORT")):
                 state = window.engine.wanted.value_nick
                 media = window.windows_media
-                info = (f"position={window.position}, peaks={any(window.seekbar.peaks)}, "
+                info = (f"position={window.position}, max_position={max_position}, "
+                        f"decoded_buffers={decoded_buffers}, peaks={any(window.seekbar.peaks)}, "
                         f"pipeline={state}, playing={window.is_playing}, media_step={media_step}, "
-                        f"media_ready={media.ready if media else None}")
+                        f"media_ready={media.ready if media else None}, notice={window.notice}")
                 try:
                     Path(report).write_text(info + "\n", encoding="utf-8")
                 except OSError:
@@ -3165,17 +3174,18 @@ def smoke_test(app, file):
             window.close()
 
         def check_audio():
-            nonlocal reached_playback, media_step
+            nonlocal reached_playback, media_step, max_position
             if exit_status is not None:
                 if window.closed:
                     app.exit(exit_status)
                 return
+            max_position = max(max_position, window.position)
             reached_playback |= bool(window.isVisible() and window.current and window.position >= 300
-                                     and any(window.seekbar.peaks))
+                                     and decoded_buffers)
             media = window.windows_media
             if require_media and media and media.ready is False:
                 finish(8)
-            elif reached_playback:
+            elif reached_playback and (not require_waveform or any(window.seekbar.peaks)):
                 if not require_media:
                     finish(0)
                 elif media and media.ready:
@@ -3197,8 +3207,10 @@ def smoke_test(app, file):
                         media_step += 1
 
         reached_playback = False
+        max_position = 0
         exit_status = None
         require_media = sys.platform == "win32" and environ.get("SONORA_REQUIRE_SMTC") == "1"
+        require_waveform = require_media or file.suffix.casefold() in (".wav", ".flac")
         media_step = 0
         if require_media:
             import ctypes

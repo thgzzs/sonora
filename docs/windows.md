@@ -16,7 +16,7 @@ The Debian package declares runtime components as system dependencies. The Windo
 
 ## Build and verification
 
-The [Windows workflow](https://github.com/thgzzs/sonora/actions/workflows/windows.yml) uses a Windows x64 runner and MSYS2 UCRT64 dependencies. It builds the Windows media-session bridge with the Windows SDK and runs the executable from the actual extracted ZIP. Each of 14 audio fixtures must advance through playback and produce a waveform. A separate WAV check applies a light palette during playback, minimizes the window, and exercises native pause, seek and play messages. CI also checks decoded PCM, looks for processes remaining after normal exit, and verifies interpreter shutdown after terminating its launcher. Windows shell routing and sound through a physical device require the checks below.
+The [Windows workflow](https://github.com/thgzzs/sonora/actions/workflows/windows.yml) uses a Windows x64 runner and MSYS2 UCRT64 dependencies. It builds the Windows media-session bridge with the Windows SDK and runs the executable from the actual extracted ZIP. Each of 14 fixtures must produce decoded audio buffers and advance through playback. The WAV and FLAC checks also require a waveform. The WAV check applies a light palette during playback, minimizes the window, and exercises native pause, seek and play messages. CI also checks decoded PCM, looks for processes remaining after normal exit, and verifies interpreter shutdown after terminating its launcher. Windows shell routing and sound through a physical device require the checks below.
 
 The release workflow generates the 7z from the tested ZIP and extracts both archives to compare their contents byte for byte before publishing.
 
