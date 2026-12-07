@@ -14,7 +14,7 @@
 ## Playback
 
 - Master volume and mute use an explicit audio stage that is retained across song changes and initialized to the saved gain when the DSP chain changes. Tests verify actual sample levels across gapless handoffs and manual reloads.
-- Waveform analysis uses its own audio-only decode pipeline. The Windows preview tests repeated Matroska waveform generation while playing the same file through a software sink, separately from the extracted player's codec checks.
+- Waveform analysis uses its own audio-only decode pipeline with a bounded fallback if the first decoder produces no envelope. The Windows preview tests repeated Matroska waveform generation while playing the same file through a software sink, separately from the extracted player's codec checks.
 - On Windows, the portable build registers an operating-system media session. Now Playing shows the title, artist, album and available artwork. The session accepts play, pause, next, previous, stop and seek commands. The app retains its in-window media-key shortcuts when the bridge is unavailable.
 - The engine stages the next file before playback begins. Software tests cover exact PCM across a FLAC-to-WAV transition, decoder output across additional formats, recovery after malformed audio, and gain changes at the next stream boundary.
 - Sonora indexes single-file and multi-file CUE sheets as logical tracks. Each logical track has its own playlist, history and rating identity. Playback and seeking honor INDEX 01 boundaries. Adjacent tracks in the same file can reuse the decoder on automatic advance. Standard playlist export references the original audio files for CUE entries.

@@ -11,8 +11,9 @@ import unittest
 import wave
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
-from sonora import playback
+from sonora import playback, waveform
 from sonora.library import MISSING, OFFLINE, Catalog, scan, track_values
 from sonora.playback import AudioEngine, Gst
 from sonora.waveform import PEAKS, decode_peaks
@@ -104,6 +105,19 @@ class PlaybackTests(unittest.TestCase):
                 self.assertGreater(min(peaks[10:-10]), .9)
                 self.until(engine, lambda _events: engine.position() > 100)
                 engine.stop()
+
+    def test_waveform_uses_alternate_decoder_when_primary_has_no_envelope(self):
+        calls = []
+        analyze = waveform.analyze_envelope
+
+        def simulate(path, duration, canceled, start, end, deadline, direct):
+            calls.append(direct)
+            return () if direct else analyze(path, duration, canceled, start, end, deadline, direct)
+
+        Gst.init(None)
+        with patch.object(waveform, "analyze_envelope", side_effect=simulate):
+            self.assertTrue(any(decode_peaks(self.root / "source.wav", 250, lambda: False)))
+        self.assertEqual(calls, [True, False])
 
     def test_gapless_handoff_at_sink(self):
         engine, sink = self.make_engine("appsink", sync=True)
@@ -275,6 +289,14 @@ class PlaybackTests(unittest.TestCase):
         self.assertTrue(error)
         self.assertTrue(engine.load(self.file))
         self.until(engine, lambda events: ("ended", None) in events)
+
+    def test_device_bus_ignores_other_extended_message_types(self):
+        engine, sink = self.make_engine()
+        bus = Gst.Bus.new()
+        engine.monitor = SimpleNamespace(get_bus=lambda: bus, stop=lambda: None)
+        bus.post(Gst.Message.new_custom(Gst.MessageType.DEVICE_CHANGED, sink,
+                                        Gst.Structure.new_empty("device-changed")))
+        self.assertEqual(engine.poll(), [])
 
     def test_cached_replaygain_changes_at_stream_boundary(self):
         engine, sink = self.make_engine("appsink", sync=True)

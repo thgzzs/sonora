@@ -23,64 +23,85 @@ def select_audio_stream(_source, collection, stream):
 def decode_peaks(path, duration, canceled, start=0, end=0):
     if canceled() or duration <= 0 or not Gst.ElementFactory.find("level"):
         return ()
+    deadline = monotonic() + 20
+    for direct in (True, False):
+        peaks = analyze_envelope(path, duration, canceled, start, end, deadline, direct)
+        if peaks or canceled() or monotonic() >= deadline:
+            return peaks
+    return ()
+
+
+def analyze_envelope(path, duration, canceled, start, end, deadline, direct):
     count = min(PEAKS, max(1, duration // 8))
     total = duration * Gst.MSECOND
     interval = max(Gst.MSECOND, total // count)
-    source = Gst.ElementFactory.make("uridecodebin3")
+    source = Gst.ElementFactory.make("uridecodebin3" if direct else "playbin3")
     if source is None:
         return ()
     sink = Gst.parse_bin_from_description("audioconvert ! level name=peaks ! fakesink sync=false", True)
     meter = sink.get_by_name("peaks")
     meter.set_property("interval", interval)
-    sink_pad = sink.get_static_pad("sink")
-
-    def link_audio(_source, pad):
-        if pad.get_name().startswith("audio_") and not sink_pad.is_linked():
-            pad.link(sink_pad)
-
-    source.connect("select-stream", select_audio_stream)
-    source.connect("pad-added", link_audio)
     source.set_property("uri", Path(path).absolute().as_uri())
-    decoder = Gst.Pipeline.new()
-    decoder.add(source)
-    decoder.add(sink)
+    if direct:
+        sink_pad = sink.get_static_pad("sink")
+
+        def link_audio(_source, pad):
+            if pad.get_name().startswith("audio_") and not sink_pad.is_linked():
+                pad.link(sink_pad)
+
+        source.connect("select-stream", select_audio_stream)
+        source.connect("pad-added", link_audio)
+        decoder = Gst.Pipeline.new()
+        decoder.add(source)
+        decoder.add(sink)
+    else:
+        # Some demuxers expose their raw audio only after playbin negotiates a sink.
+        source.set_property("flags", 2)
+        source.set_property("audio-sink", sink)
+        decoder = source
     peaks = [0.0] * count
     messages = Gst.MessageType.ELEMENT | Gst.MessageType.ERROR | Gst.MessageType.EOS
     bus = decoder.get_bus()
-    started = last_message = monotonic()
+    last_message = monotonic()
+    saw_samples = False
     try:
         if decoder.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
             return ()
         while not canceled():
             message = bus.timed_pop_filtered(60 * Gst.MSECOND, messages)
             now = monotonic()
-            if now - started > 20 or now - last_message > 4:
+            if now >= deadline or now - last_message > 4:
                 return ()
             if message is None:
                 continue
             if message.type == Gst.MessageType.EOS:
-                ceiling = max(peaks) or 1
-                return tuple(peak / ceiling for peak in peaks)
+                break
             if message.type == Gst.MessageType.ERROR:
                 return ()
             if message.src != meter:
                 continue
             last_message = now
             data = message.get_structure()
-            timestamp = data.get_value("stream-time") - start
+            if data is None or data.get_name() != "level":
+                continue
+            valid, timestamp = data.get_uint64("stream-time")
+            if not valid or timestamp == Gst.CLOCK_TIME_NONE:
+                continue
+            timestamp -= start
             if timestamp < 0:
                 continue
             if timestamp >= total:
                 if end:
                     break
                 continue
+            saw_samples = True
             peak = max(data.get_value("peak"), default=-60)
             bucket = min(count - 1, (timestamp + interval // 2) // interval)
             if peak > -60:
                 peaks[bucket] = max(peaks[bucket], 10 ** (min(peak, 0) / 35))
     finally:
         decoder.set_state(Gst.State.NULL)
-    if end and not canceled():
+    if saw_samples and not canceled():
         ceiling = max(peaks) or 1
         return tuple(peak / ceiling for peak in peaks)
     return ()

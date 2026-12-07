@@ -3355,14 +3355,16 @@ def smoke_test(app, file):
             media = window.windows_media
             if require_media and media and media.ready is False:
                 finish(8)
-            elif reached_playback and (not require_waveform or any(window.seekbar.peaks)):
+            elif reached_playback:
+                waveform_ready = not require_waveform or any(window.seekbar.peaks)
                 if not require_media:
-                    finish(0)
+                    if waveform_ready:
+                        finish(0)
                 elif media and media.ready:
                     # Exercise the message path used by the SDK while the window is minimized.
                     # Windows shell and physical button routing are covered by manual tests.
                     command = None
-                    if media_step == 0:
+                    if media_step == 0 and window.is_playing:
                         window.showMinimized()
                         command = (WM_COMMAND, thumb_toggle, 0)
                     elif media_step == 1 and not window.is_playing:
@@ -3370,6 +3372,8 @@ def smoke_test(app, file):
                     elif media_step == 2 and 600 <= window.position <= 800:
                         command = (WM_COMMAND, thumb_toggle, 0)
                     elif media_step == 3 and window.is_playing and window.position >= 850:
+                        media_step = 4
+                    if media_step == 4 and waveform_ready:
                         finish(0)
                     if command:
                         if not post_message(media.hwnd, *command):

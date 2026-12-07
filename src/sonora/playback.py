@@ -156,12 +156,13 @@ class AudioEngine:
         events = []
         if self.monitor is not None:
             bus = self.monitor.get_bus()
-            types = Gst.MessageType.DEVICE_ADDED | Gst.MessageType.DEVICE_REMOVED
-            while (notice := bus.pop_filtered(types)) is not None:
+            while (notice := bus.pop()) is not None:
                 if notice.type == Gst.MessageType.DEVICE_REMOVED:
-                    events.append(("device-removed", self.device_key(notice.parse_device_removed())))
-                else:
-                    events.append(("device-added", self.device_key(notice.parse_device_added())))
+                    if device := notice.parse_device_removed():
+                        events.append(("device-removed", self.device_key(device)))
+                elif notice.type == Gst.MessageType.DEVICE_ADDED:
+                    if device := notice.parse_device_added():
+                        events.append(("device-added", self.device_key(device)))
         while (message := self.bus.pop()) is not None:
             kind = message.type
             if kind == Gst.MessageType.ERROR:
