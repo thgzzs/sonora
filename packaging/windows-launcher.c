@@ -52,15 +52,35 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
     wchar_t *command = malloc(size * sizeof(wchar_t));
     if (!command) return fail(L"Sonora could not start.");
     swprintf(command, size, L"\"%ls\" -m sonora %ls", target, arguments);
+    /* Keep the bundled interpreter and its helpers in an unnamed, per-launch job. */
+    HANDLE job = CreateJobObjectW(NULL, NULL);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!job || !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
+        if (job) CloseHandle(job);
+        free(command);
+        return fail(L"Windows could not set up Sonora's process cleanup.");
+    }
     STARTUPINFOW startup = {.cb = sizeof(startup)};
     PROCESS_INFORMATION process;
-    BOOL launched = CreateProcessW(target, command, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process);
+    BOOL launched = CreateProcessW(target, command, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &startup, &process);
     free(command);
-    if (!launched) return fail(L"Sonora could not start. Extract the entire ZIP before opening Sonora.exe.");
+    if (!launched) {
+        CloseHandle(job);
+        return fail(L"Sonora could not start. Extract the entire archive before opening Sonora.exe.");
+    }
+    if (!AssignProcessToJobObject(job, process.hProcess) || ResumeThread(process.hThread) == (DWORD)-1) {
+        TerminateProcess(process.hProcess, 1);
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        CloseHandle(job);
+        return fail(L"Windows could not start Sonora in its process group.");
+    }
     CloseHandle(process.hThread);
     WaitForSingleObject(process.hProcess, INFINITE);
     DWORD result = 1;
     GetExitCodeProcess(process.hProcess, &result);
+    CloseHandle(job);
     CloseHandle(process.hProcess);
     return (int)result;
 }

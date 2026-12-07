@@ -363,6 +363,7 @@ LINES = {
     "grid": [[(4,4),(10,4),(10,10),(4,10),(4,4)],[(14,4),(20,4),(20,10),(14,10),(14,4)],[(4,14),(10,14),(10,20),(4,20),(4,14)],[(14,14),(20,14),(20,20),(14,20),(14,14)]],
     "list": [[(4,6),(20,6)],[(4,12),(20,12)],[(4,18),(20,18)]],
     "settings": [[(4,6),(20,6)],[(4,12),(20,12)],[(4,18),(20,18)],[(8,3),(8,9)],[(15,9),(15,15)],[(10,15),(10,21)]],
+    "equalizer": [[(4,11),(4,15)],[(8,6),(8,18)],[(12,3),(12,21)],[(16,8),(16,16)],[(20,10),(20,14)]],
     "search": [[(15,15),(20,20)]],
     "history": [[(12,7),(12,12),(16,15)],[(2,5),(2,10),(7,10)]],
     "up": [[(5,14),(12,7),(19,14)]],
@@ -830,13 +831,20 @@ class AlbumGrid(QWidget):
 class TransportSlider(QSlider):
     """A Qt slider with exact pointer positioning and an optional track envelope."""
 
-    def __init__(self, colors, *, timeline=False):
+    def __init__(self, colors, *, timeline=False, motion_enabled=lambda: True):
         super().__init__(Qt.Orientation.Horizontal)
         self.colors = colors
         self.timeline = timeline
         self.peaks = ()
         self.muted = False
         self.shape_key = None
+        self.waveform_alpha = 0.0
+        self.waveform_hovered = False
+        if timeline:
+            self.motion_enabled = motion_enabled
+            self.waveform_fade = QVariantAnimation(self)
+            self.waveform_fade.setEasingCurve(QEasingCurve.Type.InOutQuad)
+            self.waveform_fade.valueChanged.connect(self.set_waveform_alpha)
         self.setMinimumWidth(56)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -845,7 +853,45 @@ class TransportSlider(QSlider):
         if peaks != self.peaks:
             self.peaks = peaks
             self.shape_key = None
+            if self.timeline:
+                self.fade_waveform()
             self.update()
+
+    def set_waveform_alpha(self, value):
+        self.waveform_alpha = value
+        self.update()
+
+    def fade_waveform(self):
+        target = float(bool(self.waveform_hovered and self.peaks))
+        self.waveform_fade.stop()
+        if self.waveform_alpha == target:
+            return
+        if not self.peaks or not self.motion_enabled():
+            self.set_waveform_alpha(target)
+            return
+        self.waveform_fade.setDuration(150 if target else 180)
+        self.waveform_fade.setStartValue(self.waveform_alpha)
+        self.waveform_fade.setEndValue(target)
+        self.waveform_fade.start()
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        if self.timeline:
+            self.waveform_hovered = True
+            self.fade_waveform()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        if self.timeline:
+            self.waveform_hovered = False
+            self.fade_waveform()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        if self.timeline:
+            self.waveform_hovered = False
+            self.waveform_fade.stop()
+            self.set_waveform_alpha(0.0)
 
     def set_muted(self, muted):
         if muted != self.muted:
@@ -907,9 +953,10 @@ class TransportSlider(QSlider):
                 start = i * length // count
                 end = (i + 1) * length // count
                 level = max(self.peaks[start:end])
-                height = 2 + level * (track.height() - 4)
+                bottom = track.center().y() - 2
+                height = 1 + level * max(1, bottom - track.top() - 1)
                 x = track.left() + ((count - i - 1 if reverse else i) + .5) * step
-                path.addRoundedRect(QRectF(x - width / 2, track.center().y() - height / 2, width, height), 1, 1)
+                path.addRoundedRect(QRectF(x - width / 2, bottom - height, width, height), 1, 1)
             self.shape = path
             self.shape_key = key
         return self.shape
@@ -928,27 +975,27 @@ class TransportSlider(QSlider):
         if self.muted:
             active = QColor(self.colors["dim"])
         painter.setPen(Qt.PenStyle.NoPen)
-        if self.peaks:
+        width = span - position if reverse else position
+        left = x if reverse else track.left()
+        if self.peaks and self.waveform_alpha:
             shape = self.waveform_shape(track)
+            painter.save()
+            painter.setOpacity(.8 * self.waveform_alpha)
             painter.fillPath(shape, blend(self.colors["dim"], self.colors["rail"], .34))
-            if position != (span if reverse else 0):
-                fill = QRectF(x if reverse else track.left(), 0, span - position if reverse else position, self.height())
-                painter.setClipRect(fill)
+            if width:
+                painter.setClipRect(QRectF(left, 0, width, self.height()))
                 painter.fillPath(shape, active)
-                painter.setClipping(False)
-        else:
-            height = 6 if self.timeline else 5
-            painter.setBrush(inactive)
-            painter.drawRoundedRect(QRectF(track.left(), y - height / 2, span, height), height / 2, height / 2)
-            width = span - position if reverse else position
-            if width > 0:
-                painter.setBrush(active)
-                painter.drawRoundedRect(QRectF(x if reverse else track.left(), y - height / 2, width, height),
-                                        height / 2, height / 2)
+            painter.restore()
+        height = 4 if self.timeline else 5
+        painter.setBrush(inactive)
+        painter.drawRoundedRect(QRectF(track.left(), y - height / 2, span, height), height / 2, height / 2)
+        if width:
+            painter.setBrush(active)
+            painter.drawRoundedRect(QRectF(left, y - height / 2, width, height), height / 2, height / 2)
         if self.isEnabled():
             painter.setBrush(active)
             painter.setPen(QPen(QColor(self.colors["rail"]), 1.5))
-            painter.drawEllipse(QPointF(x, y), 4.8 if self.timeline else 4.4, 4.8 if self.timeline else 4.4)
+            painter.drawEllipse(QPointF(x, y), 4.4, 4.4)
         if self.hasFocus():
             painter.setPen(QPen(active, 1))
             painter.setBrush(Qt.BrushStyle.NoBrush)

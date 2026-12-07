@@ -279,6 +279,7 @@ class SettingsPage(QWidget):
 
     def build_audio(self):
         form = self.form(self.tab("Audio"))
+        self.audio_tab = self.tabs.widget(self.tabs.count() - 1)
         self.device = self.combo((("System default", ""),), "")
         selected = self.original.get("device", self.host.engine.device) or ""
         if selected:
@@ -314,6 +315,7 @@ class SettingsPage(QWidget):
 
     def build_equalizer(self):
         content = self.tab("Equalizer")
+        self.equalizer_tab = self.tabs.widget(self.tabs.count() - 1)
         available = self.host.engine.supports("equalizer-10bands")
         preset = self.combo(((name, name) for name in ("Custom", *PRESETS)), "Custom")
         preset.setEnabled(available)

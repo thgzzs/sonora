@@ -1055,7 +1055,7 @@ class Window(QMainWindow):
         self.elapsed = label("0:00", "mono")
         self.elapsed.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         timeline_row.addWidget(self.elapsed)
-        self.seekbar = TransportSlider(self.colors(), timeline=True)
+        self.seekbar = TransportSlider(self.colors(), timeline=True, motion_enabled=self.motion_enabled)
         self.seekbar.setAccessibleName(self.text("Playback position"))
         self.seekbar.setAccessibleDescription(self.text("Use the arrow keys to seek by five seconds."))
         self.seekbar.setFixedHeight(max(26, self.ui_size(26)))
@@ -1070,6 +1070,8 @@ class Window(QMainWindow):
         self.remaining = label("−0:00", "mono")
         self.remaining.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         timeline_row.addWidget(self.remaining)
+        self.equalizer_button = self.control("Equalizer", "equalizer", self.equalizer_preferences, size=27)
+        timeline_row.addWidget(self.equalizer_button, 0, Qt.AlignmentFlag.AlignVCenter)
         self.player_timeline = timeline
 
         identity = QWidget()
@@ -1934,6 +1936,8 @@ class Window(QMainWindow):
             self.notify("Stopping library work after the current file…")
 
     def import_paths(self, paths, done=None):
+        if self.closing:
+            return
         self.pending_imports.extend(paths)
         if done:
             self.scan_callbacks.append(done)
@@ -1954,6 +1958,8 @@ class Window(QMainWindow):
         worker.start()
 
     def scan_finished(self, result, callbacks):
+        if self.closing:
+            return
         added, unchanged, failed, errors = result
         self.notify(f"{added:,} updated  ·  {unchanged:,} unchanged" + (f"  ·  {failed:,} skipped" if failed else ""))
         if errors:
@@ -2644,7 +2650,11 @@ class Window(QMainWindow):
 
     def audio_preferences(self):
         self.preferences()
-        self.settings_view.tabs.setCurrentIndex(1)
+        self.settings_view.tabs.setCurrentWidget(self.settings_view.audio_tab)
+
+    def equalizer_preferences(self):
+        self.preferences()
+        self.settings_view.tabs.setCurrentWidget(self.settings_view.equalizer_tab)
 
     def leave_preferences(self):
         if self.settings_view is None:
@@ -2846,6 +2856,11 @@ class Window(QMainWindow):
             event.ignore()
             return
         self.closing = True
+        self.audio_timer.stop()
+        self.save_timer.stop()
+        self.rescan_timer.stop()
+        self.pending_imports.clear()
+        self.scan_callbacks.clear()
         waiting = False
         for worker in (self.waveforms.stop(), self.maintenance, self.scan_thread):
             if worker and worker.isRunning():
@@ -2860,9 +2875,6 @@ class Window(QMainWindow):
             return
         self.close_waiters.clear()
         self.closed = True
-        self.audio_timer.stop()
-        self.save_timer.stop()
-        self.rescan_timer.stop()
         if self.windows_media:
             self.windows_media.close()
         if self.windows_taskbar:

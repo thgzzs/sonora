@@ -13,8 +13,8 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, QRect, Qt
-from PySide6.QtGui import QFontInfo
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
+from PySide6.QtGui import QEnterEvent, QFontInfo
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QSystemTrayIcon
 
@@ -22,7 +22,7 @@ from sonora import playback
 from sonora.app import Window
 from sonora.library import Catalog, scan
 from sonora.playback import AudioEngine, Gst
-from sonora.ui import AlbumGrid, THEMES, contrast, theme_palette
+from sonora.ui import AlbumGrid, THEMES, TransportSlider, contrast, theme_palette
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg creates integration fixtures")
@@ -69,7 +69,7 @@ class WindowTests(unittest.TestCase):
                     window.resize(1760, 760)
                     self.qt.processEvents()
                     ordered = (window.previous_button, window.play_button, window.next_button, window.shuffle_button,
-                               window.repeat_button, window.elapsed, window.seekbar, window.remaining,
+                               window.repeat_button, window.elapsed, window.seekbar, window.remaining, window.equalizer_button,
                                window.track_icon, window.favorite, window.volume_button, window.fullscreen_button)
                     centers = [widget.mapTo(window, widget.rect().center()) for widget in ordered]
                     self.assertEqual([point.x() for point in centers], sorted(point.x() for point in centers))
@@ -82,8 +82,9 @@ class WindowTests(unittest.TestCase):
                             box = QRect(widget.mapTo(player, QPoint()), widget.size())
                             self.assertTrue(player.rect().contains(box), (width, widget.accessibleName(), box))
                     window.resize(455, 380)
-                    window.preferences()
+                    window.equalizer_button.click()
                     settings = window.settings_view
+                    self.assertIs(settings.tabs.currentWidget(), settings.equalizer_tab)
                     for index in (0, 2, 3, 4):
                         settings.tabs.setCurrentIndex(index)
                         self.qt.processEvents()
@@ -93,6 +94,43 @@ class WindowTests(unittest.TestCase):
                     self.assertTrue(all(field.isVisibleTo(settings.tabs.widget(2)) for field in settings.bands))
                 finally:
                     window.close()
+
+    def test_timeline_line_hover_waveform_and_release_seek(self):
+        motion = True
+        slider = TransportSlider(theme_palette("Dark"), timeline=True, motion_enabled=lambda: motion)
+        slider.resize(260, 36)
+        slider.setRange(0, 40_000)
+        slider.setSingleStep(5_000)
+        slider.setTracking(False)
+        slider.setValue(10_000)
+        slider.set_peaks((.3, .9, .5, .7) * 15)
+        self.assertEqual(slider.waveform_alpha, 0)
+        track = slider.track()
+        self.assertLess(slider.waveform_shape(track).boundingRect().bottom(), track.center().y())
+
+        center = QPointF(slider.rect().center())
+        enter = lambda: QApplication.sendEvent(slider, QEnterEvent(center, center, center))
+        leave = lambda: QApplication.sendEvent(slider, QEvent(QEvent.Type.Leave))
+        enter()
+        self.assertEqual(slider.waveform_alpha, 0)
+        self.wait_for(lambda: slider.waveform_alpha == 1)
+        leave()
+        self.wait_for(lambda: slider.waveform_alpha == 0)
+        motion = False
+        enter()
+        self.assertEqual(slider.waveform_alpha, 1)
+        leave()
+        self.assertEqual(slider.waveform_alpha, 0)
+
+        updates = QSignalSpy(slider.valueChanged)
+        QTest.mousePress(slider, Qt.MouseButton.LeftButton, pos=QPoint(80, 18))
+        QTest.mouseMove(slider, QPoint(160, 18))
+        self.assertEqual(updates.count(), 0)
+        QTest.mouseRelease(slider, Qt.MouseButton.LeftButton, pos=QPoint(190, 18))
+        self.assertEqual(updates.count(), 1)
+        self.assertEqual(slider.value(), slider.position_at(190))
+        QTest.keyClick(slider, Qt.Key.Key_Right)
+        self.assertEqual(slider.value(), slider.position_at(190) + 5_000)
 
     def test_settings_integrates_tabs_localization_and_preview(self):
         with tempfile.TemporaryDirectory() as temp:
