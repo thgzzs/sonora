@@ -696,12 +696,8 @@ class Window(QMainWindow):
     def play_feature(self, track, resume):
         if resume and self.current and self.current.id == track.id:
             self.toggle_play()
-        elif track.album:
-            tracks = self.db.tracks(group=("album", (track.album, track.album_artist or track.artist)), sort="album", limit=-1)
-            ids = [item.id for item in tracks]
-            self.play_collection(ids, ids.index(track.id) if resume and track.id in ids else 0)
         else:
-            self.play_collection([track.id])
+            self.play_track(track.id)
 
     def album_cards(self, layout, albums):
         tiles = []
@@ -997,7 +993,7 @@ class Window(QMainWindow):
         if self.current and self.current.id == track.id:
             self.toggle_play()
         else:
-            self.play_collection([track.id])
+            self.play_track(track.id)
 
     def seek_track_detail(self, track, position):
         if position is None:
@@ -1005,8 +1001,7 @@ class Window(QMainWindow):
         if self.current and self.current.id == track.id:
             self.seek(position)
         else:
-            self.queue.start([track.id])
-            self.open_track(track.id, offset=position)
+            self.play_track(track.id, offset=position)
 
     def change_sort(self, sort):
         self.sort = sort
@@ -1029,25 +1024,21 @@ class Window(QMainWindow):
             widget.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         else:
             self.active_table = widget
-        widget.activated.connect(lambda index: self.play_table_track(reader, model, index.row()))
+        widget.activated.connect(lambda index: self.play_table_track(model, index.row()))
         widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        widget.customContextMenuRequested.connect(lambda point: self.track_menu(widget, model, point, reader))
+        widget.customContextMenuRequested.connect(lambda point: self.track_menu(widget, model, point))
         layout.addWidget(widget, 0 if limit else 1)
 
-    def play_table_track(self, reader, model, row):
+    def play_table_track(self, model, row):
         track = model.track_at(row)
         if track is None:
             return
         if track.missing:
             self.navigate("Track", track.id)
             return
-        ids = reader(0, -1, ids=True)
-        if row < len(ids) and ids[row] == track.id:
-            self.play_collection(ids, row)
-        elif track.id in ids:
-            self.play_collection(ids, ids.index(track.id))
+        self.play_track(track.id)
 
-    def track_menu(self, widget, model, point, reader):
+    def track_menu(self, widget, model, point):
         index = widget.indexAt(point)
         if not index.isValid():
             return
@@ -1061,7 +1052,7 @@ class Window(QMainWindow):
         ids = [item.id for item in selected]
         menu = PlayerMenu(self)
         self.recovery_actions(menu, track)
-        menu.addAction(self.text("Play"), lambda: self.play_table_track(reader, model, index.row())).setEnabled(
+        menu.addAction(self.text("Play"), lambda: self.play_track(track.id)).setEnabled(
             not track.missing)
         menu.addAction(self.text("Track details"), lambda: self.navigate("Track", track.id))
         menu.addAction(self.text("Rate track…"), lambda: self.rate_track(track))
@@ -1578,6 +1569,10 @@ class Window(QMainWindow):
             lambda item: self.seek(item.data(Qt.ItemDataRole.UserRole)) if item.data(Qt.ItemDataRole.UserRole) is not None else None)
         self.inspect_layout.addWidget(self.lyric_list, 1)
 
+    def play_track(self, key, *, offset=0):
+        self.queue.start_track(key)
+        self.open_track(key, offset=offset)
+
     def play_collection(self, ids, offset=0, *, skip_unavailable_head=False):
         if ids and 0 <= offset < len(ids):
             self.queue_undo = None
@@ -1856,9 +1851,9 @@ class Window(QMainWindow):
             if self.queue.upcoming:
                 self.next()
                 return
-            tracks = self.db.tracks(sort="added", limit=-1)
+            tracks = self.db.tracks(sort="added", limit=1)
             if tracks:
-                self.play_collection([track.id for track in tracks])
+                self.play_track(tracks[0].id)
             return
         if self.engine.wanted == playback.Gst.State.NULL:
             self.open_track(self.current.id, offset=self.position)
@@ -2048,7 +2043,8 @@ class Window(QMainWindow):
 
     def processing_summary(self):
         filters = {"rgvolume": "ReplayGain", "equalizer-10bands": "EQ", "volume": "Preamp", "audiopanorama": "Balance"}
-        processing = [filters[key] for key in self.engine.filters if key in filters]
+        processing = [filters[key] for key in self.engine.filters if key in filters
+                      and (key != "equalizer-10bands" or any(self.dsp["bands"]))]
         if self.volume < 100 or self.muted:
             processing.append("Muted" if self.muted or not self.volume else "Software volume")
         return " · ".join(processing) if processing else "GStreamer → system audio"
@@ -2188,7 +2184,9 @@ class Window(QMainWindow):
 
         def play_indexed_file():
             ids = self.db.file_track_ids(str(file))
-            if ids:
+            if len(ids) == 1:
+                self.play_track(ids[0])
+            elif ids:
                 self.play_collection(ids)
 
         self.import_paths([str(file)], play_indexed_file)
@@ -3025,20 +3023,12 @@ class Window(QMainWindow):
     def apply_equalizer(self, bands):
         if bands == self.dsp["bands"]:
             return
-        dsp = self.dsp | {"bands": bands}
-        position = self.position
-        try:
-            rebuild = not self.engine.update_equalizer(bands)
-            if rebuild:
-                self.engine.configure_dsp(**dsp)
-        except RuntimeError as error:
-            self.notify(str(error))
+        if not self.engine.update_equalizer(bands):
+            self.notify(self.text("The GStreamer equalizer plug-in is unavailable."))
             return
-        self.dsp = dsp
-        self.settings["dsp"] = dsp
-        if rebuild and self.current:
-            self.open_track(self.current.id, playing=self.is_playing, offset=position)
-        elif self.processing_label:
+        self.dsp = self.dsp | {"bands": bands}
+        self.settings["dsp"] = self.dsp
+        if self.processing_label:
             self.processing_label.setText(self.processing_summary())
 
     def leave_preferences(self):
@@ -3439,7 +3429,9 @@ def main(argv=None):
             for path in paths:
                 if path.is_file():
                     file_ids.extend(window.db.file_track_ids(str(path)))
-            if file_ids:
+            if len(file_ids) == 1:
+                window.play_track(file_ids[0])
+            elif file_ids:
                 window.play_collection(file_ids)
 
         window.import_paths([str(path) for path in paths], play_opened_files)

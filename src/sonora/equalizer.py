@@ -51,7 +51,6 @@ class EqualizerPopup(QWidget):
             slider.setAccessibleName(f"{frequency} Hz")
             slider.setRange(-12, 12)
             slider.setPageStep(3)
-            slider.setTracking(False)
             slider.setEnabled(available)
             slider.valueChanged.connect(self.apply_sliders)
             controls.addWidget(slider, 1, Qt.AlignmentFlag.AlignHCenter)
@@ -77,11 +76,13 @@ class EqualizerPopup(QWidget):
         with QSignalBlocker(self.preset):
             self.preset.setCurrentIndex(self.preset.findData(preset))
         for slider, value, level in zip(self.bands, self.values, bands):
-            with QSignalBlocker(slider):
-                slider.setValue(level)
+            if slider.value() != level:
+                with QSignalBlocker(slider):
+                    slider.setValue(level)
             reading = f"{level:+d}" if level else "0"
-            value.setText(reading)
-            slider.setToolTip(f"{slider.accessibleName()} · {reading} dB")
+            if reading != value.text():
+                value.setText(reading)
+                slider.setToolTip(f"{slider.accessibleName()} · {reading} dB")
 
     def apply_sliders(self):
         self.host.apply_equalizer([slider.value() for slider in self.bands])

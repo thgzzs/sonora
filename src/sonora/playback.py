@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import random
+import sys
 import threading
 from pathlib import Path
 
@@ -10,6 +11,10 @@ import gi
 gi.require_version("Gst", "1.0")
 gi.require_version("GstPbutils", "1.0")
 from gi.repository import GLib, Gst, GstPbutils
+
+
+AUDIO_QUEUE_MS = 30
+FLAT_EQ = (0,) * 10
 
 
 class AudioEngine:
@@ -40,11 +45,22 @@ class AudioEngine:
         if sink:
             self.pipeline.set_property("audio-sink", sink)
         self.filters = {}
+        self.dsp_profile = None
         self.master_level = 1.0
         self.master_muted = False
-        self.master = self.make_master_volume()
-        self.pipeline.set_property("audio-filter", self.master)
+        self.master = None
         self.pipeline.connect("about-to-finish", self._about_to_finish)
+        self.pipeline.connect("element-setup", self.limit_output_queue)
+        self.configure_dsp()
+
+    @staticmethod
+    def limit_output_queue(_pipeline, element):
+        # playbin feeds its clocked output queue with PCM that has already gone through DSP.
+        factory = element.get_factory()
+        parent = element.get_parent()
+        if (factory and factory.get_name() == "queue" and element.get_name() == "aqueue"
+                and parent and parent.get_name() == "abin"):
+            element.set_property("max-size-time", AUDIO_QUEUE_MS * Gst.MSECOND)
 
     def configure_buffer(self, milliseconds):
         duration = int(milliseconds) * Gst.MSECOND if milliseconds else -1
@@ -120,13 +136,15 @@ class AudioEngine:
         return max(0, value - self.segment_start) // Gst.MSECOND if ok else 0
 
     def volume(self, volume, muted=False):
-        self.master_level = min(1.0, max(0.0, volume))
-        self.master_muted = bool(muted)
-        if self.master_muted:
+        volume = min(1.0, max(0.0, volume))
+        muted = bool(muted)
+        if muted and not self.master_muted:
             self.master.set_property("mute", True)
-        self.master.set_property("volume", self.master_level)
-        if not self.master_muted:
+        if volume != self.master_level:
+            self.master.set_property("volume", volume)
+        if not muted and self.master_muted:
             self.master.set_property("mute", False)
+        self.master_level, self.master_muted = volume, muted
 
     def make_master_volume(self):
         element = Gst.ElementFactory.make("volume")
@@ -233,9 +251,12 @@ class AudioEngine:
 
     def configure_dsp(self, *, replaygain=False, album_gain=False, bands=(), preamp=0, balance=0,
                       spectrum=False, spectrum_bands=32):
+        profile = (replaygain, album_gain, preamp, balance, spectrum, spectrum_bands)
+        if profile == self.dsp_profile and (self.update_equalizer(bands) or not any(bands)):
+            return
         filters = {}
         for kind, enabled in [
-            ("rgvolume", replaygain), ("equalizer-10bands", any(bands)),
+            ("rgvolume", replaygain), ("equalizer-10bands", any(bands) or self.supports("equalizer-10bands")),
             ("volume", preamp != 0), ("audiopanorama", balance != 0), ("spectrum", spectrum),
         ]:
             if enabled:
@@ -244,7 +265,7 @@ class AudioEngine:
                     raise RuntimeError(f"GStreamer plug-in {kind} is unavailable.")
                 filters[kind] = element
         if "equalizer-10bands" in filters:
-            for i, gain in enumerate(bands):
+            for i, gain in enumerate(bands or FLAT_EQ):
                 filters["equalizer-10bands"].set_property(f"band{i}", gain)
         if "volume" in filters:
             filters["volume"].set_property("volume", 10 ** (preamp / 20))
@@ -257,14 +278,32 @@ class AudioEngine:
         if "spectrum" in filters:
             filters["spectrum"].set_property("bands", spectrum_bands if spectrum_bands in (16, 32, 64) else 32)
             filters["spectrum"].set_property("interval", 100_000_000)
-        if not filters and not self.filters:
+        splitter = Gst.ElementFactory.make("audiobuffersplit")
+        if splitter:
+            Gst.util_set_object_arg(splitter, "output-buffer-duration", "1/100")
+        if not filters and not self.filters and not splitter and self.master is not None:
+            self.dsp_profile = profile
             return
         master = self.make_master_volume()
         chain = master
-        if filters:
+        if filters or splitter:
             chain = Gst.Bin.new("sonora-dsp")
-            items = [Gst.ElementFactory.make("audioconvert"), *filters.values(),
-                     Gst.ElementFactory.make("audioconvert"), master]
+            items = [Gst.ElementFactory.make("audioconvert")]
+            if splitter:
+                items.append(splitter)
+            for kind, element in filters.items():
+                if kind == "equalizer-10bands":
+                    # Flat EQ passes audio through. Double precision avoids truncating
+                    # high-resolution PCM while negotiating the equalizer's input format.
+                    endian = "LE" if sys.byteorder == "little" else "BE"
+                    precision = Gst.ElementFactory.make("capsfilter")
+                    precision.set_property("caps", Gst.Caps.from_string(
+                        f"audio/x-raw,format={{S16{endian},F64{endian}}}"))
+                    items.append(precision)
+                elif kind == "audiopanorama" and "equalizer-10bands" in filters:
+                    items.append(Gst.ElementFactory.make("audioconvert"))
+                items.append(element)
+            items.extend((Gst.ElementFactory.make("audioconvert"), master))
             for current in items:
                 chain.add(current)
             for source, target in zip(items, items[1:]):
@@ -276,13 +315,16 @@ class AudioEngine:
         self.filters = filters
         self.master = master
         self.pipeline.set_property("audio-filter", chain)
+        self.dsp_profile = profile
 
     def update_equalizer(self, bands):
         equalizer = self.filters.get("equalizer-10bands")
-        if not equalizer or not any(bands):
+        if not equalizer:
             return False
-        for index, gain in enumerate(bands):
-            equalizer.set_property(f"band{index}", gain)
+        for index, gain in enumerate(bands or FLAT_EQ):
+            band = f"band{index}"
+            if equalizer.get_property(band) != gain:
+                equalizer.set_property(band, gain)
         return True
 
     def _audio_stream_start(self, pad, info):
@@ -354,6 +396,12 @@ class PlayQueue:
             self.upcoming = self.cycle[:index] + self.upcoming
             random.shuffle(self.upcoming)
             self.previous = []
+
+    def start_track(self, key):
+        if self.current is not None and self.current != key:
+            self.previous.append(self.current)
+        self.current = key
+        self.cycle = [key, *self.upcoming]
 
     def peek(self, *, automatic=True):
         if self.repeat == 2 and automatic:

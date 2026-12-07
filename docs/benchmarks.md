@@ -150,3 +150,15 @@ The centered prototype placed track identity at the left, playback controls in t
 | 1,400 × 760 | 64 / 453 | 104 / 1,248 |
 
 The prototype gives the timeline more horizontal space. The responsive layout keeps the existing control order and uses 40 fewer vertical pixels at desktop width, so it remains the default. The shipped timeline also reveals the waveform on keyboard focus and when dragging, including with reduced motion.
+
+## Live audio controls
+
+On the same Debian host with GStreamer 1.26.2, an eight-second 48 kHz PCM WAV was rendered to a clocked software sink. Three launches per revision measured from each control call to the first output buffer with the changed gain or mute state. The prior revision filled roughly one second of its audio queue after DSP. The revision limits that queue to 30 ms and uses 10 ms PCM buffers when the GStreamer splitter is available.
+
+| Control | Previous draft | Revised draft |
+| --- | ---: | ---: |
+| Volume | 1,150–1,151 ms | 58–59 ms |
+| Mute | 1,112–1,114 ms | 55–56 ms |
+| Unmute | 1,112–1,115 ms | 54–59 ms |
+
+The live-control regression checks audio samples while volume, mute and EQ change during playback. Separate checks verify 32-bit PCM at flat EQ and continuity across a FLAC-to-WAV boundary that falls between 10 ms blocks. These timings describe the software output. Drivers, wireless links and physical audio devices have their own buffering.

@@ -77,6 +77,69 @@ class PlaybackTests(unittest.TestCase):
         self.until(engine, lambda events: ("ended", None) in events)
         self.assertEqual(b"".join(chunks), self.pcm)
 
+    def test_flat_equalizer_preserves_high_resolution_pcm(self):
+        engine, sink = self.make_engine("appsink", sync=False)
+        sink.set_property("caps", Gst.Caps.from_string("audio/x-raw,format=S32LE,rate=48000,channels=1"))
+        sink.set_property("emit-signals", True)
+        source = self.root / "high-resolution.wav"
+        samples = b"".join(struct.pack("<i", (index * 721_379) % 2**31 - 2**30) for index in range(5013))
+        with wave.open(str(source), "wb") as file:
+            file.setparams((1, 4, 48000, 0, "NONE", ""))
+            file.writeframes(samples)
+        chunks = []
+
+        def capture(appsink):
+            buffer = appsink.emit("pull-sample").get_buffer()
+            chunks.append(buffer.extract_dup(0, buffer.get_size()))
+            return Gst.FlowReturn.OK
+
+        sink.connect("new-sample", capture)
+        self.assertTrue(engine.load(source))
+        self.until(engine, lambda events: ("ended", None) in events)
+        self.assertEqual(b"".join(chunks), samples)
+
+    def test_live_controls_update_clocked_pcm_without_restarting(self):
+        engine, sink = self.make_engine("appsink")
+        sink.set_property("caps", Gst.Caps.from_string("audio/x-raw,format=S16LE,rate=48000,channels=1"))
+        sink.set_property("emit-signals", True)
+        source = self.root / "live-controls.wav"
+        rate = 48_000
+        with wave.open(str(source), "wb") as file:
+            file.setparams((1, 2, rate, 0, "NONE", ""))
+            cycle = struct.pack("<48000h", *(round(3_000 * math.sin(2 * math.pi * 947 * frame / rate))
+                                            for frame in range(rate)))
+            file.writeframes(cycle * 6)
+        peaks = []
+
+        def capture(appsink):
+            buffer = appsink.emit("pull-sample").get_buffer()
+            data = buffer.extract_dup(0, buffer.get_size())
+            peaks.append((buffer.pts, max(abs(value) for value, in struct.iter_unpack("<h", data))))
+            return Gst.FlowReturn.OK
+
+        def change(action, expected):
+            before = len(peaks)
+            pts = peaks[-1][0]
+            action()
+            self.until(engine, lambda _events: any(expected(peak) for _, peak in peaks[before:]))
+            first = next(time for time, peak in peaks[before:] if expected(peak))
+            self.assertLessEqual(first - pts, 300 * Gst.MSECOND)
+            self.assertGreater(first, pts)
+            self.assertEqual(engine.wanted, Gst.State.PLAYING)
+
+        sink.connect("new-sample", capture)
+        self.assertTrue(engine.load(source))
+        self.until(engine, lambda _events: peaks and peaks[-1][0] >= 300 * Gst.MSECOND)
+        change(lambda: engine.volume(.25), lambda peak: 749 <= peak <= 751)
+        change(lambda: engine.volume(.25, True), lambda peak: peak == 0)
+        change(lambda: engine.volume(.25, False), lambda peak: 749 <= peak <= 751)
+        if eq := engine.filters.get("equalizer-10bands"):
+            bands = [0] * 10
+            bands[5] = 12
+            change(lambda: self.assertTrue(engine.update_equalizer(bands)), lambda peak: peak > 1_500)
+            change(lambda: self.assertTrue(engine.update_equalizer([0] * 10)), lambda peak: 749 <= peak <= 751)
+            self.assertIs(engine.filters["equalizer-10bands"], eq)
+
     def test_waveform_retains_silence_and_a_right_only_signal(self):
         Gst.init(None)
         source = self.root / "silence then stereo.wav"
@@ -132,10 +195,14 @@ class PlaybackTests(unittest.TestCase):
             return Gst.FlowReturn.OK
 
         sink.connect("new-sample", capture)
-        engine.load(self.file, following=self.root / "source.wav")
+        shortened = self.root / "unaligned.flac"
+        frames = self.samples - 137
+        subprocess.run([FFMPEG, "-v", "error", "-i", str(self.file), "-af", f"atrim=end_sample={frames}",
+                        "-c:a", "flac", str(shortened)], check=True)
+        engine.load(shortened, following=self.root / "source.wav")
         events = self.until(engine, lambda events: ("ended", None) in events)
         self.assertEqual(events.count(("advance", (self.root / "source.wav").as_uri())), 1)
-        self.assertEqual(b"".join(chunk[2] for chunk in chunks), self.pcm * 2)
+        self.assertEqual(b"".join(chunk[2] for chunk in chunks), self.pcm[:frames * 4] + self.pcm)
 
     def test_master_volume_retains_gain_and_mute_across_streams(self):
         engine, sink = self.make_engine("appsink")

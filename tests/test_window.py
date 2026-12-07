@@ -101,9 +101,12 @@ class WindowTests(unittest.TestCase):
                         popup.preset.setCurrentIndex(popup.preset.findData("Warm"))
                         equalizer = window.engine.filters["equalizer-10bands"]
                         self.assertEqual(equalizer.get_property("band0"), 3)
-                        popup.bands[0].setValue(-2)
+                        slider = popup.bands[0]
+                        slider.setSliderDown(True)
+                        slider.setSliderPosition(-2)
                         self.assertIs(equalizer, window.engine.filters["equalizer-10bands"])
                         self.assertEqual(equalizer.get_property("band0"), -2)
+                        slider.setSliderDown(False)
                         self.assertEqual(popup.preset.currentData(), "Custom")
                         window.save_state()
                         self.assertEqual(db.setting("preferences")["dsp"]["bands"][0], -2)
@@ -208,6 +211,44 @@ class WindowTests(unittest.TestCase):
                 window.navigate("Home")
                 self.assertEqual(window.inspect_visible, choice)
                 self.assertIsNotNone(window.inspector_cover)
+            finally:
+                self.close_window(window)
+
+    def test_selecting_a_song_preserves_existing_queue_without_adding_its_folder(self):
+        Gst.init(None)
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp) / "album"
+            folder.mkdir()
+            source = folder / "Alpha.wav"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=6", str(source)], check=True)
+            for name in ("Bravo", "Charlie"):
+                shutil.copyfile(source, folder / f"{name}.wav")
+            db = Catalog(Path(temp) / "profile")
+            scan(db, [str(folder)], playback, lambda *_: None, lambda: False)
+            a, b, c = (track.id for track in db.tracks())
+            sink = Gst.ElementFactory.make("fakesink")
+            sink.set_property("sync", True)
+            window = Window(db, AudioEngine(sink))
+            try:
+                window.show()
+                window.navigate("Group", ("folder", str(folder)))
+                table = window.active_table
+                table.activated.emit(table.model().index(0, 1))
+                self.assertEqual(window.current.id, a)
+                self.assertEqual(window.queue.upcoming, [])
+                self.assertIsNone(window.prepared_key)
+                play_all = next(button for button in window.page.findChildren(QPushButton)
+                                if button.accessibleName() == "Play all")
+                play_all.click()
+                self.assertEqual(window.queue.upcoming, [b, c])
+                window.clear_queue()
+                window.enqueue([c])
+                table.activated.emit(table.model().index(1, 1))
+                self.assertEqual(window.current.id, b)
+                self.assertEqual(window.queue.upcoming, [c])
+                self.assertEqual(window.prepared_key, c)
+                window.next()
+                self.assertEqual(window.current.id, c)
             finally:
                 self.close_window(window)
 

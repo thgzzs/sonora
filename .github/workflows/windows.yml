@@ -167,8 +167,8 @@ jobs:
           if (!(Test-Path $env:SONORA_TEST_FFMPEG)) { throw "Fixture encoder not found" }
           & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_playback.py -k test_lossy_priming_and_padding -v
           if ($LASTEXITCODE -ne 0) { throw "Portable PCM trim check failed" }
-          & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_playback.py -k test_master_volume -v
-          if ($LASTEXITCODE -ne 0) { throw "Portable master volume check failed" }
+          & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_playback.py -k test_master_volume -k test_live_controls -k test_flat_equalizer -k test_gapless_handoff -v
+          if ($LASTEXITCODE -ne 0) { throw "Portable audio controls or PCM continuity check failed" }
           $env:SONORA_TEST_MATROSKA = (Resolve-Path 'dist/audio-tests/fixture-matroska.mka').Path
           & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_playback.py -k test_matroska_waveform -v
           if ($LASTEXITCODE -ne 0) { throw "Portable Matroska waveform check failed" }
