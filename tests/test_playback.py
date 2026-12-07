@@ -117,28 +117,70 @@ class PlaybackTests(unittest.TestCase):
             peaks.append((buffer.pts, max(abs(value) for value, in struct.iter_unpack("<h", data))))
             return Gst.FlowReturn.OK
 
-        def change(action, expected):
+        def change(action, expected, limit=300):
             before = len(peaks)
             pts = peaks[-1][0]
             action()
             self.until(engine, lambda _events: any(expected(peak) for _, peak in peaks[before:]))
             first = next(time for time, peak in peaks[before:] if expected(peak))
-            self.assertLessEqual(first - pts, 300 * Gst.MSECOND)
+            self.assertLessEqual(first - pts, limit * Gst.MSECOND)
             self.assertGreater(first, pts)
             self.assertEqual(engine.wanted, Gst.State.PLAYING)
 
         sink.connect("new-sample", capture)
         self.assertTrue(engine.load(source))
         self.until(engine, lambda _events: peaks and peaks[-1][0] >= 300 * Gst.MSECOND)
-        change(lambda: engine.volume(.25), lambda peak: 749 <= peak <= 751)
-        change(lambda: engine.volume(.25, True), lambda peak: peak == 0)
-        change(lambda: engine.volume(.25, False), lambda peak: 749 <= peak <= 751)
+        limit = 40 if engine.supports("audiobuffersplit") else 300
+        change(lambda: engine.volume(.25), lambda peak: 749 <= peak <= 751, limit)
+        change(lambda: engine.volume(.25, True), lambda peak: peak == 0, limit)
+        change(lambda: engine.volume(.25, False), lambda peak: 749 <= peak <= 751, limit)
         if eq := engine.filters.get("equalizer-10bands"):
             bands = [0] * 10
             bands[5] = 12
             change(lambda: self.assertTrue(engine.update_equalizer(bands)), lambda peak: peak > 1_500)
             change(lambda: self.assertTrue(engine.update_equalizer([0] * 10)), lambda peak: 749 <= peak <= 751)
             self.assertIs(engine.filters["equalizer-10bands"], eq)
+
+    def test_output_volume_targets_stream_and_survives_device_switch(self):
+        Gst.init(None)
+        # Model a sink that provides GstStreamVolume without needing an audio device.
+        def output():
+            return Gst.parse_bin_from_description(
+                "volume name=stream-volume ! fakesink name=renderer sync=true", True)
+
+        default, replacement = output(), output()
+        engine = AudioEngine(default)
+        self.addCleanup(engine.close)
+        engine.volume(.35)
+        self.assertTrue(engine.load(self.file))
+        self.until(engine, lambda _events: engine.started)
+        initial = default.get_by_name("stream-volume")
+        self.assertAlmostEqual(initial.get_property("volume"), .35)
+        if engine.supports("equalizer-10bands"):
+            self.assertTrue(engine.update_equalizer([2] * 10))
+        engine.volume(.2, True)
+        self.assertAlmostEqual(initial.get_property("volume"), .2)
+        self.assertTrue(initial.get_property("mute"))
+
+        device = SimpleNamespace(create_element=lambda _name: replacement)
+        with patch.object(engine, "devices", return_value={"other": ("Other output", device)}):
+            self.assertTrue(engine.choose_device("other"))
+        switched = replacement.get_by_name("stream-volume")
+        preroll = []
+
+        def first_buffer(_pad, _info):
+            preroll.append((switched.get_property("volume"), switched.get_property("mute")))
+            return Gst.PadProbeReturn.REMOVE
+
+        sink = replacement.get_by_name("renderer")
+        sink.get_static_pad("sink").add_probe(Gst.PadProbeType.BUFFER, first_buffer)
+        self.assertTrue(engine.load(self.file))
+        self.until(engine, lambda _events: preroll)
+        level, muted = preroll[0]
+        self.assertAlmostEqual(level, .2)
+        self.assertTrue(muted)
+        engine.volume(.2, False)
+        self.assertFalse(switched.get_property("mute"))
 
     def test_waveform_retains_silence_and_a_right_only_signal(self):
         Gst.init(None)

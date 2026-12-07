@@ -9,8 +9,9 @@ from pathlib import Path
 import gi
 
 gi.require_version("Gst", "1.0")
+gi.require_version("GstAudio", "1.0")
 gi.require_version("GstPbutils", "1.0")
-from gi.repository import GLib, Gst, GstPbutils
+from gi.repository import GLib, Gst, GstAudio, GstPbutils
 
 
 AUDIO_QUEUE_MS = 30
@@ -40,27 +41,44 @@ class AudioEngine:
         self.sink = sink
         self.device = ""
         self.monitor = None
-        # Keep master gain in the filter chain, outside playbin's replaceable soft-volume sink.
-        self.pipeline.set_property("flags", 2 | 2048)
+        # Use the output stream's volume when available, with playbin's downstream fallback.
+        self.pipeline.set_property("flags", 2 | 16 | 2048)
         if sink:
             self.pipeline.set_property("audio-sink", sink)
         self.filters = {}
         self.dsp_profile = None
-        self.master_level = 1.0
-        self.master_muted = False
-        self.master = None
+        self.master_volume = (1.0, False)
         self.pipeline.connect("about-to-finish", self._about_to_finish)
-        self.pipeline.connect("element-setup", self.limit_output_queue)
+        self.pipeline.connect("element-setup", self.setup_output)
         self.configure_dsp()
 
-    @staticmethod
-    def limit_output_queue(_pipeline, element):
-        # playbin feeds its clocked output queue with PCM that has already gone through DSP.
-        factory = element.get_factory()
+    def setup_output(self, _pipeline, element):
         parent = element.get_parent()
-        if (factory and factory.get_name() == "queue" and element.get_name() == "aqueue"
-                and parent and parent.get_name() == "abin"):
-            element.set_property("max-size-time", AUDIO_QUEUE_MS * Gst.MSECOND)
+        if parent is None:
+            return
+        audio_chain = parent.get_name() == "abin"
+        if audio_chain and element.get_name() == "aqueue":
+            # This queue holds PCM that has already gone through EQ.
+            factory = element.get_factory()
+            if factory and factory.get_name() == "queue":
+                element.set_property("max-size-time", AUDIO_QUEUE_MS * Gst.MSECOND)
+        if not element.flags & Gst.ElementFlags.SINK:
+            return
+        if isinstance(element, GstAudio.StreamVolume):
+            output = element
+        elif audio_chain and isinstance(element, Gst.Bin):
+            output = element.get_by_interface(GstAudio.StreamVolume)
+        else:
+            return
+        if output is not None:
+            # A newly selected sink can lose playbin's pending volume on a chain rebuild.
+            # Seed it before the first buffer, including when autoaudiosink changes child.
+            level, muted = self.master_volume
+            if muted:
+                output.set_property("mute", True)
+            output.set_property("volume", level)
+            if not muted:
+                output.set_property("mute", False)
 
     def configure_buffer(self, milliseconds):
         duration = int(milliseconds) * Gst.MSECOND if milliseconds else -1
@@ -138,21 +156,14 @@ class AudioEngine:
     def volume(self, volume, muted=False):
         volume = min(1.0, max(0.0, volume))
         muted = bool(muted)
-        if muted and not self.master_muted:
-            self.master.set_property("mute", True)
-        if volume != self.master_level:
-            self.master.set_property("volume", volume)
-        if not muted and self.master_muted:
-            self.master.set_property("mute", False)
-        self.master_level, self.master_muted = volume, muted
-
-    def make_master_volume(self):
-        element = Gst.ElementFactory.make("volume")
-        if element is None:
-            raise RuntimeError("GStreamer plug-in volume is unavailable.")
-        element.set_property("volume", self.master_level)
-        element.set_property("mute", self.master_muted)
-        return element
+        previous_level, previous_mute = self.master_volume
+        self.master_volume = (volume, muted)
+        if muted and not previous_mute:
+            self.pipeline.set_property("mute", True)
+        if volume != previous_level:
+            self.pipeline.set_property("volume", volume)
+        if not muted and previous_mute:
+            self.pipeline.set_property("mute", False)
 
     def set_following(self, path=None, *, gain=0.0):
         with self.lock:
@@ -281,11 +292,7 @@ class AudioEngine:
         splitter = Gst.ElementFactory.make("audiobuffersplit")
         if splitter:
             Gst.util_set_object_arg(splitter, "output-buffer-duration", "1/100")
-        if not filters and not self.filters and not splitter and self.master is not None:
-            self.dsp_profile = profile
-            return
-        master = self.make_master_volume()
-        chain = master
+        chain = None
         if filters or splitter:
             chain = Gst.Bin.new("sonora-dsp")
             items = [Gst.ElementFactory.make("audioconvert")]
@@ -303,17 +310,17 @@ class AudioEngine:
                 elif kind == "audiopanorama" and "equalizer-10bands" in filters:
                     items.append(Gst.ElementFactory.make("audioconvert"))
                 items.append(element)
-            items.extend((Gst.ElementFactory.make("audioconvert"), master))
+            if filters:
+                items.append(Gst.ElementFactory.make("audioconvert"))
             for current in items:
                 chain.add(current)
             for source, target in zip(items, items[1:]):
                 if not source.link(target):
                     raise RuntimeError("Unable to link the audio filter chain.")
             chain.add_pad(Gst.GhostPad.new("sink", items[0].get_static_pad("sink")))
-            chain.add_pad(Gst.GhostPad.new("src", master.get_static_pad("src")))
+            chain.add_pad(Gst.GhostPad.new("src", items[-1].get_static_pad("src")))
         self.stop()
         self.filters = filters
-        self.master = master
         self.pipeline.set_property("audio-filter", chain)
         self.dsp_profile = profile
 

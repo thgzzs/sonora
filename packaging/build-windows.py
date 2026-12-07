@@ -16,7 +16,7 @@ level mpg123 ogg opus opusparse playback replaygain spectrum taglib typefindfunc
 vorbis wavpack wavparse wasapi wasapi2
 """.split()
 REQUIRED = {"aiff", "apetag", "app", "asf", "audiobuffersplit", "audioconvert", "audioresample", "coreelements", "flac", "level", "playback",
-            "typefindfunctions", "volume", "wavpack"}
+            "typefindfunctions", "volume", "wasapi2", "wavpack"}
 PYTHON_DEV = {"site-packages", "test", "idlelib", "tkinter", "turtledemo", "ensurepip", "distutils", "venv", "pydoc_data"}
 COPY_IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "*.a", "*.lib", "*.h", "_test*.pyd",
                                      "_ctypes_test*.pyd", "_tkinter*.pyd", "xxlimited*.pyd")
@@ -75,7 +75,7 @@ def package(prefix, out, repo, audio_ffmpeg=None):
     for item in (prefix / "lib" / "girepository-1.0").glob("*.typelib"):
         if item.name.startswith(("Gst", "GLib-", "GLibWin32-", "GObject-", "GModule-", "Gio-", "GIRepository-")):
             install(item)
-    for pattern in ("libgstreamer-1.0-*.dll", "libgstpbutils-1.0-*.dll", "libgirepository-*.dll",
+    for pattern in ("libgstreamer-1.0-*.dll", "libgstaudio-1.0-*.dll", "libgstpbutils-1.0-*.dll", "libgirepository-*.dll",
                     "libglib-2.0-*.dll", "libgobject-2.0-*.dll", "libgio-2.0-*.dll", "libgmodule-2.0-*.dll"):
         for item in (prefix / "bin").glob(pattern):
             install(item)
@@ -86,7 +86,7 @@ def package(prefix, out, repo, audio_ffmpeg=None):
         for item in matches:
             install(item)
             available.add(name)
-    if not REQUIRED <= available or not ({"wasapi", "wasapi2"} & available):
+    if not REQUIRED <= available:
         raise RuntimeError(f"Required GStreamer components missing: {REQUIRED - available}; available: {sorted(available)}")
     scanner = next(path for path in prefix.rglob("gst-plugin-scanner.exe") if path.is_file())
     install(scanner, Path("libexec/gstreamer-1.0") / scanner.name)

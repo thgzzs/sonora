@@ -74,8 +74,9 @@ class WindowTests(unittest.TestCase):
                     window.resize(1760, 760)
                     self.qt.processEvents()
                     ordered = (window.previous_button, window.play_button, window.next_button, window.shuffle_button,
-                               window.repeat_button, window.elapsed, window.seekbar, window.remaining, window.equalizer_button,
-                               window.track_icon, window.favorite, window.volume_button, window.fullscreen_button)
+                               window.repeat_button, window.elapsed, window.seekbar, window.remaining, window.track_icon,
+                               window.favorite, window.equalizer_button, window.output_button, window.volume_button,
+                               window.fullscreen_button)
                     centers = [widget.mapTo(window, widget.rect().center()) for widget in ordered]
                     self.assertEqual([point.x() for point in centers], sorted(point.x() for point in centers))
                     self.assertLessEqual(max(point.y() for point in centers) - min(point.y() for point in centers), 1)
@@ -86,6 +87,10 @@ class WindowTests(unittest.TestCase):
                         for widget in (*ordered, window.volume_bar, window.volume_readout):
                             box = QRect(widget.mapTo(player, QPoint()), widget.size())
                             self.assertTrue(player.rect().contains(box), (width, widget.accessibleName(), box))
+                        eq, output = window.equalizer_button, window.output_button
+                        self.assertTrue(eq.isVisible() and output.isVisible())
+                        self.assertEqual(eq.geometry().right() + 1 + eq.parentWidget().layout().spacing(),
+                                         output.geometry().left())
                     window.resize(455, 380)
                     window.equalizer_button.click()
                     self.qt.processEvents()
@@ -344,7 +349,7 @@ class WindowTests(unittest.TestCase):
                 self.assertIn("Paused", call(f"{PROPERTIES}.Get", PLAYER, "PlaybackStatus"))
                 call(f"{PROPERTIES}.Set", PLAYER, "Volume", "<0.3>")
                 self.wait_for(lambda: window.volume == 30)
-                self.assertAlmostEqual(window.engine.master.get_property("volume"), .3, places=6)
+                self.assertAlmostEqual(window.engine.pipeline.get_property("volume"), .3, places=6)
                 call(f"{PLAYER}.Seek", "1000000")
                 self.wait_for(lambda: window.position >= 900)
                 call(f"{PLAYER}.Play")
@@ -635,15 +640,18 @@ class WindowTests(unittest.TestCase):
             self.wait_for(lambda: abs(first.position - slider.position_at(end.x())) < 100)
             first.toggle_play()
             processor = first.processing_label
-            first.volume_bar.setValue(42)
+            first.volume_bar.setSliderDown(True)
+            first.volume_bar.setSliderPosition(42)
+            self.assertAlmostEqual(first.engine.pipeline.get_property("volume"), .42)
             self.assertIs(first.processing_label, processor)
             self.assertEqual(first.volume_readout.text(), "42%")
             first.toggle_mute()
-            self.assertTrue(first.engine.master.get_property("mute"))
+            self.assertTrue(first.engine.pipeline.get_property("mute"))
+            first.volume_bar.setSliderDown(False)
             first.volume_bar.setValue(0)
             first.toggle_mute()
             self.assertEqual(first.volume, 42)
-            self.assertFalse(first.engine.master.get_property("mute"))
+            self.assertFalse(first.engine.pipeline.get_property("mute"))
             track_id = first.current.id
             QTest.mouseClick(first.song_title, Qt.MouseButton.LeftButton)
             self.assertEqual(first.selection, ("Track", track_id))

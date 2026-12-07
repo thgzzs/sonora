@@ -1172,8 +1172,6 @@ class Window(QMainWindow):
         self.remaining = label("−0:00", "mono")
         self.remaining.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         timeline_row.addWidget(self.remaining)
-        self.equalizer_button = self.control("Equalizer", "equalizer", self.toggle_equalizer, size=27)
-        timeline_row.addWidget(self.equalizer_button, 0, Qt.AlignmentFlag.AlignVCenter)
         self.player_timeline = timeline
 
         identity = QWidget()
@@ -1204,7 +1202,10 @@ class Window(QMainWindow):
         extra_row.addWidget(self.format_button)
         extra_row.addWidget(self.control("Playback queue", "queue", lambda: self.show_inspector("Queue"), size=29))
         extra_row.addWidget(self.control("Lyrics", "lyrics", lambda: self.show_inspector("Lyrics"), size=29))
-        extra_row.addWidget(self.control("Choose output device", "device", self.output_menu, size=29))
+        self.equalizer_button = self.control("Equalizer", "equalizer", self.toggle_equalizer, size=29)
+        self.output_button = self.control("Choose output device", "device", self.output_menu, size=29)
+        extra_row.addWidget(self.equalizer_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        extra_row.addWidget(self.output_button, 0, Qt.AlignmentFlag.AlignVCenter)
         self.volume_controls = QWidget()
         volume_row = stack(self.volume_controls, horizontal=True, spacing=4)
         self.volume_button = self.control("Mute or unmute", "volume", self.toggle_mute, size=29)
@@ -1247,7 +1248,7 @@ class Window(QMainWindow):
             for column, weight in enumerate((0, 3 if compact else 4, 0 if compact else 2, 0)):
                 row.setColumnStretch(column, weight)
             for entry in self.player_extras:
-                if entry is not self.format_button and entry is not self.volume_controls:
+                if entry not in (self.format_button, self.equalizer_button, self.output_button, self.volume_controls):
                     entry.setVisible(not narrow)
             self.format_button.setVisible(bool(self.current) and not narrow)
             self.player_more.setVisible(narrow)
@@ -1258,7 +1259,6 @@ class Window(QMainWindow):
         menu.addAction(self.text("Now playing"), lambda: self.show_inspector("Playing"))
         menu.addAction(self.text("Queue"), lambda: self.show_inspector("Queue"))
         menu.addAction(self.text("Lyrics"), lambda: self.show_inspector("Lyrics"))
-        menu.addAction(self.text("Audio output"), self.output_menu)
         menu.addAction(self.text("Focus view"), lambda: self.set_mode("Focus"))
         menu.exec(self.player_more.mapToGlobal(self.player_more.rect().bottomLeft()))
 
@@ -2046,7 +2046,7 @@ class Window(QMainWindow):
         processing = [filters[key] for key in self.engine.filters if key in filters
                       and (key != "equalizer-10bands" or any(self.dsp["bands"]))]
         if self.volume < 100 or self.muted:
-            processing.append("Muted" if self.muted or not self.volume else "Software volume")
+            processing.append("Muted" if self.muted or not self.volume else "App volume")
         return " · ".join(processing) if processing else "GStreamer → system audio"
 
     def output_menu(self):

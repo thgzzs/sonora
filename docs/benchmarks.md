@@ -153,12 +153,12 @@ The prototype gives the timeline more horizontal space. The responsive layout ke
 
 ## Live audio controls
 
-On the same Debian host with GStreamer 1.26.2, an eight-second 48 kHz PCM WAV was rendered to a clocked software sink. Three launches per revision measured from each control call to the first output buffer with the changed gain or mute state. The prior revision filled roughly one second of its audio queue after DSP. The revision limits that queue to 30 ms and uses 10 ms PCM buffers when the GStreamer splitter is available.
+On the same Debian host with GStreamer 1.26.2, an eight-second 48 kHz PCM WAV was rendered to a clocked software sink. Three launches per revision measured from each control call to the first output buffer with the changed gain or mute state. The initial implementation filled roughly one second of its audio queue after DSP. The shorter queue stage capped it at 30 ms and used 10 ms PCM buffers. The current implementation moves master volume and mute out of DSP and into the output stream. A sink without its own volume control uses playbin's fallback after the queue.
 
-| Control | Previous draft | Revised draft |
-| --- | ---: | ---: |
-| Volume | 1,150–1,151 ms | 58–59 ms |
-| Mute | 1,112–1,114 ms | 55–56 ms |
-| Unmute | 1,112–1,115 ms | 54–59 ms |
+| Control | Initial DSP volume | DSP volume with shorter queue | Output volume with software sink |
+| --- | ---: | ---: | ---: |
+| Volume | 1,150–1,151 ms | 58–59 ms | 18–20 ms |
+| Mute | 1,112–1,114 ms | 55–56 ms | 15–16 ms |
+| Unmute | 1,112–1,115 ms | 54–59 ms | 14–17 ms |
 
-The live-control regression checks audio samples while volume, mute and EQ change during playback. Separate checks verify 32-bit PCM at flat EQ and continuity across a FLAC-to-WAV boundary that falls between 10 ms blocks. These timings describe the software output. Drivers, wireless links and physical audio devices have their own buffering.
+The live-control regression checks audio samples while volume, mute and EQ change. The output-switch test verifies that a replacement stream receives the saved volume and mute before its first buffer. Separate checks verify 32-bit PCM at Flat EQ and continuity across a FLAC-to-WAV boundary between 10 ms blocks. Windows shared-mode WASAPI applies native gain at the output stream. The software benchmark does not measure an actual Windows audio device.
