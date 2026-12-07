@@ -116,7 +116,7 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QLabel#muted, QLabel#caption {{ color:{c['dim']}; }}
     QLabel#caption {{ font-size:11px; font-weight:700; }}
     QLabel#accent {{ color:{c['accent']}; font-size:11px; font-weight:700; }}
-    QLabel#wordmark {{ font-size:25px; font-weight:760; }}
+    QLabel#wordmark {{ font-family:'Geist'; font-size:25px; font-weight:600; }}
     QLabel#heading {{ font-size:30px; font-weight:760; }}
     QLabel#featureTitle {{ font-size:22px; font-weight:740; }}
     QLabel#lyric {{ font-size:17px; font-weight:650; }}
@@ -183,6 +183,9 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QSlider::groove:horizontal {{ height:4px; border-radius:2px; background:{c['line']}; }}
     QSlider::sub-page:horizontal {{ background:{c['accent']}; border-radius:2px; }}
     QSlider::handle:horizontal {{ background:{c['accent']}; width:9px; border-radius:4px; margin:-3px 0; }}
+    QSlider#equalizerBand::groove:vertical {{ width:4px; border-radius:2px; background:{c['line']}; }}
+    QSlider#equalizerBand::handle:vertical {{ background:{c['accent']}; height:10px; margin:0 -6px; border-radius:5px; }}
+    QSlider#equalizerBand::handle:vertical:hover {{ background:{c['text']}; }}
     QSlider:focus {{ border:1px solid {c['accent']}; border-radius:4px; }}
     QSlider:disabled::handle {{ background:{c['line']}; }}
     QToolTip {{ background:{c['panel']}; color:{c['text']}; border:1px solid {c['line']}; padding:5px; }}
@@ -843,11 +846,14 @@ class TransportSlider(QSlider):
         self.shape_key = None
         self.waveform_alpha = 0.0
         self.waveform_hovered = False
+        self.waveform_keyboard = False
         if timeline:
             self.motion_enabled = motion_enabled
             self.waveform_fade = QVariantAnimation(self)
             self.waveform_fade.setEasingCurve(QEasingCurve.Type.InOutQuad)
             self.waveform_fade.valueChanged.connect(self.set_waveform_alpha)
+            self.sliderPressed.connect(self.fade_waveform)
+            self.sliderReleased.connect(self.fade_waveform)
         self.setMinimumWidth(56)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -865,7 +871,8 @@ class TransportSlider(QSlider):
         self.update()
 
     def fade_waveform(self):
-        target = float(bool(self.waveform_hovered and self.peaks))
+        visible = self.waveform_hovered or self.waveform_keyboard or self.isSliderDown()
+        target = float(bool(visible and self.peaks))
         self.waveform_fade.stop()
         if self.waveform_alpha == target:
             return
@@ -889,10 +896,24 @@ class TransportSlider(QSlider):
             self.waveform_hovered = False
             self.fade_waveform()
 
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        if self.timeline:
+            self.waveform_keyboard = event.reason() in (
+                Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason, Qt.FocusReason.ShortcutFocusReason)
+            self.fade_waveform()
+
+    def focusOutEvent(self, event):
+        super().focusOutEvent(event)
+        if self.timeline:
+            self.waveform_keyboard = False
+            self.fade_waveform()
+
     def hideEvent(self, event):
         super().hideEvent(event)
         if self.timeline:
             self.waveform_hovered = False
+            self.waveform_keyboard = False
             self.waveform_fade.stop()
             self.set_waveform_alpha(0.0)
 
@@ -956,10 +977,11 @@ class TransportSlider(QSlider):
                 start = i * length // count
                 end = (i + 1) * length // count
                 level = max(self.peaks[start:end])
-                bottom = track.center().y() - 2
-                height = 1 + level * max(1, bottom - track.top() - 1)
+                axis = track.center().y()
+                height = 1 + level * max(1, axis - track.top() - 3)
                 x = track.left() + ((count - i - 1 if reverse else i) + .5) * step
-                path.addRoundedRect(QRectF(x - width / 2, bottom - height, width, height), 1, 1)
+                path.addRoundedRect(QRectF(x - width / 2, axis - 2 - height, width, height), 1, 1)
+                path.addRoundedRect(QRectF(x - width / 2, axis + 2, width, height), 1, 1)
             self.shape = path
             self.shape_key = key
         return self.shape

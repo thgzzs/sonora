@@ -14,9 +14,9 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
-from PySide6.QtGui import QEnterEvent, QFontInfo
+from PySide6.QtGui import QEnterEvent, QFocusEvent, QFont, QFontInfo
 from PySide6.QtTest import QSignalSpy, QTest
-from PySide6.QtWidgets import QApplication, QDialogButtonBox, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLabel, QSystemTrayIcon
 
 from sonora import playback
 from sonora.app import Window
@@ -88,15 +88,34 @@ class WindowTests(unittest.TestCase):
                             self.assertTrue(player.rect().contains(box), (width, widget.accessibleName(), box))
                     window.resize(455, 380)
                     window.equalizer_button.click()
+                    self.qt.processEvents()
+                    popup = window.equalizer_popup
+                    self.assertTrue(popup.isVisible())
+                    self.assertIsNone(window.settings_view)
+                    centers = [band.mapTo(popup, band.rect().center()) for band in popup.bands]
+                    self.assertTrue(all(band.orientation() == Qt.Orientation.Vertical for band in popup.bands))
+                    self.assertEqual(len({point.x() for point in centers}), 10)
+                    self.assertEqual(len({point.y() for point in centers}), 1)
+                    self.assertTrue(all(popup.rect().contains(point) for point in centers))
+                    if window.engine.supports("equalizer-10bands"):
+                        popup.preset.setCurrentIndex(popup.preset.findData("Warm"))
+                        equalizer = window.engine.filters["equalizer-10bands"]
+                        self.assertEqual(equalizer.get_property("band0"), 3)
+                        popup.bands[0].setValue(-2)
+                        self.assertIs(equalizer, window.engine.filters["equalizer-10bands"])
+                        self.assertEqual(equalizer.get_property("band0"), -2)
+                        self.assertEqual(popup.preset.currentData(), "Custom")
+                        window.save_state()
+                        self.assertEqual(db.setting("preferences")["dsp"]["bands"][0], -2)
+                    popup.close()
+                    window.preferences()
                     settings = window.settings_view
-                    self.assertIs(settings.tabs.currentWidget(), settings.equalizer_tab)
-                    for index in (0, 2, 3, 4):
+                    for index in range(settings.tabs.count()):
                         settings.tabs.setCurrentIndex(index)
                         self.qt.processEvents()
                         pane = settings.tabs.currentWidget()
                         self.assertGreater(pane.viewport().width(), 280)
                         self.assertGreater(pane.viewport().height(), 130)
-                    self.assertTrue(all(field.isVisibleTo(settings.tabs.widget(2)) for field in settings.bands))
                 finally:
                     window.close()
 
@@ -111,7 +130,10 @@ class WindowTests(unittest.TestCase):
         slider.set_peaks((.3, .9, .5, .7) * 15)
         self.assertEqual(slider.waveform_alpha, 0)
         track = slider.track()
-        self.assertLess(slider.waveform_shape(track).boundingRect().bottom(), track.center().y())
+        bounds = slider.waveform_shape(track).boundingRect()
+        self.assertGreater(bounds.bottom(), track.center().y() + 10)
+        self.assertLess(bounds.top(), track.center().y() - 10)
+        self.assertEqual(bounds.center().y(), track.center().y())
 
         center = QPointF(slider.rect().center())
         enter = lambda: QApplication.sendEvent(slider, QEnterEvent(center, center, center))
@@ -125,6 +147,10 @@ class WindowTests(unittest.TestCase):
         enter()
         self.assertEqual(slider.waveform_alpha, 1)
         leave()
+        self.assertEqual(slider.waveform_alpha, 0)
+        QApplication.sendEvent(slider, QFocusEvent(QEvent.Type.FocusIn, Qt.FocusReason.TabFocusReason))
+        self.assertEqual(slider.waveform_alpha, 1)
+        QApplication.sendEvent(slider, QFocusEvent(QEvent.Type.FocusOut, Qt.FocusReason.TabFocusReason))
         self.assertEqual(slider.waveform_alpha, 0)
 
         updates = QSignalSpy(slider.valueChanged)
@@ -235,7 +261,7 @@ class WindowTests(unittest.TestCase):
                 self.assertIs(window.display_stack.currentWidget(), settings)
                 self.assertFalse(window.player_view.isVisible())
                 self.assertEqual([settings.tabs.tabText(i) for i in range(settings.tabs.count())],
-                                 ["Appearance", "Audio", "Equalizer", "Desktop", "Shortcuts"])
+                                 ["Appearance", "Audio", "Desktop", "Shortcuts"])
                 settings.theme.setCurrentIndex(settings.theme.findData("Light"))
                 settings.choose_accent("#c2633d")
                 self.assertEqual(settings.surfaces[0].tint.name(), "#c2633d")
@@ -390,6 +416,9 @@ class WindowTests(unittest.TestCase):
             first = make_window()
             self.assertEqual(QFontInfo(first.song_title.font()).family(), "Geist")
             self.assertEqual(QFontInfo(first.elapsed.font()).family(), "Geist")
+            mark = first.findChild(QLabel, "wordmark")
+            self.assertEqual(QFontInfo(mark.font()).family(), "Geist")
+            self.assertEqual(mark.font().weight(), QFont.Weight.DemiBold)
             first.import_paths([str(root)])
             self.wait_for(lambda: first.scan_thread is None and len(database.tracks()) == 2,
                           diagnostic=lambda: f"Import status: {first.notice}. {first.notice_label.toolTip()}")
@@ -421,11 +450,11 @@ class WindowTests(unittest.TestCase):
             self.assertIs(first.processing_label, processor)
             self.assertEqual(first.volume_readout.text(), "42%")
             first.toggle_mute()
-            self.assertTrue(first.engine.pipeline.get_property("mute"))
+            self.assertTrue(first.engine.master.get_property("mute"))
             first.volume_bar.setValue(0)
             first.toggle_mute()
             self.assertEqual(first.volume, 42)
-            self.assertFalse(first.engine.pipeline.get_property("mute"))
+            self.assertFalse(first.engine.master.get_property("mute"))
             track_id = first.current.id
             QTest.mouseClick(first.song_title, Qt.MouseButton.LeftButton)
             self.assertEqual(first.selection, ("Track", track_id))

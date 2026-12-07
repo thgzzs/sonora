@@ -89,6 +89,22 @@ class PlaybackTests(unittest.TestCase):
         self.assertGreater(min(peaks[len(peaks) * 2 // 3: -2]), .7)
         self.assertEqual(decode_peaks(source, 2000, lambda: True), ())
 
+    def test_matroska_waveform_while_the_same_file_is_playing(self):
+        filename = os.environ.get("SONORA_TEST_MATROSKA")
+        path = Path(filename) if filename else self.root / "waveform.mka"
+        if not filename:
+            subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
+                            "sine=frequency=440:sample_rate=48000:duration=2", "-c:a", "flac", str(path)], check=True)
+        engine, _ = self.make_engine()
+        for attempt in range(4):
+            with self.subTest(attempt=attempt):
+                self.assertTrue(engine.load(path))
+                peaks = decode_peaks(path, 2000, lambda: False)
+                self.assertEqual(len(peaks), 250)
+                self.assertGreater(min(peaks[10:-10]), .9)
+                self.until(engine, lambda _events: engine.position() > 100)
+                engine.stop()
+
     def test_gapless_handoff_at_sink(self):
         engine, sink = self.make_engine("appsink", sync=True)
         sink.set_property("caps", Gst.Caps.from_string("audio/x-raw,format=S16LE,rate=96000,channels=2,layout=interleaved"))
@@ -106,6 +122,43 @@ class PlaybackTests(unittest.TestCase):
         events = self.until(engine, lambda events: ("ended", None) in events)
         self.assertEqual(events.count(("advance", (self.root / "source.wav").as_uri())), 1)
         self.assertEqual(b"".join(chunk[2] for chunk in chunks), self.pcm * 2)
+
+    def test_master_volume_retains_gain_and_mute_across_streams(self):
+        engine, sink = self.make_engine("appsink")
+        sink.set_property("caps", Gst.Caps.from_string("audio/x-raw,format=S16LE,rate=96000,channels=2,layout=interleaved"))
+        sink.set_property("emit-signals", True)
+        chunks = []
+
+        def capture(appsink):
+            buffer = appsink.emit("pull-sample").get_buffer()
+            chunks.append(buffer.extract_dup(0, buffer.get_size()))
+            return Gst.FlowReturn.OK
+
+        sink.connect("new-sample", capture)
+        reference = [sample for sample, in struct.iter_unpack("<h", self.pcm)]
+        engine.volume(.25)
+        for filename, following, muted in (
+            (self.file, self.root / "source.wav", False),
+            (self.root / "source.wav", None, False),
+            (self.file, self.root / "source.wav", True),
+        ):
+            with self.subTest(filename=filename.name, following=bool(following), muted=muted):
+                if muted:
+                    engine.volume(.25, True)
+                    if engine.supports("spectrum"):
+                        engine.configure_dsp(spectrum=True)
+                chunks.clear()
+                self.assertTrue(engine.load(filename, following=following))
+                events = self.until(engine, lambda events: ("ended", None) in events)
+                if following:
+                    self.assertIn(("advance", following.as_uri()), events)
+                result = [sample for sample, in struct.iter_unpack("<h", b"".join(chunks))]
+                expected = reference * (2 if following else 1)
+                self.assertEqual(len(result), len(expected))
+                if muted:
+                    self.assertFalse(any(result))
+                else:
+                    self.assertLessEqual(max(abs(value - source * .25) for value, source in zip(result, expected)), 1)
 
     def test_decoder_format_matrix(self):
         cases = (("mp3", "libmp3lame"), ("m4a", "aac"), ("ogg", "libvorbis"),

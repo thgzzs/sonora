@@ -12,21 +12,38 @@ from .playback import GLib, Gst
 PEAKS = 320
 
 
+def select_audio_stream(_source, collection, stream):
+    for index in range(collection.get_size()):
+        candidate = collection.get_stream(index)
+        if candidate.get_stream_type() & Gst.StreamType.AUDIO:
+            return int(candidate.get_stream_id() == stream.get_stream_id())
+    return 0
+
+
 def decode_peaks(path, duration, canceled, start=0, end=0):
     if canceled() or duration <= 0 or not Gst.ElementFactory.find("level"):
         return ()
     count = min(PEAKS, max(1, duration // 8))
     total = duration * Gst.MSECOND
     interval = max(Gst.MSECOND, total // count)
-    decoder = Gst.ElementFactory.make("playbin3")
-    if decoder is None:
+    source = Gst.ElementFactory.make("uridecodebin3")
+    if source is None:
         return ()
     sink = Gst.parse_bin_from_description("audioconvert ! level name=peaks ! fakesink sync=false", True)
     meter = sink.get_by_name("peaks")
     meter.set_property("interval", interval)
-    decoder.set_property("audio-sink", sink)
-    decoder.set_property("flags", 2)  # Decode only the audio stream.
-    decoder.set_property("uri", Path(path).absolute().as_uri())
+    sink_pad = sink.get_static_pad("sink")
+
+    def link_audio(_source, pad):
+        if pad.get_name().startswith("audio_") and not sink_pad.is_linked():
+            pad.link(sink_pad)
+
+    source.connect("select-stream", select_audio_stream)
+    source.connect("pad-added", link_audio)
+    source.set_property("uri", Path(path).absolute().as_uri())
+    decoder = Gst.Pipeline.new()
+    decoder.add(source)
+    decoder.add(sink)
     peaks = [0.0] * count
     messages = Gst.MessageType.ELEMENT | Gst.MessageType.ERROR | Gst.MessageType.EOS
     bus = decoder.get_bus()

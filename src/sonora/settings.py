@@ -5,51 +5,17 @@ import json
 import re
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QKeySequence
 from PySide6.QtWidgets import (
-    QCheckBox, QColorDialog, QFileDialog, QFormLayout, QGridLayout, QLineEdit, QListWidget,
+    QCheckBox, QColorDialog, QFileDialog, QFormLayout, QLineEdit, QListWidget,
     QListWidgetItem, QScrollArea, QSlider, QSystemTrayIcon, QTabWidget, QWidget,
 )
 
 from .i18n import LANGUAGES
 from .ui import ChoiceBox, GlassPanel, NumberField, PageFade, THEMES, button, label, stack, stylesheet, theme_palette, widget_palette
 
-FREQUENCIES = ("29", "59", "119", "237", "474", "947", "1.89k", "3.77k", "7.53k", "15k")
-PRESETS = {"Flat": [0] * 10, "Warm": [3, 3, 2, 1, 0, 0, -1, -1, -2, -2],
-           "Vocal presence": [-2, -2, -1, 0, 1, 2, 3, 2, 0, -1]}
 SWATCHES = {"Lavender": "#c1adff", "Sea glass": "#54cbb1", "Sky": "#68a9ed", "Amber": "#e5a448", "Rose": "#da7793", "Mint": "#81c67b"}
-
-
-class EqualizerGrid(QWidget):
-    def __init__(self, cells):
-        super().__init__()
-        self.cells = cells
-        self.columns = 0
-        self.grid = QGridLayout(self)
-        self.grid.setContentsMargins(0, 0, 0, 0)
-        self.grid.setSpacing(8)
-        self.arrange(5)
-
-    def arrange(self, columns):
-        if columns == self.columns:
-            return
-        for cell in self.cells:
-            self.grid.removeWidget(cell)
-        for column in range(max(self.columns, columns)):
-            self.grid.setColumnStretch(column, int(column < columns))
-        for index, cell in enumerate(self.cells):
-            self.grid.addWidget(cell, index // columns, index % columns)
-        self.columns = columns
-
-    def minimumSizeHint(self):
-        return QSize(max(cell.minimumSizeHint().width() for cell in self.cells), self.grid.minimumSize().height())
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        gap = self.grid.spacing()
-        width = max(cell.minimumSizeHint().width() for cell in self.cells)
-        self.arrange(max(1, min(5, (event.size().width() + gap) // (width + gap))))
 
 
 class SettingsPage(QWidget):
@@ -84,7 +50,6 @@ class SettingsPage(QWidget):
 
         self.build_appearance(navigation)
         self.build_audio()
-        self.build_equalizer()
         self.build_desktop()
         self.build_shortcuts()
         self.tabs.currentChanged.connect(self.tab_changed)
@@ -313,38 +278,6 @@ class SettingsPage(QWidget):
         self.analyzer.toggled.connect(self.spectrum_size.setEnabled)
         self.row(form, "Spectrum preset", self.spectrum_size)
 
-    def build_equalizer(self):
-        content = self.tab("Equalizer")
-        self.equalizer_tab = self.tabs.widget(self.tabs.count() - 1)
-        available = self.host.engine.supports("equalizer-10bands")
-        preset = self.combo(((name, name) for name in ("Custom", *PRESETS)), "Custom")
-        preset.setEnabled(available)
-        form = self.form(content)
-        self.row(form, "Preset", preset)
-        self.bands = []
-        cells = []
-        for index, frequency in enumerate(FREQUENCIES):
-            cell = QWidget()
-            inside = stack(cell, spacing=5)
-            caption = label(f"{frequency} Hz", "mono")
-            caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            inside.addWidget(caption)
-            level = self.spin(-12, 12, self.dsp["bands"][index])
-            level.setAccessibleName(f"{frequency} Hz")
-            level.setEnabled(available)
-            inside.addWidget(level)
-            self.bands.append(level)
-            cells.append(cell)
-        content.addWidget(EqualizerGrid(cells))
-
-        def set_preset():
-            for field, value in zip(self.bands, PRESETS.get(preset.currentData(), ())):
-                field.setValue(value)
-
-        preset.currentIndexChanged.connect(set_preset)
-        if not available:
-            content.addWidget(label(self.t("The GStreamer equalizer plug-in is unavailable."), "muted"))
-
     def build_desktop(self):
         content = self.tab("Desktop")
         tray_available = QSystemTrayIcon.isSystemTrayAvailable()
@@ -405,7 +338,7 @@ class SettingsPage(QWidget):
             self.show_error("Settings were unchanged because a keyboard shortcut is invalid or duplicated.")
             return
         dsp = dict(replaygain=self.gain.isChecked(), album_gain=self.album_gain.isChecked(),
-                   bands=[field.value() for field in self.bands], preamp=self.preamp.value(),
+                   bands=self.host.dsp["bands"], preamp=self.preamp.value(),
                    balance=self.balance.value() / 100, spectrum=self.analyzer.isChecked(),
                    spectrum_bands=self.spectrum_size.currentData())
         hidden = [item.data(Qt.ItemDataRole.UserRole) for i in range(self.navigation.count())

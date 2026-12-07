@@ -12,7 +12,7 @@ When Sonora exits, its launcher closes the per-launch Windows job that contains 
 
 The Windows archive includes Python, the Qt modules Sonora uses, GStreamer and the libraries needed by their plug-ins. The native workflow rebuilds shared FFmpeg DLLs from a pinned release, with audio decoding, local file demuxing and the library interfaces required by the GStreamer plug-in. The full MSYS2 FFmpeg stays on the build host to generate fixtures and establish the reference decoder registry. The staged portable runtime keeps only DLLs reached from its imports and verifies that no full FFmpeg DLL is substituted. The licensed source reference and build options ship in `third-party-licenses/sonora-ffmpeg`.
 
-The Debian package declares runtime components as system dependencies. The Windows package omits Qt test bindings, the offscreen test plug-in, Python development modules, and encoder- or test-only plug-ins. The solid 7z and ZIP contain the same runtime. The Windows workflow publishes an unpacked size, archive sizes, SHA-256 hashes and the largest files alongside its test artifacts.
+The Debian package declares runtime components as system dependencies. The Windows package omits Qt test bindings, the offscreen test plug-in, Python development modules, and encoder- or test-only plug-ins. The solid 7z and ZIP contain the same runtime. The Windows workflow publishes an unpacked size, archive sizes, SHA-256 hashes, runtime-group totals and the largest files alongside its test artifacts. Shared DLLs are counted once.
 
 ## Build and verification
 

@@ -35,10 +35,15 @@ class AudioEngine:
         self.sink = sink
         self.device = ""
         self.monitor = None
-        self.pipeline.set_property("flags", 2 | 16 | 2048)
+        # Keep master gain in the filter chain, outside playbin's replaceable soft-volume sink.
+        self.pipeline.set_property("flags", 2 | 2048)
         if sink:
             self.pipeline.set_property("audio-sink", sink)
         self.filters = {}
+        self.master_level = 1.0
+        self.master_muted = False
+        self.master = self.make_master_volume()
+        self.pipeline.set_property("audio-filter", self.master)
         self.pipeline.connect("about-to-finish", self._about_to_finish)
 
     def configure_buffer(self, milliseconds):
@@ -115,8 +120,21 @@ class AudioEngine:
         return max(0, value - self.segment_start) // Gst.MSECOND if ok else 0
 
     def volume(self, volume, muted=False):
-        self.pipeline.set_property("volume", min(1.0, max(0.0, volume)))
-        self.pipeline.set_property("mute", muted)
+        self.master_level = min(1.0, max(0.0, volume))
+        self.master_muted = bool(muted)
+        if self.master_muted:
+            self.master.set_property("mute", True)
+        self.master.set_property("volume", self.master_level)
+        if not self.master_muted:
+            self.master.set_property("mute", False)
+
+    def make_master_volume(self):
+        element = Gst.ElementFactory.make("volume")
+        if element is None:
+            raise RuntimeError("GStreamer plug-in volume is unavailable.")
+        element.set_property("volume", self.master_level)
+        element.set_property("mute", self.master_muted)
+        return element
 
     def set_following(self, path=None, *, gain=0.0):
         with self.lock:
@@ -214,9 +232,7 @@ class AudioEngine:
 
     def configure_dsp(self, *, replaygain=False, album_gain=False, bands=(), preamp=0, balance=0,
                       spectrum=False, spectrum_bands=32):
-        self.stop()
-        filters = []
-        self.filters = {}
+        filters = {}
         for kind, enabled in [
             ("rgvolume", replaygain), ("equalizer-10bands", any(bands)),
             ("volume", preamp != 0), ("audiopanorama", balance != 0), ("spectrum", spectrum),
@@ -225,35 +241,48 @@ class AudioEngine:
                 element = Gst.ElementFactory.make(kind)
                 if element is None:
                     raise RuntimeError(f"GStreamer plug-in {kind} is unavailable.")
-                filters.append(element)
-                self.filters[kind] = element
-        if "equalizer-10bands" in self.filters:
+                filters[kind] = element
+        if "equalizer-10bands" in filters:
             for i, gain in enumerate(bands):
-                self.filters["equalizer-10bands"].set_property(f"band{i}", gain)
-        if "volume" in self.filters:
-            self.filters["volume"].set_property("volume", 10 ** (preamp / 20))
-        if "audiopanorama" in self.filters:
-            self.filters["audiopanorama"].set_property("panorama", balance)
-        if "rgvolume" in self.filters:
-            gain = self.filters["rgvolume"]
+                filters["equalizer-10bands"].set_property(f"band{i}", gain)
+        if "volume" in filters:
+            filters["volume"].set_property("volume", 10 ** (preamp / 20))
+        if "audiopanorama" in filters:
+            filters["audiopanorama"].set_property("panorama", balance)
+        if "rgvolume" in filters:
+            gain = filters["rgvolume"]
             gain.set_property("album-mode", album_gain)
             gain.get_static_pad("sink").add_probe(Gst.PadProbeType.EVENT_DOWNSTREAM, self._audio_stream_start)
-        if "spectrum" in self.filters:
-            self.filters["spectrum"].set_property("bands", spectrum_bands if spectrum_bands in (16, 32, 64) else 32)
-            self.filters["spectrum"].set_property("interval", 100_000_000)
-        if not filters:
-            self.pipeline.set_property("audio-filter", None)
+        if "spectrum" in filters:
+            filters["spectrum"].set_property("bands", spectrum_bands if spectrum_bands in (16, 32, 64) else 32)
+            filters["spectrum"].set_property("interval", 100_000_000)
+        if not filters and not self.filters:
             return
-        chain = Gst.Bin.new("sonora-dsp")
-        items = [Gst.ElementFactory.make("audioconvert"), *filters, Gst.ElementFactory.make("audioconvert")]
-        for current in items:
-            chain.add(current)
-        for source, target in zip(items, items[1:]):
-            if not source.link(target):
-                raise RuntimeError("Unable to link the audio filter chain.")
-        chain.add_pad(Gst.GhostPad.new("sink", items[0].get_static_pad("sink")))
-        chain.add_pad(Gst.GhostPad.new("src", items[-1].get_static_pad("src")))
+        master = self.make_master_volume()
+        chain = master
+        if filters:
+            chain = Gst.Bin.new("sonora-dsp")
+            items = [Gst.ElementFactory.make("audioconvert"), *filters.values(),
+                     Gst.ElementFactory.make("audioconvert"), master]
+            for current in items:
+                chain.add(current)
+            for source, target in zip(items, items[1:]):
+                if not source.link(target):
+                    raise RuntimeError("Unable to link the audio filter chain.")
+            chain.add_pad(Gst.GhostPad.new("sink", items[0].get_static_pad("sink")))
+            chain.add_pad(Gst.GhostPad.new("src", master.get_static_pad("src")))
+        self.stop()
+        self.filters = filters
+        self.master = master
         self.pipeline.set_property("audio-filter", chain)
+
+    def update_equalizer(self, bands):
+        equalizer = self.filters.get("equalizer-10bands")
+        if not equalizer or not any(bands):
+            return False
+        for index, gain in enumerate(bands):
+            equalizer.set_property(f"band{index}", gain)
+        return True
 
     def _audio_stream_start(self, pad, info):
         if info.get_event().type == Gst.EventType.STREAM_START:

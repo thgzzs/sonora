@@ -148,6 +148,7 @@ class Window(QMainWindow):
         self.closed = False
         self.force_quit = False
         self.settings_view = None
+        self.equalizer_popup = None
         self.settings_tab = 0
         self.close_waiters = set()
         self.notice = ""
@@ -215,6 +216,10 @@ class Window(QMainWindow):
         return control
 
     def build(self):
+        if self.equalizer_popup:
+            self.equalizer_popup.close()
+            self.equalizer_popup.deleteLater()
+            self.equalizer_popup = None
         self.art.set_theme(self.colors())
         apply_popup_language(self.settings.get("language", "en"))
         self.setWindowIcon(app_icon(self.colors()))
@@ -1066,7 +1071,7 @@ class Window(QMainWindow):
         self.seekbar = TransportSlider(self.colors(), timeline=True, motion_enabled=self.motion_enabled)
         self.seekbar.setAccessibleName(self.text("Playback position"))
         self.seekbar.setAccessibleDescription(self.text("Use the arrow keys to seek by five seconds."))
-        self.seekbar.setFixedHeight(max(26, self.ui_size(26)))
+        self.seekbar.setFixedHeight(max(34, self.ui_size(34)))
         self.seekbar.setTracking(False)
         self.seekbar.setPageStep(5000)
         self.seekbar.setSingleStep(5000)
@@ -1078,7 +1083,7 @@ class Window(QMainWindow):
         self.remaining = label("−0:00", "mono")
         self.remaining.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         timeline_row.addWidget(self.remaining)
-        self.equalizer_button = self.control("Equalizer", "equalizer", self.equalizer_preferences, size=27)
+        self.equalizer_button = self.control("Equalizer", "equalizer", self.toggle_equalizer, size=27)
         timeline_row.addWidget(self.equalizer_button, 0, Qt.AlignmentFlag.AlignVCenter)
         self.player_timeline = timeline
 
@@ -2863,6 +2868,8 @@ class Window(QMainWindow):
             self.update_inspector()
 
     def preferences(self):
+        if self.equalizer_popup:
+            self.equalizer_popup.hide()
         if self.settings_view is None:
             self.capture_page()
             self.settings_view = SettingsPage(self, NAV)
@@ -2876,9 +2883,38 @@ class Window(QMainWindow):
         self.preferences()
         self.settings_view.tabs.setCurrentWidget(self.settings_view.audio_tab)
 
-    def equalizer_preferences(self):
-        self.preferences()
-        self.settings_view.tabs.setCurrentWidget(self.settings_view.equalizer_tab)
+    def toggle_equalizer(self):
+        if self.equalizer_popup is None:
+            from .equalizer import EqualizerPopup
+
+            self.equalizer_popup = EqualizerPopup(self)
+        popup = self.equalizer_popup
+        if popup.isVisible():
+            popup.close()
+        else:
+            popup.sync()
+            popup.position_above_dock()
+            popup.show()
+            popup.preset.setFocus(Qt.FocusReason.PopupFocusReason)
+
+    def apply_equalizer(self, bands):
+        if bands == self.dsp["bands"]:
+            return
+        dsp = self.dsp | {"bands": bands}
+        position = self.position
+        try:
+            rebuild = not self.engine.update_equalizer(bands)
+            if rebuild:
+                self.engine.configure_dsp(**dsp)
+        except RuntimeError as error:
+            self.notify(str(error))
+            return
+        self.dsp = dsp
+        self.settings["dsp"] = dsp
+        if rebuild and self.current:
+            self.open_track(self.current.id, playing=self.is_playing, offset=position)
+        elif self.processing_label:
+            self.processing_label.setText(self.processing_summary())
 
     def leave_preferences(self):
         if self.settings_view is None:
@@ -3043,6 +3079,8 @@ class Window(QMainWindow):
         self.update_transport_layout()
         self.update_sidebars()
         self.update_toolbar()
+        if self.equalizer_popup and self.equalizer_popup.isVisible():
+            self.equalizer_popup.position_above_dock()
         if self.mode and getattr(self, "mode_art", None):
             self.mode_art.set_square(self.mode_cover_size())
 
@@ -3080,6 +3118,8 @@ class Window(QMainWindow):
             event.ignore()
             return
         self.closing = True
+        if self.equalizer_popup:
+            self.equalizer_popup.hide()
         self.audio_timer.stop()
         self.save_timer.stop()
         self.rescan_timer.stop()
@@ -3149,7 +3189,7 @@ def smoke_test(app, file):
                     page = window.settings_view
                     page.theme.setCurrentIndex(page.theme.findData("Light"))
                     page.choose_accent("#ad493e")
-                    page.tabs.setCurrentIndex(4)
+                    page.tabs.setCurrentIndex(page.tabs.count() - 1)
                     page.apply()
                     if (window.settings_view is not None or window.colors()["tint"] != "#ad493e"
                             or window.current.id != track.id or not window.is_playing):
