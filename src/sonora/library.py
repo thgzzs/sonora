@@ -409,6 +409,7 @@ class Catalog:
                         params.append(value)
             else:
                 join = "JOIN playlist_tracks p ON p.track=t.id AND p.playlist=?"
+                tests[0] = "1"
                 params.append(playlist)
                 order = "p.position, p.id"
         if view == "Favorites":

@@ -1195,6 +1195,9 @@ class TrackModel(QAbstractTableModel):
                 case 0:
                     return "▶" if track.id == self.active else str(index.row() + 1)
                 case 1:
+                    if track.missing:
+                        status = self.translate("File missing" if track.missing == 1 else "Location unavailable")
+                        return f"{track.title} · {status}"
                     return track.title
                 case 2:
                     return track.artist or self.translate("Unknown artist")

@@ -733,7 +733,8 @@ class Window(QMainWindow):
             self.library_tabs(layout, view)
         controls = QWidget()
         row = stack(controls, horizontal=True, spacing=8)
-        play = button(self.text("Play all"), lambda: self.play_collection(reader(0, -1, ids=True)),
+        play = button(self.text("Play all"),
+                      lambda: self.play_collection(reader(0, -1, ids=True), skip_unavailable_head=view == "Playlist"),
                       style="primary", picture="play", color=self.colors()["on_accent"])
         play.setEnabled(bool(samples) and view != "Missing")
         if view != "Missing":
@@ -773,7 +774,7 @@ class Window(QMainWindow):
             self.playlist_panel.setVisible(self.center.width() >= self.ui_size(680))
             layout.addWidget(split, 1)
         else:
-            self.track_table(layout, reader, missing=view == "Missing")
+            self.track_table(layout, reader)
         if view == "Search" and not samples:
             suggestion = self.db.suggest_title(detail)
             if suggestion:
@@ -910,7 +911,7 @@ class Window(QMainWindow):
         self.snapshots.pop(self.selection, None)
         self.render()
 
-    def track_table(self, layout, reader, limit=None, missing=False):
+    def track_table(self, layout, reader, limit=None):
         model = TrackModel(reader, self.art, self.colors(), limit=limit, active=self.queue.current, translate=self.text)
         if not model.rowCount():
             hint = label("No matching tracks." if self.selection[0] == "Search" else "No tracks to show.", "muted")
@@ -925,15 +926,17 @@ class Window(QMainWindow):
             widget.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         else:
             self.active_table = widget
-        if not missing:
-            widget.activated.connect(lambda index: self.play_table_track(reader, model, index.row()))
-            widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-            widget.customContextMenuRequested.connect(lambda point: self.track_menu(widget, model, point, reader))
+        widget.activated.connect(lambda index: self.play_table_track(reader, model, index.row()))
+        widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        widget.customContextMenuRequested.connect(lambda point: self.track_menu(widget, model, point, reader))
         layout.addWidget(widget, 0 if limit else 1)
 
     def play_table_track(self, reader, model, row):
         track = model.track_at(row)
         if track is None:
+            return
+        if track.missing:
+            self.navigate("Track", track.id)
             return
         ids = reader(0, -1, ids=True)
         if row < len(ids) and ids[row] == track.id:
@@ -955,7 +958,8 @@ class Window(QMainWindow):
         ids = [item.id for item in selected]
         menu = PlayerMenu(self)
         self.recovery_actions(menu, track)
-        menu.addAction(self.text("Play"), lambda: self.play_table_track(reader, model, index.row()))
+        menu.addAction(self.text("Play"), lambda: self.play_table_track(reader, model, index.row())).setEnabled(
+            not track.missing)
         menu.addAction(self.text("Track details"), lambda: self.navigate("Track", track.id))
         menu.addAction(self.text("Rate track…"), lambda: self.rate_track(track))
         menu.addAction(self.text("Choose track artwork…"), lambda: self.choose_cover("tracks", track.id))
@@ -1458,11 +1462,19 @@ class Window(QMainWindow):
             lambda item: self.seek(item.data(Qt.ItemDataRole.UserRole)) if item.data(Qt.ItemDataRole.UserRole) is not None else None)
         self.inspect_layout.addWidget(self.lyric_list, 1)
 
-    def play_collection(self, ids, offset=0):
+    def play_collection(self, ids, offset=0, *, skip_unavailable_head=False):
         if ids and 0 <= offset < len(ids):
             self.queue_undo = None
             self.queue.start(ids, offset)
-            self.open_track(ids[offset])
+            first = self.db.track(ids[offset]) if skip_unavailable_head else None
+            if skip_unavailable_head and (not first or first.missing):
+                self.queue.upcoming.insert(0, ids[offset])
+                self.queue.current = self.current.id if self.current else None
+                if not self.advance_queue(automatic=False):
+                    self.queue_edited()
+                    self.notify(self.text("No available tracks in the queue."))
+            else:
+                self.open_track(ids[offset])
 
     def open_track(self, key, *, playing=True, offset=0, after_eos=False):
         self.queue_dirty = True

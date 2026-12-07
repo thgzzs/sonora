@@ -198,6 +198,9 @@ class WindowTests(unittest.TestCase):
                 first.save_queue_as_playlist()
             playlist, = database.query("SELECT id FROM playlists WHERE name='Queue snapshot'")
             self.assertEqual([row[1] for row in database.playlist_items(playlist[0])], [a, b, c, a, a])
+            model = first.active_table.model()
+            self.assertEqual(model.rowCount(), 5)
+            self.assertIn("Location unavailable", model.index(1, 1).data())
             self.assertEqual(first.current.id, a)
             self.assertFalse(first.is_playing)
             self.assertLess(abs(first.position - 1000), 100)
@@ -212,6 +215,9 @@ class WindowTests(unittest.TestCase):
             restored.next()
             self.assertEqual(restored.current.id, c)
             self.assertEqual(restored.queue.upcoming, [b, a, a])
+            restored.play_collection([b, a, c], skip_unavailable_head=True)
+            self.assertEqual(restored.current.id, a)
+            self.assertEqual(restored.queue.upcoming, [b, c])
 
     def test_settings_integrates_tabs_localization_and_preview(self):
         with tempfile.TemporaryDirectory() as temp:
