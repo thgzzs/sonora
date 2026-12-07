@@ -20,9 +20,9 @@ from PySide6.QtWidgets import QApplication, QDialogButtonBox, QSystemTrayIcon
 
 from sonora import playback
 from sonora.app import Window
-from sonora.library import Catalog, scan
+from sonora.library import OFFLINE, Catalog, scan
 from sonora.playback import AudioEngine, Gst
-from sonora.ui import AlbumGrid, THEMES, TransportSlider, contrast, theme_palette
+from sonora.ui import AlbumGrid, QueueList, THEMES, TransportSlider, contrast, theme_palette
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg creates integration fixtures")
@@ -131,6 +131,82 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(slider.value(), slider.position_at(190))
         QTest.keyClick(slider, Qt.Key.Key_Right)
         self.assertEqual(slider.value(), slider.position_at(190) + 5_000)
+
+    def test_play_file_and_edit_queue_with_duplicate_and_offline_occurrences(self):
+        Gst.init(None)
+        with tempfile.TemporaryDirectory() as temp, ExitStack() as cleanup:
+            root = Path(temp)
+            filenames = [root / f"fixture-{n}.flac" for n in range(3)]
+            for n, path in enumerate(filenames):
+                subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                                f"sine=frequency={220 + 100*n}:sample_rate=48000:duration=5", str(path)], check=True)
+            database = Catalog(root / "state")
+
+            def start_window():
+                sink = Gst.ElementFactory.make("fakesink")
+                sink.set_property("sync", True)
+                window = Window(database, AudioEngine(sink))
+                cleanup.callback(window.close)
+                window.resize(1100, 680)
+                window.show()
+                return window
+
+            first = start_window()
+            first.play_file(filenames[0])
+            self.wait_for(lambda: first.current and first.is_playing and first.position >= 100)
+            self.assertEqual(Path(first.current.path), filenames[0])
+            self.assertEqual(database.tracks(count=True), 1)
+            self.assertEqual(database.query("SELECT path FROM roots"), [])
+            first.toggle_play()
+            first.seek(1000)
+            self.wait_for(lambda: abs(first.position - 1000) < 100)
+            first.import_paths([str(path) for path in filenames[1:]])
+            self.wait_for(lambda: first.scan_thread is None and len(database.tracks()) == 3)
+            a, b, c = (database.file_track_ids(str(path))[0] for path in filenames)
+            database.write("UPDATE tracks SET missing=? WHERE id=?", (OFFLINE, b))
+            first.show_inspector("Queue")
+            first.insert_in_queue([b, a, c, a], 0)
+            self.assertEqual(first.prepared_key, a)
+
+            def view():
+                return first.inspector.findChildren(QueueList)[-1]
+
+            self.assertIn("Location unavailable", view().item(0).text())
+            view().clearSelection()
+            for row in (1, 3):
+                view().item(row).setSelected(True)
+            QTest.keyClick(view(), Qt.Key.Key_Up, Qt.KeyboardModifier.AltModifier)
+            self.assertEqual(first.queue.upcoming, [a, b, a, c])
+            self.assertEqual(view().selection_rows(), [0, 2])
+            QTest.keyClick(view(), Qt.Key.Key_Delete)
+            self.assertEqual(first.queue.upcoming, [b, c])
+            self.assertEqual(first.prepared_key, c)
+            QTest.keyClick(view(), Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+            self.assertEqual(first.queue.upcoming, [a, b, a, c])
+            self.assertEqual(view().selection_rows(), [0, 2])
+            view().rows_dropped.emit([0, 2], 4)
+            self.assertEqual(first.queue.upcoming, [b, c, a, a])
+            self.assertEqual(first.prepared_key, c)
+            first.clear_queue()
+            first.undo_queue()
+            with patch("sonora.app.QInputDialog.getText", return_value=("Queue snapshot", True)):
+                first.save_queue_as_playlist()
+            playlist, = database.query("SELECT id FROM playlists WHERE name='Queue snapshot'")
+            self.assertEqual([row[1] for row in database.playlist_items(playlist[0])], [a, b, c, a, a])
+            self.assertEqual(first.current.id, a)
+            self.assertFalse(first.is_playing)
+            self.assertLess(abs(first.position - 1000), 100)
+            first.close()
+            self.wait_for(lambda: first.closed)
+
+            restored = start_window()
+            self.wait_for(lambda: restored.current and restored.current.id == a)
+            self.assertEqual(restored.queue.upcoming, [b, c, a, a])
+            self.assertFalse(restored.is_playing)
+            self.assertLess(abs(restored.position - 1000), 100)
+            restored.next()
+            self.assertEqual(restored.current.id, c)
+            self.assertEqual(restored.queue.upcoming, [b, a, a])
 
     def test_settings_integrates_tabs_localization_and_preview(self):
         with tempfile.TemporaryDirectory() as temp:

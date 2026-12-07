@@ -2,16 +2,19 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections import OrderedDict
 from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractTableModel, QEvent, QEasingCurve, QModelIndex, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QVariantAnimation
-from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QGuiApplication, QIcon, QImageReader, QLinearGradient, QPalette, QRadialGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRegion
-from PySide6.QtWidgets import QAbstractItemView, QApplication, QComboBox, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QMenu, QPushButton, QSizePolicy, QSlider, QSpinBox, QStyle, QStyleOptionButton, QStyleOptionComboBox, QStyleOptionSpinBox, QStylePainter, QTableView, QToolTip, QVBoxLayout, QWidget
+from PySide6.QtCore import QAbstractTableModel, QEvent, QEasingCurve, QMimeData, QModelIndex, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QVariantAnimation, Signal
+from PySide6.QtGui import QBrush, QColor, QDrag, QFont, QFontDatabase, QGuiApplication, QIcon, QImageReader, QKeySequence, QLinearGradient, QPalette, QRadialGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRegion
+from PySide6.QtWidgets import QAbstractItemView, QApplication, QComboBox, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QListWidget, QMenu, QPushButton, QSizePolicy, QSlider, QSpinBox, QStyle, QStyleOptionButton, QStyleOptionComboBox, QStyleOptionSpinBox, QStylePainter, QTableView, QToolTip, QVBoxLayout, QWidget
 
 from .library import PAGE, clock
+
+TRACK_DRAG = "application/x-sonora-track-ids"
 
 THEMES = {
     "Dark": dict(bg="#101112", rail="#151718", panel="#1b1d1e", raised="#242728", hover="#303334",
@@ -1026,6 +1029,100 @@ class Spectrum(QWidget):
         painter.end()
 
 
+class QueueList(QListWidget):
+    tracks_dropped = Signal(list, int)
+    rows_dropped = Signal(list, int)
+    move_selected = Signal(int)
+    remove_selected = Signal()
+    undo = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.drop_row = None
+
+    def selection_rows(self):
+        return sorted(self.row(item) for item in self.selectedItems())
+
+    def startDrag(self, supported_actions):
+        if self.selectedItems():
+            data = QMimeData()
+            data.setData("application/x-sonora-queue-rows", b"")
+            drag = QDrag(self)
+            drag.setMimeData(data)
+            drag.exec(Qt.DropAction.MoveAction)
+
+    def keyPressEvent(self, event):
+        if event.matches(QKeySequence.StandardKey.Undo):
+            self.undo.emit()
+        elif event.key() == Qt.Key.Key_Delete:
+            self.remove_selected.emit()
+        elif event.modifiers() == Qt.KeyboardModifier.AltModifier and event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+            self.move_selected.emit(-1 if event.key() == Qt.Key.Key_Up else 1)
+        else:
+            super().keyPressEvent(event)
+            return
+        event.accept()
+
+    def drop_action(self, event):
+        if event.source() is self:
+            return Qt.DropAction.MoveAction
+        if isinstance(event.source(), TrackTable) and event.mimeData().hasFormat(TRACK_DRAG):
+            return Qt.DropAction.CopyAction
+        return Qt.DropAction.IgnoreAction
+
+    def dragEnterEvent(self, event):
+        action = self.drop_action(event)
+        if action != Qt.DropAction.IgnoreAction:
+            event.setDropAction(action)
+            event.accept()
+
+    def dragMoveEvent(self, event):
+        action = self.drop_action(event)
+        if action == Qt.DropAction.IgnoreAction:
+            return
+        point = event.position().toPoint()
+        item = self.itemAt(point)
+        self.drop_row = self.count() if item is None else self.row(item) + (
+            point.y() > self.visualItemRect(item).center().y())
+        self.viewport().update()
+        event.setDropAction(action)
+        event.accept()
+
+    def dragLeaveEvent(self, event):
+        self.drop_row = None
+        self.viewport().update()
+        super().dragLeaveEvent(event)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.drop_row is not None:
+            before = self.item(self.drop_row)
+            previous = self.item(self.drop_row - 1) if self.drop_row else None
+            y = (self.visualItemRect(before).top() if before else
+                 self.visualItemRect(previous).bottom() if previous else 1)
+            painter = QPainter(self.viewport())
+            painter.setPen(QPen(self.palette().color(QPalette.ColorRole.Highlight), 2))
+            painter.drawLine(1, y, self.viewport().width() - 2, y)
+
+    def dropEvent(self, event):
+        action = self.drop_action(event)
+        row = self.count() if self.drop_row is None else self.drop_row
+        self.drop_row = None
+        self.viewport().update()
+        if action == Qt.DropAction.MoveAction:
+            event.setDropAction(action)
+            event.accept()
+            self.rows_dropped.emit(self.selection_rows(), row)
+        elif action == Qt.DropAction.CopyAction:
+            data = json.loads(bytes(event.mimeData().data(TRACK_DRAG)))
+            event.setDropAction(action)
+            event.accept()
+            self.tracks_dropped.emit(data, row)
+
+
 class TrackModel(QAbstractTableModel):
     columns = ("#", "TITLE", "ARTIST", "ALBUM", "TIME")
 
@@ -1050,6 +1147,10 @@ class TrackModel(QAbstractTableModel):
 
     def columnCount(self, parent=QModelIndex()):
         return len(self.columns)
+
+    def flags(self, index):
+        flags = super().flags(index)
+        return flags | Qt.ItemFlag.ItemIsDragEnabled if index.isValid() else flags
 
     def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
         if orientation == Qt.Orientation.Horizontal:
@@ -1128,6 +1229,16 @@ class TrackModel(QAbstractTableModel):
 
 
 class TrackTable(QTableView):
+    def startDrag(self, supported_actions):
+        rows = sorted(index.row() for index in self.selectionModel().selectedRows())
+        ids = [track.id for row in rows if (track := self.model().track_at(row))]
+        if ids:
+            data = QMimeData()
+            data.setData(TRACK_DRAG, json.dumps(ids).encode("ascii"))
+            drag = QDrag(self)
+            drag.setMimeData(data)
+            drag.exec(Qt.DropAction.CopyAction)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         width = self.viewport().width()
@@ -1141,6 +1252,7 @@ class TrackTable(QTableView):
 def table(model, compact):
     widget = TrackTable()
     widget.setModel(model)
+    widget.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
     widget.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
     widget.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
     widget.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)

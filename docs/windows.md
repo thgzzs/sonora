@@ -8,13 +8,15 @@ Minimize, maximize or restore, and close are in the upper-right corner of Sonora
 
 Hover over Sonora's taskbar entry to access previous, play/pause and next in its thumbnail. A window hidden via **Keep playing when the window is closed** uses the notification-area menu until restored.
 
+When Sonora exits, its launcher closes the per-launch Windows job that contains the bundled interpreter and its helper processes. **Quit** in the notification-area menu exits a player configured to close to the tray.
+
 The Windows archive includes Python, the Qt modules Sonora uses, GStreamer and the libraries needed by their plug-ins. The native workflow rebuilds shared FFmpeg DLLs from a pinned release, with audio decoding, local file demuxing and the library interfaces required by the GStreamer plug-in. The full MSYS2 FFmpeg stays on the build host to generate fixtures and establish the reference decoder registry. The staged portable runtime keeps only DLLs reached from its imports and verifies that no full FFmpeg DLL is substituted. The licensed source reference and build options ship in `third-party-licenses/sonora-ffmpeg`.
 
 The Debian package declares runtime components as system dependencies. The Windows package omits Qt test bindings, the offscreen test plug-in, Python development modules, and encoder- or test-only plug-ins. The solid 7z and ZIP contain the same runtime. The Windows workflow publishes an unpacked size, archive sizes, SHA-256 hashes and the largest files alongside its test artifacts.
 
 ## Build and verification
 
-The [Windows workflow](https://github.com/thgzzs/sonora/actions/workflows/windows.yml) uses a Windows x64 runner and MSYS2 UCRT64 dependencies. It builds the Windows media-session bridge with the Windows SDK, then runs the portable executable against FLAC, WAV, AIFF, MP3, AAC, ALAC, Vorbis, Opus and WavPack fixtures. The smoke check requires a native media session, an available WASAPI plug-in, a progressing software sink and a waveform. It opens integrated settings, applies a new light palette while playing, minimizes the window, and checks native pause, seek and play messages. The bundled runtime also runs the decoded PCM trim suite in isolation. Windows shell routing and sound through a physical device require the checks below.
+The [Windows workflow](https://github.com/thgzzs/sonora/actions/workflows/windows.yml) uses a Windows x64 runner and MSYS2 UCRT64 dependencies. It builds the Windows media-session bridge with the Windows SDK and runs the executable from the actual extracted ZIP. Each of 14 audio fixtures must advance through playback and produce a waveform. A separate WAV check applies a light palette during playback, minimizes the window, and exercises native pause, seek and play messages. CI also checks decoded PCM, looks for processes remaining after normal exit, and verifies interpreter shutdown after terminating its launcher. Windows shell routing and sound through a physical device require the checks below.
 
 The release workflow generates the 7z from the tested ZIP and extracts both archives to compare their contents byte for byte before publishing.
 

@@ -30,7 +30,7 @@ from .settings import SettingsPage
 from .tags import FIELDS, MULTIPLE, REPLAYGAIN_FORMATS, apply_tags, prepare_tags, validate_tags
 from .ui import (
     AlbumGrid, Artwork, Canvas, ChoiceBox, ElidedLabel, GlassPanel, NumberField, PageFade, PlayerMenu,
-    Spectrum, TrackModel, TransportSlider, WindowChrome, button, chosen, icon, label,
+    QueueList, Spectrum, TrackModel, TransportSlider, WindowChrome, button, chosen, icon, label,
     register_fonts, rule, stack, stylesheet, table, theme_palette, widget_palette,
 )
 from .waveform import WaveformLoader
@@ -41,6 +41,7 @@ NAV = (
 )
 DEFAULT_DSP = dict(replaygain=False, album_gain=False, bands=[0] * 10, preamp=0, balance=0,
                    spectrum=False, spectrum_bands=32)
+QUEUE_PAGE_SIZE = 100
 
 
 class ScanThread(QThread):
@@ -123,6 +124,9 @@ class Window(QMainWindow):
         self.active_table = None
         self.inspect_view = "Playing"
         self.queue_page = 0
+        self.queue_selection = ()
+        self.queue_focus = False
+        self.queue_undo = None
         self.levels = ()
         self.signal_polled_at = 0.0
         self.inspect_visible = self.settings.get("inspector", True)
@@ -1348,52 +1352,82 @@ class Window(QMainWindow):
         inside.addStretch()
 
     def queue_panel(self):
-        self.inspect_layout.addWidget(label(self.text("Up next"), "section"))
-        if not self.queue.upcoming:
-            hint = label(self.text("Your queue is empty. Open a track’s menu to add it."), "muted")
-            hint.setWordWrap(True)
-            self.inspect_layout.addWidget(hint)
-            self.inspect_layout.addStretch()
-            return
-        count = 100
-        self.queue_page = min(self.queue_page, (len(self.queue.upcoming) - 1) // count)
+        if self.current:
+            self.inspect_layout.addWidget(label(self.text("Now playing"), "caption"))
+            self.inspect_layout.addWidget(ElidedLabel(self.current.title, "strong"))
+        header = QWidget()
+        line = stack(header, horizontal=True, spacing=4)
+        line.addWidget(label(self.text("Up next"), "section"), 1)
+        more = self.control("Queue actions", "more", lambda: self.queue_actions(more), size=28)
+        line.addWidget(more)
+        self.inspect_layout.addWidget(header)
+        count = QUEUE_PAGE_SIZE
+        self.queue_page = min(self.queue_page, max(0, (len(self.queue.upcoming) - 1) // count))
         start = self.queue_page * count
         keys = self.queue.upcoming[start:start + count]
         lookup = self.db.track_map(keys)
-        listing = QListWidget()
+        listing = QueueList()
+        listing.setAccessibleName(self.text("Up next"))
+        listing.setAccessibleDescription(self.text("Drag tracks here. Alt+Up and Alt+Down move the selection. Delete removes it."))
         listing.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         listing.setTextElideMode(Qt.TextElideMode.ElideRight)
         for index, key in enumerate(keys, start):
             track = lookup.get(key)
-            item = QListWidgetItem(track.title + "  ·  " + track.credit if track else self.text("Unavailable track"))
-            item.setToolTip(item.text())
+            title = f"{track.title} · {track.credit}" if track else self.text("Unavailable track")
+            if track and track.missing:
+                status = self.text("File missing" if track.missing == 1 else "Location unavailable")
+                title = f"{title} · {status}"
+            item = QListWidgetItem(title)
+            item.setToolTip(f"{title}\n{track.path}" if track else title)
             item.setData(Qt.ItemDataRole.UserRole, index)
             listing.addItem(item)
         listing.itemActivated.connect(lambda item: self.jump_queue(item.data(Qt.ItemDataRole.UserRole)))
+        listing.rows_dropped.connect(lambda rows, before: self.reorder_queue([start + row for row in rows], start + before))
+        listing.tracks_dropped.connect(lambda ids, before: self.insert_in_queue(ids, start + before))
+        listing.move_selected.connect(lambda delta: self.move_queue([start + row for row in listing.selection_rows()], delta))
+        listing.remove_selected.connect(lambda: self.remove_queue([start + row for row in listing.selection_rows()]))
+        listing.undo.connect(self.undo_queue)
+        if not keys:
+            hint = label(self.text("Drag tracks here or add them from a track menu."), "muted")
+            hint.setWordWrap(True)
+            self.inspect_layout.addWidget(hint)
         self.inspect_layout.addWidget(listing, 1)
-        row_widget = QWidget()
-        row = stack(row_widget, horizontal=True, spacing=2)
-        selected = lambda: start + listing.currentRow() if listing.currentRow() >= 0 else -1
-        row.addWidget(self.control("Move queue item up", "up", lambda: self.move_queue(selected(), -1)))
-        row.addWidget(self.control("Move queue item down", "down", lambda: self.move_queue(selected(), 1)))
-        row.addWidget(self.control("Remove queue item", "close", lambda: self.remove_queue(selected())))
-        row.addStretch()
-        row.addWidget(button(self.text("Clear"), self.clear_queue, style="flat"))
-        self.inspect_layout.addWidget(row_widget)
-        if start or start + count < len(self.queue.upcoming):
-            pager = QWidget()
-            line = stack(pager, horizontal=True, spacing=5)
-            before = self.control("Previous queue page", "back", lambda: self.move_queue_page(-1))
-            after = self.control("Next queue page", "forward", lambda: self.move_queue_page(1))
-            before.setEnabled(start > 0)
-            after.setEnabled(start + count < len(self.queue.upcoming))
-            line.addWidget(before)
-            line.addWidget(label(f"Page {self.queue_page + 1}", "muted"), 1)
-            line.addWidget(after)
-            self.inspect_layout.addWidget(pager)
+        selected = [row - start for row in self.queue_selection if start <= row < start + len(keys)]
+        if selected:
+            listing.setCurrentRow(selected[0])
+            for row in selected:
+                listing.item(row).setSelected(True)
+        if self.queue_focus:
+            listing.setFocus()
+            self.queue_focus = False
+        if keys:
+            tools = QWidget()
+            line = stack(tools, horizontal=True, spacing=4)
+            line.addWidget(self.control("Move selection up", "up", lambda: listing.move_selected.emit(-1), size=28))
+            line.addWidget(self.control("Move selection down", "down", lambda: listing.move_selected.emit(1), size=28))
+            line.addWidget(self.control("Remove selection", "close", listing.remove_selected.emit, size=28))
+            if start or start + count < len(self.queue.upcoming):
+                before = self.control("Previous queue page", "back", lambda: self.move_queue_page(-1), size=28)
+                after = self.control("Next queue page", "forward", lambda: self.move_queue_page(1), size=28)
+                before.setEnabled(start > 0)
+                after.setEnabled(start + count < len(self.queue.upcoming))
+                line.addWidget(before)
+                line.addWidget(label(f"{self.queue_page + 1}", "mono"))
+                line.addWidget(after)
+            line.addStretch()
+            self.inspect_layout.addWidget(tools)
+
+    def queue_actions(self, anchor):
+        menu = PlayerMenu(self)
+        menu.addAction(self.text("Undo queue removal"), self.undo_queue).setEnabled(self.can_undo_queue())
+        menu.addAction(self.text("Clear queue"), self.clear_queue).setEnabled(bool(self.queue.upcoming))
+        menu.addAction(self.text("Save queue as playlist…"), self.save_queue_as_playlist).setEnabled(
+            bool(self.current or self.queue.upcoming))
+        menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
 
     def move_queue_page(self, offset):
         self.queue_page += offset
+        self.queue_focus = True
         self.update_inspector()
 
     def lyrics_panel(self):
@@ -1445,8 +1479,8 @@ class Window(QMainWindow):
         self.counted = bool(offset)
         self.levels = ()
         self.notify("")
-        upcoming = self.db.track(self.queue.peek())
-        if upcoming and (upcoming.missing or upcoming.cue_path or track.cue_path):
+        upcoming = self.next_available_track()
+        if upcoming and (upcoming.cue_path or track.cue_path):
             upcoming = None
         self.prepared_key = upcoming.id if upcoming else None
         gain = self.track_gain(track)
@@ -1465,9 +1499,27 @@ class Window(QMainWindow):
         self.refresh_mode()
         self.save_state()
 
+    def next_available_track(self, *, automatic=True):
+        first = self.queue.peek(automatic=automatic)
+        if first is None:
+            return None
+        track = self.db.track(first)
+        if track and not track.missing:
+            return track
+        if automatic and self.queue.repeat == 2:
+            return None
+        keys = self.queue.upcoming or self.queue.cycle
+        for start in range(1, len(keys), QUEUE_PAGE_SIZE):
+            batch = keys[start:start + QUEUE_PAGE_SIZE]
+            tracks = self.db.track_map(batch)
+            for key in batch:
+                if (candidate := tracks.get(key)) and not candidate.missing:
+                    return candidate
+        return None
+
     def prepare_following(self):
-        upcoming = self.db.track(self.queue.peek())
-        if upcoming and (upcoming.missing or upcoming.cue_path or (self.current and self.current.cue_path)):
+        upcoming = self.next_available_track()
+        if upcoming and (upcoming.cue_path or (self.current and self.current.cue_path)):
             upcoming = None
         if self.engine.set_following(upcoming.path if upcoming else None, gain=self.track_gain(upcoming)):
             self.prepared_key = upcoming.id if upcoming else None
@@ -1488,10 +1540,7 @@ class Window(QMainWindow):
             elif event == "device-added" and not self.engine.device and message == self.settings.get("device"):
                 self.notify("Your preferred output is available again. Select it in the audio output menu.")
             elif event == "ended":
-                target = self.queue.advance()
-                if target is not None:
-                    self.open_track(target, after_eos=True)
-                else:
+                if not self.advance_queue(automatic=True):
                     self.is_playing = False
                     self.engine.stop()
                     self.position = 0
@@ -1658,6 +1707,9 @@ class Window(QMainWindow):
 
     def toggle_play(self):
         if not self.current:
+            if self.queue.upcoming:
+                self.next()
+                return
             tracks = self.db.tracks(sort="added", limit=-1)
             if tracks:
                 self.play_collection([track.id for track in tracks])
@@ -1686,9 +1738,21 @@ class Window(QMainWindow):
                 self.open_track(key)
 
     def next(self):
-        key = self.queue.advance(automatic=False)
-        if key is not None:
-            self.open_track(key)
+        if not self.advance_queue(automatic=False):
+            self.notify(self.text("No available tracks in the queue."))
+
+    def advance_queue(self, *, automatic):
+        track = self.next_available_track(automatic=automatic)
+        if not track:
+            return False
+        if self.queue.peek(automatic=automatic) == track.id:
+            self.queue.advance(automatic=automatic)
+            self.open_track(track.id, after_eos=automatic)
+        else:
+            if not self.queue.upcoming:
+                self.queue.upcoming = self.queue.cycle.copy()
+            self.jump_queue(self.queue.upcoming.index(track.id), after_eos=automatic)
+        return True
 
     def toggle_shuffle(self):
         self.queue.shuffle(not self.queue.shuffled)
@@ -1699,7 +1763,7 @@ class Window(QMainWindow):
         self.queue_edited()
 
     def enqueue(self, ids, next_up=False):
-        if not self.current:
+        if not self.current and not self.queue.upcoming:
             self.play_collection(ids)
         elif next_up:
             self.queue.upcoming[0:0] = ids
@@ -1707,38 +1771,87 @@ class Window(QMainWindow):
             self.queue.upcoming.extend(ids)
         self.queue_edited()
 
-    def queue_edited(self):
+    def queue_edited(self, selection=(), *, focus=False, can_undo=False):
+        if not can_undo:
+            self.queue_undo = None
+        self.queue_selection = selection
+        self.queue_focus = focus
+        if focus and selection:
+            self.queue_page = selection[0] // QUEUE_PAGE_SIZE
         self.queue_dirty = True
         self.prepare_following()
         self.update_transport()
         self.update_inspector()
         self.save_state()
 
-    def move_queue(self, row, delta):
-        if 0 <= row < len(self.queue.upcoming) and 0 <= row + delta < len(self.queue.upcoming):
-            self.queue.upcoming.insert(row + delta, self.queue.upcoming.pop(row))
-            self.queue_edited()
-            self.queue_page = (row + delta) // 100
-            self.update_inspector()
-            for listing in self.inspector.findChildren(QListWidget):
-                if listing.isVisible():
-                    listing.setCurrentRow((row + delta) % 100)
+    def move_queue(self, rows, delta):
+        upcoming = self.queue.upcoming
+        selected = {row for row in rows if 0 <= row < len(upcoming)}
+        original = selected.copy()
+        for row in sorted(selected, reverse=delta > 0):
+            target = row + delta
+            if 0 <= target < len(upcoming) and target not in selected:
+                upcoming[row], upcoming[target] = upcoming[target], upcoming[row]
+                selected.remove(row)
+                selected.add(target)
+        if selected != original:
+            self.queue_edited(sorted(selected), focus=True)
 
-    def remove_queue(self, row):
-        if 0 <= row < len(self.queue.upcoming):
-            self.queue.upcoming.pop(row)
-            self.queue_edited()
+    def reorder_queue(self, rows, before):
+        current = self.queue.upcoming
+        selected = sorted({row for row in rows if 0 <= row < len(current)})
+        if selected:
+            slots = set(selected)
+            remaining = [key for row, key in enumerate(current) if row not in slots]
+            before = min(len(current), max(0, before))
+            before -= sum(row < before for row in selected)
+            remaining[before:before] = [current[row] for row in selected]
+            self.queue.upcoming = remaining
+            self.queue_edited(list(range(before, before + len(selected))), focus=True)
+
+    def insert_in_queue(self, ids, before):
+        if ids:
+            self.queue.upcoming[before:before] = ids
+            self.queue_edited(list(range(before, before + len(ids))), focus=True)
+
+    def remove_queue(self, rows):
+        upcoming = self.queue.upcoming
+        removed = {row for row in rows if 0 <= row < len(upcoming)}
+        if removed:
+            remaining = [key for row, key in enumerate(upcoming) if row not in removed]
+            self.queue_undo = (tuple(upcoming), tuple(remaining), self.queue.current, sorted(removed))
+            self.queue.upcoming = remaining
+            self.queue_edited([min(min(removed), len(remaining) - 1)] if remaining else [], focus=True, can_undo=True)
 
     def clear_queue(self):
-        self.queue.upcoming.clear()
-        self.queue_edited()
+        self.remove_queue(range(len(self.queue.upcoming)))
 
-    def jump_queue(self, index):
+    def can_undo_queue(self):
+        return bool(self.queue_undo and self.queue.current == self.queue_undo[2]
+                    and tuple(self.queue.upcoming) == self.queue_undo[1])
+
+    def undo_queue(self):
+        if self.can_undo_queue():
+            previous, _, _, selected = self.queue_undo
+            self.queue_undo = None
+            self.queue.upcoming = list(previous)
+            self.queue_edited(selected, focus=True)
+
+    def save_queue_as_playlist(self):
+        ids = ([self.current.id] if self.current else []) + self.queue.upcoming
+        if ids:
+            self.create_playlist(ids=ids)
+
+    def jump_queue(self, index, *, after_eos=False):
         if 0 <= index < len(self.queue.upcoming):
+            track = self.db.track(self.queue.upcoming[index])
+            if not track or track.missing:
+                self.notify(self.text("The selected track is unavailable. Check its music location."))
+                return
             key = self.queue.upcoming.pop(index)
             if self.queue.current is not None:
                 self.queue.previous.append(self.queue.current)
-            self.open_track(key)
+            self.open_track(key, after_eos=after_eos)
 
     def toggle_favorite(self, key):
         self.db.write("UPDATE tracks SET favorite=1-favorite WHERE id=?", (key,))
@@ -1892,6 +2005,7 @@ class Window(QMainWindow):
 
     def import_menu(self):
         menu = PlayerMenu(self)
+        menu.addAction(self.text("Play file…"), self.pick_play_file)
         menu.addAction(self.text("Add audio files…"), self.pick_files)
         menu.addAction(self.text("Add a music folder…"), self.pick_folder)
         menu.addAction("Import playlist…", self.import_playlist)
@@ -1909,6 +2023,23 @@ class Window(QMainWindow):
         paths, _ = QFileDialog.getOpenFileNames(self, "Add audio files", "", f"Audio files ({extensions});;All files (*)")
         if paths:
             self.import_paths(paths)
+
+    def pick_play_file(self):
+        from .library import AUDIO
+        extensions = " ".join("*" + extension for extension in sorted(AUDIO))
+        path, _ = QFileDialog.getOpenFileName(self, self.text("Play file…"), "", f"Audio files ({extensions})")
+        if path:
+            self.play_file(path)
+
+    def play_file(self, path):
+        file = Path(path).resolve()
+
+        def play_indexed_file():
+            ids = self.db.file_track_ids(str(file))
+            if ids:
+                self.play_collection(ids)
+
+        self.import_paths([str(file)], play_indexed_file)
 
     def pick_folder(self):
         directory = QFileDialog.getExistingDirectory(self, "Add a music folder")
