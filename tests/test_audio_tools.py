@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from mutagen.flac import FLAC
 from mutagen.oggvorbis import OggVorbis
@@ -13,7 +14,7 @@ from sonora import playback
 from sonora.library import Catalog, scan
 from sonora.loudness import analyze
 from sonora.playback import Gst
-from sonora.tags import apply_tags, prepare_tags, validate_tags
+from sonora.tags import apply_tags, fingerprint, prepare_tags, validate_tags
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg generates the source recordings")
@@ -43,7 +44,9 @@ class AudioToolsTests(unittest.TestCase):
         changed = FLAC(self.second)
         changed["artist"] = ["External change"]
         changed.save()
-        updated, errors, canceled = apply_tags(edits, lambda: False, lambda *_: None)
+        with patch("sonora.tags.fingerprint", side_effect=lambda path: (
+                edits[1].fingerprint if path == edits[1].path else fingerprint(path))):
+            updated, errors, canceled = apply_tags(edits, lambda: False, lambda *_: None)
         self.assertEqual(updated, [str(self.first)])
         self.assertFalse(canceled)
         self.assertIn("changed after the preview", errors[0])

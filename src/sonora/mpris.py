@@ -196,7 +196,7 @@ class Mpris(QObject):
                              "xesam:artist": GLib.Variant("as", [track.artist] if track.artist else []),
                              "xesam:url": GLib.Variant("s", QUrl.fromLocalFile(track.path).toString())})
             if track.artwork:
-                metadata["mpris:artUrl"] = GLib.Variant("s", (host.db.artwork / track.artwork).as_uri())
+                metadata["mpris:artUrl"] = GLib.Variant("s", (host.db.artwork / track.artwork).absolute().as_uri())
         values = {
             "PlaybackStatus": status, "LoopStatus": REPEATS[host.queue.repeat], "Rate": 1.0,
             "Shuffle": host.queue.shuffled, "Metadata": metadata,

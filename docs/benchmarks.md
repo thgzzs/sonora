@@ -138,3 +138,15 @@ On the same Debian host, compare the previous draft (`7ce20f7`) with the seek, s
 | Track changes in 30 seconds | 5 | 5 |
 
 Startup was slower in this seven-run pair. The other measurements were close. The benchmark separates search, scrolling, and scanning from sustained playback. It does not establish Windows endpoint behavior or how a representative real collection performs with all actions running together.
+
+## Transport layout comparison
+
+The centered prototype placed track identity at the left, playback controls in the upper center, audio utilities at the right, and the mirrored waveform on a second row. In Qt at 100% text size with a local FLAC loaded, the two layouts measured as follows in logical pixels.
+
+| Window | Responsive dock height / timeline width | Centered prototype height / timeline width |
+| --- | ---: | ---: |
+| 455 × 710 | 110 / 194 | 104 / 303 |
+| 760 × 640 | 110 / 446 | 104 / 608 |
+| 1,400 × 760 | 64 / 453 | 104 / 1,248 |
+
+The prototype gives the timeline more horizontal space. The responsive layout keeps the existing control order and uses 40 fewer vertical pixels at desktop width, so it remains the default. The shipped timeline also reveals the waveform on keyboard focus and when dragging, including with reduced motion.

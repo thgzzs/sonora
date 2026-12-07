@@ -15,6 +15,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y python3-venv python3-gi gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad ffmpeg desktop-file-utils dbus-x11 xvfb xauth xdotool libxcb-cursor0
       - name: Install Sonora
+        id: install
         run: |
           /usr/bin/python3 -m venv --system-site-packages .venv
           .venv/bin/pip install . build
@@ -28,6 +29,7 @@ jobs:
           SONORA_TEST_MPRIS: 1
         run: dbus-run-session -- .venv/bin/python -m unittest discover -s tests -p test_window.py -k mpris -v
       - name: Verify pointer drag with a native X11 window
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         env:
           QT_QPA_PLATFORM: xcb
           SONORA_TEST_POINTER: 1

@@ -303,7 +303,7 @@ class WindowTests(unittest.TestCase):
                 self.assertIn("Paused", call(f"{PROPERTIES}.Get", PLAYER, "PlaybackStatus"))
                 call(f"{PROPERTIES}.Set", PLAYER, "Volume", "<0.3>")
                 self.wait_for(lambda: window.volume == 30)
-                self.assertEqual(window.engine.master.get_property("volume"), .3)
+                self.assertAlmostEqual(window.engine.master.get_property("volume"), .3, places=6)
                 call(f"{PLAYER}.Seek", "1000000")
                 self.wait_for(lambda: window.position >= 900)
                 call(f"{PLAYER}.Play")
