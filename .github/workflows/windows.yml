@@ -80,7 +80,9 @@ jobs:
           printf 'SONORA_TEST_FFMPEG=%s\n' "$(cygpath -w "$(command -v ffmpeg)")" >> "$GITHUB_ENV"
           for spec in flac:flac:48000 mp3:libmp3lame:44100 m4a:aac:44100 ogg:libvorbis:44100 opus:libopus:48000 wav:pcm_s16le:48000 aiff:pcm_s24be:96000; do
             IFS=: read -r extension encoder rate <<< "$spec"
-            ffmpeg -v error -f lavfi -i "sine=frequency=440:sample_rate=$rate:duration=2" -c:a "$encoder" "dist/audio-tests/fixture.$extension"
+            duration=2
+            if [[ "$extension" == wav ]]; then duration=6; fi
+            ffmpeg -v error -f lavfi -i "sine=frequency=440:sample_rate=$rate:duration=$duration" -c:a "$encoder" "dist/audio-tests/fixture.$extension"
           done
           ffmpeg -v error -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=2" -c:a alac dist/audio-tests/fixture-alac.m4a
           ffmpeg -v error -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=2" -c:a wavpack dist/audio-tests/fixture-wavpack.wv

@@ -3297,10 +3297,14 @@ def smoke_test(app, file):
     sink.set_property("sync", True)
     sink.set_property("signal-handoffs", True)
     decoded_buffers = 0
+    decoded_through = 0
 
-    def count_buffer(*_):
-        nonlocal decoded_buffers
+    def count_buffer(_sink, buffer, _pad):
+        nonlocal decoded_buffers, decoded_through
         decoded_buffers += 1
+        if buffer.pts != playback.Gst.CLOCK_TIME_NONE:
+            span = buffer.duration if buffer.duration != playback.Gst.CLOCK_TIME_NONE else 0
+            decoded_through = max(decoded_through, buffer.pts + span)
 
     sink.connect("handoff", count_buffer)
     app.setQuitOnLastWindowClosed(False)
@@ -3334,7 +3338,8 @@ def smoke_test(app, file):
                 state = window.engine.wanted.value_nick
                 media = window.windows_media
                 info = (f"position={window.position}, max_position={max_position}, "
-                        f"decoded_buffers={decoded_buffers}, peaks={any(window.seekbar.peaks)}, "
+                        f"decoded_buffers={decoded_buffers}, decoded_ms={decoded_through // playback.Gst.MSECOND}, "
+                        f"peaks={any(window.seekbar.peaks)}, "
                         f"pipeline={state}, playing={window.is_playing}, media_step={media_step}, "
                         f"media_ready={media.ready if media else None}, notice={window.notice}")
                 try:
@@ -3350,8 +3355,9 @@ def smoke_test(app, file):
                     app.exit(exit_status)
                 return
             max_position = max(max_position, window.position)
-            reached_playback |= bool(window.isVisible() and window.current and window.position >= 300
-                                     and decoded_buffers)
+            # A short file can reach EOS before a hosted desktop samples a GUI position update.
+            reached_playback |= bool(window.isVisible() and window.current
+                                     and decoded_through >= 300 * playback.Gst.MSECOND)
             media = window.windows_media
             if require_media and media and media.ready is False:
                 finish(8)
