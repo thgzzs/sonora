@@ -370,6 +370,7 @@ LINES = {
     "list": [[(4,6),(20,6)],[(4,12),(20,12)],[(4,18),(20,18)]],
     "settings": [[(4,6),(20,6)],[(4,12),(20,12)],[(4,18),(20,18)],[(8,3),(8,9)],[(15,9),(15,15)],[(10,15),(10,21)]],
     "equalizer": [[(4,11),(4,15)],[(8,6),(8,18)],[(12,3),(12,21)],[(16,8),(16,16)],[(20,10),(20,14)]],
+    "pin": [[(6,5),(19,5),(16,8),(16,12),(19,16),(6,16),(9,12),(9,8),(6,5)],[(12.5,16),(12.5,21)]],
     "search": [[(15,15),(20,20)]],
     "history": [[(12,7),(12,12),(16,15)],[(2,5),(2,10),(7,10)]],
     "up": [[(5,14),(12,7),(19,14)]],
@@ -1053,7 +1054,7 @@ class Spectrum(QWidget):
 
 class QueueList(QListWidget):
     tracks_dropped = Signal(list, int)
-    rows_dropped = Signal(list, int)
+    rows_dropped = Signal(int)
     move_selected = Signal(int)
     remove_selected = Signal()
     undo = Signal()
@@ -1137,7 +1138,7 @@ class QueueList(QListWidget):
         if action == Qt.DropAction.MoveAction:
             event.setDropAction(action)
             event.accept()
-            self.rows_dropped.emit(self.selection_rows(), row)
+            self.rows_dropped.emit(row)
         elif action == Qt.DropAction.CopyAction:
             data = json.loads(bytes(event.mimeData().data(TRACK_DRAG)))
             event.setDropAction(action)
@@ -1148,7 +1149,8 @@ class QueueList(QListWidget):
 class TrackModel(QAbstractTableModel):
     columns = ("#", "TITLE", "ARTIST", "ALBUM", "TIME")
 
-    def __init__(self, reader, artwork, colored, *, limit=None, active=None, translate=lambda text: text):
+    def __init__(self, reader, artwork, colored, *, limit=None, active=None, translate=lambda text: text,
+                 album_view=False):
         super().__init__()
         self.reader = reader
         self.artwork = artwork
@@ -1156,6 +1158,7 @@ class TrackModel(QAbstractTableModel):
         self.limit = limit
         self.active = active
         self.translate = translate
+        self.album_view = album_view
         self.pages = OrderedDict()
         if limit is not None:
             first = self.reader(0, limit)
@@ -1215,7 +1218,11 @@ class TrackModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.DisplayRole:
             match col:
                 case 0:
-                    return "▶" if track.id == self.active else str(index.row() + 1)
+                    if track.id == self.active:
+                        return "▶"
+                    if self.album_view and track.disc and track.number:
+                        return f"{track.disc}·{track.number:02d}"
+                    return str(track.number if self.album_view and track.number else index.row() + 1)
                 case 1:
                     if track.missing:
                         status = self.translate("File missing" if track.missing == 1 else "Location unavailable")
@@ -1267,7 +1274,7 @@ class TrackTable(QTableView):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         width = self.viewport().width()
-        for column, hidden in ((3, width < 630), (2, width < 340)):
+        for column, hidden in ((3, self.model().album_view or width < 630), (2, width < 340)):
             if self.isColumnHidden(column) != hidden:
                 self.setColumnHidden(column, hidden)
         self.horizontalHeader().resizeSection(2, round(width * (.23 if width >= 630 else .32)))
@@ -1277,6 +1284,8 @@ class TrackTable(QTableView):
 def table(model, compact):
     widget = TrackTable()
     widget.setModel(model)
+    if model.album_view:
+        widget.setColumnHidden(3, True)
     widget.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
     widget.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
     widget.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -1295,7 +1304,7 @@ def table(model, compact):
         header.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
     length = max(widget.fontMetrics().horizontalAdvance("−99:59"),
                  widget.fontMetrics().horizontalAdvance(model.headerData(4, Qt.Orientation.Horizontal)))
-    for col, width in ((0, 42), (4, max(62, length + 20))):
+    for col, width in ((0, 65 if model.album_view else 42), (4, max(62, length + 20))):
         header.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
         header.resizeSection(col, width)
     return widget

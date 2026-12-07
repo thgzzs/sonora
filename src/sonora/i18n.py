@@ -44,6 +44,8 @@ PORTUGUESE = {
     "Toggle now playing": "Mostrar ou ocultar reprodução", "Now playing": "Em reprodução", "Playing": "Reprodução",
     "Queue": "Fila", "Lyrics": "Letras", "Playback queue": "Fila de reprodução", "Choose output device": "Escolher saída de áudio",
     "Close equalizer": "Fechar equalizador",
+    "Pinned": "Fixados", "Edit pins": "Editar itens fixados", "Remove pin": "Remover item fixado",
+    "Pin to Home": "Fixar no início", "Unpin from Home": "Desafixar do início",
     "Previous track": "Faixa anterior", "Next track": "Próxima faixa", "Play": "Reproduzir", "Pause": "Pausar",
     "Play or pause": "Reproduzir ou pausar", "Play / pause": "Reproduzir / pausar", "Shuffle": "Aleatório", "Repeat": "Repetir",
     "Favorite": "Favorita", "Add to favorites": "Adicionar às favoritas", "Remove favorite": "Remover das favoritas",

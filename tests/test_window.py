@@ -16,7 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import QEnterEvent, QFocusEvent, QFont, QFontInfo
 from PySide6.QtTest import QSignalSpy, QTest
-from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLabel, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLabel, QPushButton, QSystemTrayIcon
 
 from sonora import playback
 from sonora.app import Window
@@ -163,6 +163,154 @@ class WindowTests(unittest.TestCase):
         QTest.keyClick(slider, Qt.Key.Key_Right)
         self.assertEqual(slider.value(), slider.position_at(190) + 5_000)
 
+    def test_pinned_library_targets_and_companion_inspector(self):
+        Gst.init(None)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            recording = root / "Pin fixture.flac"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=1",
+                            "-metadata", "title=Pin fixture", "-metadata", "album=Edition",
+                            "-metadata", "artist=Local Ensemble", "-metadata", "disc=2",
+                            "-metadata", "track=4", str(recording)], check=True)
+            db = Catalog(root / "profile")
+            scan(db, [str(recording)], playback, lambda *_: None, lambda: False)
+            track = db.tracks()[0]
+            playlist = db.write("INSERT INTO playlists(name,rules) VALUES (?,?)",
+                                ("Local rule", '[["title","contains","Pin"]]'))
+            window = Window(db, AudioEngine(Gst.ElementFactory.make("fakesink")))
+            try:
+                window.resize(1100, 700)
+                window.show()
+                for view, detail in (("Album", ("Edition", "Local Ensemble")),
+                                     ("Group", ("folder", str(root))), ("Playlist", playlist)):
+                    window.navigate(view, detail)
+                    pin = next(button for button in window.page.findChildren(QPushButton)
+                               if button.accessibleName() == "Pin to Home")
+                    pin.click()
+                    self.assertEqual(pin.accessibleName(), "Unpin from Home")
+                    if view == "Album":
+                        table = window.active_table
+                        self.assertTrue(table.isColumnHidden(3))
+                        self.assertEqual(table.model().index(0, 0).data(), "2·04")
+                window.navigate("Home")
+                self.assertEqual([pin["title"] for pin in db.setting("pins")], ["Edition", str(root), "Local rule"])
+                pinned_rule = next(button for button in window.page.findChildren(QPushButton) if button.text() == "Local rule")
+                pinned_rule.click()
+                self.assertEqual(window.selection, ("Playlist", playlist))
+                self.assertEqual(window.active_table.model().rowCount(), 1)
+                window.show_inspector("Playing")
+                choice = window.inspect_visible
+                window.open_track(track.id, playing=False)
+                self.assertIsNotNone(window.inspector_cover)
+                window.navigate("Track", track.id)
+                self.assertIsNone(window.inspector_cover)
+                self.assertIsNotNone(window.output_label)
+                window.navigate("Home")
+                self.assertEqual(window.inspect_visible, choice)
+                self.assertIsNotNone(window.inspector_cover)
+            finally:
+                self.close_window(window)
+
+    @unittest.skipUnless(os.environ.get("SONORA_TEST_POINTER") == "1", "requires a native X11 display")
+    def test_native_pointer_drag_from_library_and_playlist_and_queue_boundary(self):
+        Gst.init(None)
+        with tempfile.TemporaryDirectory() as temp:
+            database = Catalog(temp)
+            entries = []
+            for title in ("Alpha", "Bravo", "Charlie"):
+                entries.append(database.write(
+                    """INSERT INTO tracks(path,mtime,size,title,artist,album,album_artist,genre,year,
+                       disc,number,duration,codec,rate,depth,channels,bitrate,artwork,added)
+                       VALUES (?,1,1,?,'','','','','',0,0,3000,'FLAC',48000,16,2,0,'',1)""",
+                    (str(Path(temp) / title), title)))
+            a, b, c = entries
+            playlist = database.write("INSERT INTO playlists(name) VALUES ('Drag source')")
+            database.playlist_add(playlist, [b, c])
+            window = Window(database, AudioEngine(Gst.ElementFactory.make("fakesink")))
+
+            def queue_widget():
+                return window.inspector.findChildren(QueueList)[-1]
+
+            def drag(origin, target):
+                command = ["xdotool", "mousemove", str(origin.x()), str(origin.y()), "mousedown", "1",
+                           "sleep", ".12", "mousemove", str(origin.x() + 28), str(origin.y() + 10),
+                           "sleep", ".25", "mousemove", str(target.x()), str(target.y()),
+                           "sleep", ".18", "mousemove", str(target.x()), str(target.y() + 4),
+                           "sleep", ".18", "mouseup", "1"]
+                with subprocess.Popen(command) as pointer:
+                    self.wait_for(lambda: pointer.poll() is not None)
+                    self.assertEqual(pointer.returncode, 0)
+
+            try:
+                window.resize(1280, 700)
+                window.show()
+                window.show_inspector("Queue")
+                for view, detail, expected in (("Songs", None, [a]), ("Playlist", playlist, [a, b])):
+                    window.navigate(view, detail)
+                    self.qt.processEvents()
+                    table = window.active_table
+                    row = table.visualRect(table.model().index(0, 1)).center()
+                    pane = queue_widget().viewport()
+                    drag(table.viewport().mapToGlobal(row), pane.mapToGlobal(pane.rect().center()))
+                    self.wait_for(lambda: window.queue.upcoming == expected,
+                                  diagnostic=lambda: f"Queue after drag: {window.queue.upcoming}")
+                window.queue.upcoming = [a] * 98 + [b, c, a, a]
+                window.queue_edited()
+                queue = queue_widget()
+                queue.setCurrentRow(98)
+                queue.item(99).setSelected(True)
+                QTest.keyClick(queue, Qt.Key.Key_Down, Qt.KeyboardModifier.AltModifier)
+                self.assertEqual(window.queue_selection, [99, 100])
+                QTest.keyClick(queue_widget(), Qt.Key.Key_Down, Qt.KeyboardModifier.AltModifier)
+                self.assertEqual(window.queue.upcoming[100:], [b, c])
+                self.assertEqual(queue_widget().selection_rows(), [0, 1])
+            finally:
+                self.close_window(window)
+
+    @unittest.skipUnless(os.environ.get("SONORA_TEST_MPRIS") == "1", "requires a D-Bus session")
+    def test_mpris_controls_a_running_player_through_dbus(self):
+        from sonora.mpris import OBJECT, PLAYER, PROPERTIES
+
+        Gst.init(None)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            filename = root / "MPRIS fixture.wav"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=6", str(filename)], check=True)
+            engine = AudioEngine(Gst.ElementFactory.make("fakesink"))
+            engine.sink.set_property("sync", True)
+            window = Window(Catalog(root / "profile"), engine)
+            window.show()
+            name = window.mpris.name
+
+            def call(method, *args, ok=True):
+                cmd = ["gdbus", "call", "--session", "--timeout", "3", "--dest", name,
+                       "--object-path", OBJECT, "--method", method, *args]
+                with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as client:
+                    self.wait_for(lambda: client.poll() is not None, timeout=5)
+                    out, error = client.communicate()
+                    self.assertEqual(client.returncode == 0, ok, error)
+                    return out
+
+            try:
+                self.wait_for(window.mpris.ready.is_set)
+                self.assertIn("Stopped", call(f"{PROPERTIES}.Get", PLAYER, "PlaybackStatus"))
+                call(f"{PLAYER}.OpenUri", "https://example.invalid/song", ok=False)
+                call(f"{PLAYER}.OpenUri", filename.as_uri())
+                self.wait_for(lambda: window.current and window.is_playing)
+                self.assertIn("MPRIS fixture", call(f"{PROPERTIES}.Get", PLAYER, "Metadata"))
+                call(f"{PLAYER}.Pause")
+                self.wait_for(lambda: not window.is_playing)
+                self.assertIn("Paused", call(f"{PROPERTIES}.Get", PLAYER, "PlaybackStatus"))
+                call(f"{PROPERTIES}.Set", PLAYER, "Volume", "<0.3>")
+                self.wait_for(lambda: window.volume == 30)
+                self.assertEqual(window.engine.master.get_property("volume"), .3)
+                call(f"{PLAYER}.Seek", "1000000")
+                self.wait_for(lambda: window.position >= 900)
+                call(f"{PLAYER}.Play")
+                self.wait_for(lambda: window.is_playing)
+            finally:
+                self.close_window(window)
+
     def test_play_file_and_edit_queue_with_duplicate_and_offline_occurrences(self):
         Gst.init(None)
         with tempfile.TemporaryDirectory() as temp, ExitStack() as cleanup:
@@ -215,7 +363,7 @@ class WindowTests(unittest.TestCase):
             QTest.keyClick(view(), Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
             self.assertEqual(first.queue.upcoming, [a, b, a, c])
             self.assertEqual(view().selection_rows(), [0, 2])
-            view().rows_dropped.emit([0, 2], 4)
+            view().rows_dropped.emit(4)
             self.assertEqual(first.queue.upcoming, [b, c, a, a])
             self.assertEqual(first.prepared_key, c)
             first.clear_queue()

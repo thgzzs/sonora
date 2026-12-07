@@ -8,6 +8,8 @@
 - The seek timeline reveals a taller waveform above and below the line on hover, keyboard focus, or while seeking. Reduced-motion mode shows and hides it immediately. The button beside the timeline opens a floating ten-band equalizer with vertical sliders and a preset selector. Band changes apply while listening and are stored with the profile.
 - In **Settings → Desktop**, enable **Keep playing when the window is closed** to send Sonora to the notification area. The tray menu restores the player, controls playback or quits. This setting is available when the desktop provides a system tray.
 - The Windows taskbar thumbnail offers previous track, play/pause and next track. The buttons follow playback and queue state. The notification area retains its separate controls when the player is hidden there.
+- The Song page keeps artwork and file details in the main pane when showing the current track. The Playing inspector keeps the output, processing and queue information visible. Album pages use a compact cover and show tagged disc and track numbers without repeating the album title in every row.
+- Linux exposes player state, metadata and media controls through the local MPRIS session bus when one is available.
 
 ## Playback
 
@@ -21,6 +23,7 @@
 
 ## Library
 
+- Album and folder pages and smart playlists can be pinned to Home. **Edit pins** reorders or removes pins. Smart playlist pins open the saved filter, so they continue to reflect the current library.
 - **Play file…** in Add music indexes and plays the selected file without adding a watched folder. **Add audio files…** continues to index files for later. Manual playlists show unavailable occurrences in their saved order. **Play all** skips an unavailable opening track and leaves it in the queue.
 - Drag tracks from a library or playlist table into the open **Queue**. Select several queued tracks to drag them together, press Alt+Up or Alt+Down to move them, or press Delete to remove them. The queue menu can undo a removal or clear, and save the current track and the remaining order as a playlist with duplicate occurrences. Tracks marked unavailable stay in the queue and are skipped when advancing to an available track.
 - Rescans distinguish missing files from unavailable locations. In **Music locations and backup**, **Relink folder…** previews the two paths and counts matched, missing, and conflicting tracks. Confirmed matches commit together and keep their track IDs and history. An unavailable track's menu offers a retry and, for watched sources, a route to locate the folder. **Review replacement…** compares a single audio file candidate. Two already-indexed entries keep their own IDs.

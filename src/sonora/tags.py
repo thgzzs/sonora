@@ -124,7 +124,9 @@ def apply_tags(edits, stopped, progress):
                 break
             shutil.copystat(edit.path, staged)
             media = load_tags(staged)
-            for key, _, values in edit.changes:
+            for key, previous, values in edit.changes:
+                if tuple(str(value) for value in media.get(key, ())) != previous:
+                    raise ValueError("File changed after the preview. Open a new preview before saving.")
                 media[key] = list(values)
             media.save()
             with staged.open("r+b") as stream:
