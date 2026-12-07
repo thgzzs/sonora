@@ -26,3 +26,154 @@ The test suite compared decoded PCM with the known reference bytes at a GStreame
 With both players set to an ALSA null PCM and reading the same FLAC, the median of three headless runs was 0.19 s wall time, 201 ms combined process CPU time, and 31.7 MiB peak RSS for the Sonora/GStreamer harness. Audacious 4.4.2 was 0.03 s wall time, 29.3 ms CPU time, and 16.8 MiB peak RSS. The null PCM consumes data without a physical audio clock. This measurement is useful for the cost of process startup and uncapped decoding and does not measure normal playback efficiency or an equivalent desktop experience.
 
 To reproduce, configure Audacious to use ALSA output, point `ALSA_CONFIG_PATH` to a temporary ALSA config with `pcm.!default { type null }`, install the GStreamer ALSA plug-in, and add `--audio-only --alsa --audacious /usr/bin/audacious` to the benchmark command.
+
+## Roadmap comparison
+
+The baseline was main at `4e792d1`. Both runs used the same Debian 13 x86-64 sandbox, AMD EPYC 9V45, Python 3.13.5, PySide6 6.12.1, GStreamer 1.26.2, offscreen Qt and warm OS file caches. The library workload used 100,000 synthetic rows, 1,000 physical copies of the same FLAC fixture for import, and a clocked software sink for playback. Startup was measured separately with seven fresh processes per build. Rescan used the unchanged imported files.
+
+| Workload | Main | Roadmap branch |
+| --- | ---: | ---: |
+| Startup to first Qt paint, median | 181.6 ms | 183.4 ms |
+| Initial desktop RSS, median | 82.1 MiB | 82.8 MiB |
+| Indexed search at 100,000 rows, p50 / p95 | 0.54 / 0.77 ms | 0.39 / 0.55 ms |
+| Viewport redraw at 100,000 rows, p50 / p95 | 8.21 / 11.99 ms | 7.88 / 11.02 ms |
+| Import of 1,000 FLAC files | 1.303 s | 1.309 s |
+| Rescan of the 1,000 unchanged files | 14 ms | 15 ms |
+| Five-second idle, CPU time / median RSS | 20.5 ms / 110.0 MiB | 34.2 ms / 110.9 MiB |
+| 32-second clocked playback, CPU time / median RSS | 1,789.3 ms / 116.7 MiB | 1,804.6 ms / 117.4 MiB |
+| Track restarts observed during clocked playback | 2 | 2 |
+
+Startup initially measured 196.5 ms on the feature branch. Profiling showed repeated SQLite commits during initialization. Grouping schema, index and search table changes into transactions brought the median to 183.4 ms. The other workload rows are from the paired run before that final startup change. The separate startup harness measured indexed search p95 at 0.64 ms on main and 0.73 ms on the final branch, so the samples demonstrate sub-millisecond indexed queries with run-to-run variation. The playback and idle samples show small increases in CPU time and RSS on the roadmap branch.
+
+Run the same harness with either checkout's `src` on `PYTHONPATH` and the same installed dependencies and fixture. The storage path and software renderer affect timing. Use a native desktop session, real varied media, longer playback and a true cold launch for production-facing comparisons.
+
+```sh
+QT_QPA_PLATFORM=offscreen PYTHONPATH="$checkout/src" .venv/bin/python tools/benchmark.py --rows 100000
+QT_QPA_PLATFORM=offscreen PYTHONPATH="$checkout/src" .venv/bin/python tools/library_benchmark.py \
+  "/tmp/sonora-fixtures/After the Rain/01 Silver Distance.flac" --rows 100000 --files 1000 --play-seconds 32
+```
+
+## Mixed-format continuation
+
+The before revision was the draft at `42725a0`. The same AMD EPYC 9V45 sandbox ran Debian 13, Python 3.13.5, PySide6 6.12.1 and GStreamer 1.26.2. The harness used 100,000 generated catalog rows and imported 1,000 files copied from seven recordings in six formats. Each playback run looped the seven originals for 180 seconds through a clocked software sink with Qt offscreen. The startup harness sampled fresh processes on a warm cache. Each startup value below is the range of two seven-launch medians.
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| Startup to first paint | 232.6–247.8 ms | 177.1–206.3 ms |
+| Initial desktop RSS | 82.8 MiB | 83.7 MiB |
+| Indexed search at 100,000 rows, p50 / p95 | 0.42 / 0.62 ms | 0.38 / 0.58 ms |
+| Viewport redraw at 100,000 rows, p50 / p95 | 7.89 / 10.91 ms | 7.63 / 10.45 ms |
+| Import of 1,000 mixed-format files | 1.608 s | 1.585 s |
+| Unchanged-file rescan | 18 ms | 16 ms |
+| Five-second idle, CPU time / median RSS | 145.9 ms / 113.7 MiB | 37.5 ms / 114.4 MiB |
+| 180-second playback, CPU time / median RSS | 11,467.7 ms / 124.1 MiB | 11,142.3 ms / 124.2 MiB |
+| Track changes | 20 | 20 |
+| Longest observed wait for UI position or track change | 69 ms | 110 ms |
+
+A second candidate sample measured redraw p95 at 11.70 ms. Startup and five-second idle also varied across runs. The measurements do not establish a sustained speedup. RSS rose slightly, and both runs completed the same number of track changes. The reported wait is sampled UI progress and does not measure silent samples or audio underruns. Native cold startup and a real collection with at least 100,000 tracks and artwork remain unmeasured.
+
+Pass each recording after the first with `--also`. For example, use two FLAC recordings from `tools/fixtures.py` and one each of MP3 (44.1 kHz VBR), Opus (48 kHz), AAC/M4A (48 kHz), Vorbis (44.1 kHz) and AIFF (96 kHz 24-bit).
+
+```sh
+QT_QPA_PLATFORM=offscreen PYTHONPATH="$checkout/src" .venv/bin/python tools/library_benchmark.py \
+  first.flac --also second.flac --also clip.mp3 --also clip.opus --also clip.m4a \
+  --also clip.ogg --also clip.aiff --rows 100000 --files 1000 --play-seconds 180
+```
+
+## Encoder delay and padding
+
+The decoder check generates a 23,457-frame, 48 kHz mono reference with an audible marker at each end. It measures decoded PCM at the software sink. The MP3 cases use the same Xing delay/padding fields with the original FFmpeg identifier and with a LAME identifier substituted in the test fixture. The Opus handoff also checks exact bytes for the following WAV.
+
+| Fixture | Linux GStreamer 1.26.2 | Packaged Windows GStreamer 1.28.9 |
+| --- | --- | --- |
+| VBR MP3, LAME identifier | 23,457 frames, both markers aligned | 23,457 frames, both markers aligned |
+| VBR MP3, FFmpeg identifier | 25,344 frames, leading marker at frame 1,146 | 25,344 frames, leading marker at frame 1,146 |
+| AAC in M4A | 22,528 frames, opening marker missing | 23,458 frames, both markers aligned |
+| Opus | 23,457 frames, both markers aligned | 23,457 frames, both markers aligned |
+
+The packaged Windows command runs against the bundled plug-ins. Codec expectations apply to these fixtures and backends. Gapless CUE wall-clock timing, additional encoder variants, and physical-output continuity require separate measurements.
+
+## Play/pause response
+
+On Debian 13 with offscreen Qt and a clocked GStreamer software sink, the harness sampled 80 alternating pause/resume calls in each run. The previous draft at `7fac9c0` returned in 0.80–0.92 ms median and 4.01–4.13 ms p95. The updated handler returned in 0.24–0.28 ms median and 0.47–0.58 ms p95. It leaves layout, artwork and waveform state in place and uses the existing autosave timer. These timings measure the handler through return, with the same media and settings on both revisions. Physical Windows output latency and audible stutter require endpoint tests.
+
+```sh
+QT_QPA_PLATFORM=offscreen PYTHONPATH="$checkout/src" .venv/bin/python tools/transport_benchmark.py \
+  "/tmp/sonora-fixtures/After the Rain/01 Silver Distance.flac"
+```
+
+## Responsive transport and packaging audit
+
+The responsive regression test checks the original transport order in wide mode, the position of each control from 455 to 1,760 logical pixels, and Settings at 85%, 100%, and 155% text size. It uses the offscreen Qt renderer. Physical DPI changes and Windows taskbar hover are separate checks.
+
+The paired audit used the same Debian development host, Qt offscreen and GStreamer software sink for the preceding revision (`df2a517`) and the new responsive layout. Startup consists of two seven-launch medians with reversed run order. The library workload used 100,000 synthetic catalog rows, 1,000 copies of six local recordings spanning six formats, and 45 seconds of playback.
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| Startup to first paint, range of two medians | 188.9–223.2 ms | 204.7–243.9 ms |
+| Initial desktop RSS | 84.0 MiB | 84.0 MiB |
+| Search p95 in the library workload | 0.66 ms | 0.50 ms |
+| Viewport redraw p95 | 10.80 ms | 10.81 ms |
+| Import / rescan | 1.600 s / 16 ms | 1.589 s / 16 ms |
+| Five-second idle CPU / RSS | 32.6 ms / 112.3 MiB | 32.3 ms / 112.4 MiB |
+| 45-second playback CPU / RSS | 4,172.6 ms / 120.0 MiB | 3,363.4 ms / 120.4 MiB |
+| Track changes | 5 | 5 |
+
+The candidate started more slowly in both sampled pairs, while steady redraw timing and memory stayed close. The single playback sample does not establish a general CPU improvement. Reproduce with the same `tools/benchmark.py` and `tools/library_benchmark.py` commands above, six fixtures, and `--play-seconds 45`.
+
+For Windows package comparisons, the previous portable payload was 293.5 MiB extracted, 116.4 MiB ZIP, and 73.0 MiB solid 7z. The Windows job records the same numbers for the audio-only build and compares the available FFmpeg audio decoder factories to the full MSYS2 reference. File fixtures also test playback through the staged `Sonora.exe`, including audio from a video-containing MP4. The resulting codec and archive measurements are available in the [Windows workflow](https://github.com/thgzzs/sonora/actions/workflows/windows.yml) logs and size report.
+
+## Seek line, queue and folder preview
+
+On the same Debian host, compare the previous draft (`7ce20f7`) with the seek, shutdown, queue, and relink revision. Use the existing `tools/benchmark.py` for seven startup runs and `tools/library_benchmark.py` with a FLAC carrying an embedded PNG cover, a second Opus recording, `--files 300`, and `--play-seconds 30`. The library workload uses 100,000 synthetic rows for search and scrolling, 300 copies for scanning, and a clocked software sink for playback.
+
+| Measurement | Previous draft | This revision |
+| --- | ---: | ---: |
+| Startup to first paint, median | 207.6 ms | 228.4 ms |
+| Initial desktop RSS, median | 84.0 MiB | 84.2 MiB |
+| Warm library search p95 | 0.49 ms | 0.49 ms |
+| Viewport redraw p95 | 11.48 ms | 11.12 ms |
+| Import / rescan | 0.524 s / 5 ms | 0.531 s / 5 ms |
+| Playback RSS, median | 114.6 MiB | 114.6 MiB |
+| Track changes in 30 seconds | 5 | 5 |
+
+Startup was slower in this seven-run pair. The other measurements were close. The benchmark separates search, scrolling, and scanning from sustained playback. It does not establish Windows endpoint behavior or how a representative real collection performs with all actions running together.
+
+## Transport layout comparison
+
+The centered prototype placed track identity at the left, playback controls in the upper center, audio utilities at the right, and the mirrored waveform on a second row. In Qt at 100% text size with a local FLAC loaded, the two layouts measured as follows in logical pixels.
+
+| Window | Responsive dock height / timeline width | Centered prototype height / timeline width |
+| --- | ---: | ---: |
+| 455 × 710 | 110 / 194 | 104 / 303 |
+| 760 × 640 | 110 / 446 | 104 / 608 |
+| 1,400 × 760 | 64 / 453 | 104 / 1,248 |
+
+The prototype gives the timeline more horizontal space. The responsive layout keeps the existing control order and uses 40 fewer vertical pixels at desktop width, so it remains the default. The shipped timeline also reveals the waveform on keyboard focus and when dragging, including with reduced motion.
+
+## Live audio controls
+
+On the same Debian host with GStreamer 1.26.2, an eight-second 48 kHz PCM WAV was rendered to a clocked software sink. Three launches per revision measured from each control call to the first output buffer with the changed gain or mute state. The initial implementation filled roughly one second of its audio queue after DSP. The shorter queue stage capped it at 30 ms and used 10 ms PCM buffers. The current implementation moves master volume and mute out of DSP and into the output stream. A sink without its own volume control uses playbin's fallback after the queue.
+
+| Control | Initial DSP volume | DSP volume with shorter queue | Output volume with software sink |
+| --- | ---: | ---: | ---: |
+| Volume | 1,150–1,151 ms | 58–59 ms | 18–20 ms |
+| Mute | 1,112–1,114 ms | 55–56 ms | 15–16 ms |
+| Unmute | 1,112–1,115 ms | 54–59 ms | 14–17 ms |
+
+The live-control regression checks audio samples while volume, mute and EQ change. The output-switch test verifies that a replacement stream receives the saved volume and mute before its first buffer. Separate checks verify 32-bit PCM at Flat EQ and continuity across a FLAC-to-WAV boundary between 10 ms blocks. Windows shared-mode WASAPI applies native gain at the output stream. The software benchmark does not measure an actual Windows audio device.
+
+## Desktop polish
+
+The same Debian host ran the before and after revisions with a clocked software sink, two source recordings copied to 300 local files, and 100,000 generated catalog rows. Each revision completed four track transitions in a 28-second playback sample. Exhaustive hardware checks and large real-library tests remain separate.
+
+| Metric | Before | After |
+| --- | ---: | ---: |
+| Search median / p95 | 0.42 / 0.66 ms | 0.41 / 0.74 ms |
+| Scroll redraw median / p95 | 10.10 / 15.39 ms | 8.06 / 11.16 ms |
+| Playback median RSS | 115.2 MiB | 115.0 MiB |
+| Playback process CPU time | 699 ms | 784 ms |
+| Longest observed playback stall | 57 ms | 55 ms |
+| Play/pause handler median across three 80-toggle runs | 0.21–0.24 ms | 0.13–0.15 ms |
+
+With the dock analyzer enabled, the paired playback sample used an additional 85 ms of process CPU over 28 seconds. The analyzer can be disabled in Audio settings. The one sample per revision estimates cost under this workload.

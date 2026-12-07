@@ -36,10 +36,10 @@ jobs:
         with:
           name: Sonora-Windows-x64
           path: dist
-      - name: Install the compact archive tool
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y 7zip
+      - uses: actions/download-artifact@v4
+        with:
+          name: Sonora-Windows-x64-compact
+          path: dist
       - name: Publish the tested packages
         shell: bash
         run: |
@@ -51,6 +51,8 @@ jobs:
           compact="Sonora-${version}-Windows-x64.7z"
           if assets=$(gh release view "$tag" --json assets --jq '.assets[].name'); then
             if ! grep -Fxq -- "$compact" <<< "$assets"; then
+              sudo apt-get update -qq
+              sudo apt-get install -y 7zip
               gh release download "$tag" --pattern "$windows" --dir dist
               bash packaging/compact-windows.sh "dist/$windows" "dist/$compact"
               gh release upload "$tag" "dist/$compact"
@@ -69,9 +71,11 @@ jobs:
           source="sonora_player-${version}.tar.gz"
           sed '/^## Local Windows package/,$d' "docs/release-$version.md" > dist/release-notes.md
           mv dist/Sonora-Windows-x64.zip "dist/$windows"
-          bash packaging/compact-windows.sh "dist/$windows" "dist/$compact"
+          mv dist/Sonora-Windows-x64.7z "dist/$compact"
+          sizes="Sonora-${version}-Windows-x64-sizes.json"
+          mv dist/package-sizes.json "dist/$sizes"
           cd dist
-          sha256sum "$windows" "$compact" "$linux" "$wheel" "$source" > SHA256SUMS
+          sha256sum "$windows" "$compact" "$linux" "$wheel" "$source" "$sizes" > SHA256SUMS
           sha256sum "$compact" > "$compact.sha256"
           gh release create "$tag" --target "$GITHUB_SHA" --title "Sonora $version" \
-            --notes-file release-notes.md "$windows" "$compact" "$compact.sha256" "$linux" "$wheel" "$source" SHA256SUMS
+            --notes-file release-notes.md "$windows" "$compact" "$compact.sha256" "$linux" "$wheel" "$source" "$sizes" SHA256SUMS

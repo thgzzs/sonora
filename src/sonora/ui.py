@@ -2,18 +2,29 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections import OrderedDict
 from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractTableModel, QEvent, QEasingCurve, QModelIndex, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QVariantAnimation
-from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QGuiApplication, QIcon, QImageReader, QLinearGradient, QRadialGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
-from PySide6.QtWidgets import QAbstractItemView, QApplication, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy, QSlider, QStyle, QStyleOptionButton, QStylePainter, QTableView, QToolTip, QVBoxLayout, QWidget
+from PySide6.QtCore import QAbstractTableModel, QEvent, QEasingCurve, QMimeData, QModelIndex, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QVariantAnimation, Signal
+from PySide6.QtGui import QBrush, QColor, QDrag, QFont, QFontDatabase, QGuiApplication, QIcon, QImageReader, QKeySequence, QLinearGradient, QPalette, QRadialGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRegion
+from PySide6.QtWidgets import QAbstractItemView, QApplication, QComboBox, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QListView, QListWidget, QMenu, QPushButton, QSizePolicy, QSlider, QSpinBox, QStyle, QStyledItemDelegate, QStyleOptionButton, QStyleOptionComboBox, QStyleOptionSpinBox, QStyleOptionViewItem, QStylePainter, QTableView, QToolTip, QVBoxLayout, QWidget
 
 from .library import PAGE, clock
 
+TRACK_DRAG = "application/x-sonora-track-ids"
+
 THEMES = {
+    "Dark": dict(bg="#101112", rail="#151718", panel="#1b1d1e", raised="#242728", hover="#303334",
+                 line="#4a4d4e", text="#f3f5f5", dim="#bac2c2", tint="#65d9bc"),
+    "Light": dict(bg="#eff1f1", rail="#e7ebeb", panel="#f9fbfb", raised="#e9eded", hover="#dde3e3",
+                  line="#aab9b9", text="#172121", dim="#495858", tint="#087a65"),
+    "OLED": dict(bg="#000000", rail="#090a0a", panel="#111313", raised="#1d2020", hover="#272b2b",
+                 line="#3b4141", text="#f6f8f8", dim="#c3cbcb", tint="#77e2c6"),
+}
+CLASSIC = {
     "Dark": dict(bg="#0d0e16", rail="#151725", panel="#1b1d2e", raised="#262941", hover="#353953",
                  line="#3f435e", text="#f7f7ff", dim="#bac1d7", accent="#c1adff", on_accent="#191127",
                  tint="#7859ee", canvas="#281e4b", rim="#c7bdff"),
@@ -39,17 +50,35 @@ def contrast(first, second):
 
 
 def theme_palette(theme, accent=""):
+    if not QColor(accent).isValid():
+        return CLASSIC.get(theme, CLASSIC["Dark"]).copy()
     colors = THEMES.get(theme, THEMES["Dark"]).copy()
-    if QColor(accent).isValid():
-        colors["tint"] = accent
-        goal = "#000000" if theme == "Light" else "#ffffff"
-        for step in range(21):
-            candidate = blend(accent, goal, step / 20).name()
-            if min(contrast(candidate, colors[surface]) for surface in ("bg", "panel", "raised", "hover")) >= 4.5:
-                colors["accent"] = candidate
-                break
-    colors["on_accent"] = max(("#160e22", "#ffffff"), key=lambda ink: contrast(ink, colors["accent"]))
+    light = theme == "Light"
+    colors["tint"] = QColor(accent).name()
+    tint = colors["tint"]
+    surfaces = {"bg": .025, "rail": .045, "panel": .04, "raised": .055, "hover": .08, "line": .14}
+    for name, amount in surfaces.items():
+        if name != "bg" or theme != "OLED":
+            colors[name] = blend(colors[name], tint, amount).name()
+    colors["canvas"] = blend(colors["bg"], tint, .12 if light else .18).name()
+    colors["rim"] = blend("#ffffff" if light else colors["line"], tint, .28 if light else .5).name()
+    for step in range(21):
+        candidate = blend(tint, "#000000" if light else "#ffffff", step / 20).name()
+        if min(contrast(candidate, colors[surface]) for surface in ("bg", "panel", "raised", "hover")) >= 4.5:
+            colors["accent"] = candidate
+            break
+    colors["on_accent"] = max(("#000000", "#ffffff"), key=lambda ink: contrast(ink, colors["accent"]))
     return colors
+
+
+def widget_palette(colors):
+    palette = QPalette()
+    roles = {"Window": "bg", "WindowText": "text", "Base": "panel", "AlternateBase": "rail", "Text": "text",
+             "Button": "raised", "ButtonText": "text", "Highlight": "accent", "HighlightedText": "on_accent",
+             "PlaceholderText": "dim", "ToolTipBase": "panel", "ToolTipText": "text", "Link": "accent"}
+    for role, name in roles.items():
+        palette.setColor(getattr(QPalette.ColorRole, role), QColor(colors[name]))
+    return palette
 
 
 @lru_cache(maxsize=1)
@@ -74,9 +103,13 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     soft_line = blend(c["bg"], c["line"], .68).name()
     surface_edge = blend(c["line"], c["text"], .11).name()
     control_top = blend(c["raised"], c["accent"], .045).name()
+    play_highlight = blend(c["accent"], c["on_accent"], .11).name()
+    play_shadow = blend(c["accent"], c["bg"], .18).name()
+    active_control = blend(c["raised"], c["accent"], .16).name()
+    close_hover = '#f8cbd5' if _luminance(c['bg']) > .5 else '#602940'
     sheet = f"""
     QWidget {{ color:{c['text']}; font-family:'Geist','Inter','Segoe UI','DejaVu Sans'; font-size:13px; }}
-    QMainWindow {{ background:{c['bg']}; }}
+    QMainWindow {{ background:transparent; }}
     QWidget#body, QWidget#content, QScrollArea {{ background:transparent; }}
     QFrame#tools {{ background:transparent; border-bottom:1px solid {soft_line}; }}
     QFrame#tabs {{ background:{c['rail']}; border:1px solid {soft_line}; border-radius:12px; }}
@@ -85,13 +118,13 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QLabel#muted, QLabel#caption {{ color:{c['dim']}; }}
     QLabel#caption {{ font-size:11px; font-weight:700; }}
     QLabel#accent {{ color:{c['accent']}; font-size:11px; font-weight:700; }}
-    QLabel#wordmark {{ font-size:25px; font-weight:760; }}
+    QLabel#wordmark {{ font-family:'Geist'; font-size:25px; font-weight:600; }}
     QLabel#heading {{ font-size:30px; font-weight:760; }}
     QLabel#featureTitle {{ font-size:22px; font-weight:740; }}
     QLabel#lyric {{ font-size:17px; font-weight:650; }}
     QLabel#section {{ font-size:19px; font-weight:710; }}
     QLabel#strong {{ font-weight:700; }}
-    QLabel#mono {{ font-family:'Geist Mono','DejaVu Sans Mono','Menlo','Consolas'; font-size:11px; color:{c['dim']}; }}
+    QLabel#mono {{ font-size:11px; font-weight:560; color:{c['dim']}; }}
     QPushButton {{ background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 {control_top},stop:1 {c['raised']}); border:1px solid {surface_edge}; padding:{scale-4}px 12px; border-radius:10px; font-weight:620; }}
     QPushButton:hover {{ background:{c['hover']}; }}
     QPushButton:focus, QLineEdit:focus, QComboBox:focus, QListWidget:focus, QTableView:focus {{ border:1px solid {c['accent']}; }}
@@ -108,18 +141,42 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QPushButton#flat:hover, QPushButton#nav:hover, QPushButton#tab:hover, QPushButton#icon:hover, QPushButton#album:hover {{ background:{c['hover']}; color:{c['text']}; }}
     QPushButton#flat:focus, QPushButton#nav:focus, QPushButton#tab:focus, QPushButton#icon:focus, QPushButton#album:focus {{ border-color:{c['accent']}; }}
     QPushButton#icon {{ padding:0; }}
-    QPushButton#icon[windowClose="true"]:hover {{ background:{'#f8cbd5' if c['bg'] == '#f3f1fc' else '#602940'}; }}
-    QPushButton#round {{ background:qlineargradient(x1:0,y1:0,x2:.75,y2:1,stop:0 {blend(c['accent'], '#ffffff', .16).name()},stop:1 {c['accent']}); border:1px solid {blend(c['accent'], '#ffffff', .21).name()}; padding:0; border-radius:20px; }}
-    QPushButton#round:hover, QPushButton#round:focus {{ border-color:{c['text']}; }}
+    QPushButton#icon[transportToggle="true"][chosen="true"] {{ background:{active_control}; border-color:{c['accent']}; }}
+    QPushButton#icon[windowClose="true"]:hover {{ background:{close_hover}; }}
+    QPushButton#round {{ background:qradialgradient(cx:.32,cy:.15,radius:.91,fx:.32,fy:.15,stop:0 {play_highlight},stop:.49 {c['accent']},stop:1 {play_shadow}); border:2px solid {blend(c['accent'], c['rim'], .45).name()}; border-bottom-color:{blend(c['accent'], c['line'], .65).name()}; padding:0; border-radius:20px; }}
+    QPushButton#round:hover, QPushButton#round:focus {{ border-color:{c['accent']}; border-top-color:{c['rim']}; outline:0; }}
+    QPushButton#round:pressed {{ background:{play_shadow}; border-color:{surface_edge}; }}
     QPushButton#round:disabled {{ background:{c['raised']}; }}
-    QLineEdit, QComboBox, QSpinBox, QPlainTextEdit {{ background:{c['raised']}; border:1px solid {surface_edge}; border-radius:9px; padding:7px 10px; selection-background-color:{c['accent']}; selection-color:{c['bg']}; }}
-    QComboBox QAbstractItemView, QMenu {{ background:{c['panel']}; border:1px solid {c['line']}; padding:4px; selection-background-color:{c['hover']}; color:{c['text']}; }}
-    QMenu::item {{ padding:6px 20px; }}
-    QMenu::item:selected {{ background:{c['hover']}; }}
-    QHeaderView::section {{ background:{c['bg']}; color:{c['dim']}; border:0; border-bottom:1px solid {c['line']}; padding:9px; font-size:11px; font-weight:700; }}
-    QTableView {{ background:{c['bg']}; border:1px solid transparent; outline:0; gridline-color:transparent; selection-background-color:{c['raised']}; selection-color:{c['text']}; }}
-    QTableView::item {{ padding-left:9px; padding-right:8px; border-bottom:1px solid {soft_line}; }}
-    QTableView::item:hover {{ background:{c['hover']}; }}
+    QLineEdit, QComboBox, QSpinBox, QPlainTextEdit {{ background:{c['raised']}; border:1px solid {surface_edge}; border-radius:9px; padding:7px 10px; selection-background-color:{c['accent']}; selection-color:{c['on_accent']}; }}
+    QComboBox {{ padding-right:25px; combobox-popup:0; }}
+    QComboBox::drop-down {{ width:24px; border:0; }}
+    QComboBox::down-arrow, QSpinBox::up-arrow, QSpinBox::down-arrow {{ width:0; height:0; }}
+    QSpinBox {{ padding-right:22px; }}
+    QSpinBox::up-button, QSpinBox::down-button {{ subcontrol-origin:border; width:20px; border:0; }}
+    QSpinBox::up-button {{ subcontrol-position:top right; }}
+    QSpinBox::down-button {{ subcontrol-position:bottom right; }}
+    QFrame#choiceShell {{ background:transparent; border:0; }}
+    QListView#choicePopup, QMenu {{ background:{c['panel']}; border:1px solid {c['line']}; border-radius:11px; padding:5px; color:{c['text']}; outline:0; }}
+    QMenu::item {{ padding:7px 23px 7px 13px; border-radius:7px; }}
+    QMenu::item:selected {{ background:{c['hover']}; color:{c['text']}; }}
+    QMenu::item:disabled {{ color:{c['dim']}; }}
+    QMenu::separator {{ background:{soft_line}; height:1px; margin:4px 8px; }}
+    QWidget#settingsPage, QTabWidget, QTabWidget::pane {{ background:transparent; border:0; }}
+    QTabBar::tab {{ background:transparent; color:{c['dim']}; border:1px solid transparent; border-radius:9px; margin:0 3px; padding:8px 12px; font-weight:620; }}
+    QTabBar::tab:selected {{ color:{c['accent']}; background:{c['raised']}; border-color:{surface_edge}; }}
+    QTabBar::tab:hover {{ background:{c['hover']}; }}
+    QTabBar::scroller {{ width:66px; }}
+    QTabBar QToolButton {{ background:{c['panel']}; color:{c['text']}; border:1px solid {soft_line}; border-radius:8px; }}
+    QTabBar QToolButton:hover {{ background:{c['hover']}; }}
+    QTabBar QToolButton:disabled {{ color:{c['dim']}; }}
+    QCheckBox {{ spacing:9px; }}
+    QCheckBox::indicator {{ background:{c['raised']}; border:1px solid {c['line']}; border-radius:5px; width:15px; height:15px; }}
+    QCheckBox::indicator:checked {{ background:{c['accent']}; border:3px solid {c['panel']}; }}
+    QHeaderView {{ background:{c['panel']}; }}
+    QHeaderView::section {{ background:{c['panel']}; color:{c['dim']}; border:0; border-bottom:1px solid {c['line']}; padding:8px 9px; font-size:11px; font-weight:700; }}
+    QTableView {{ background:{c['rail']}; alternate-background-color:{c['panel']}; border:1px solid {soft_line}; border-radius:10px; outline:0; gridline-color:transparent; selection-background-color:{c['hover']}; selection-color:{c['text']}; }}
+    QTableView::item {{ padding-left:9px; padding-right:9px; border-bottom:1px solid {soft_line}; }}
+    QTableView::item:hover {{ background:{c['raised']}; }}
     QListWidget {{ border:1px solid {soft_line}; border-radius:10px; outline:0; }}
     QListWidget::item {{ padding:8px; }}
     QListWidget#trackLyrics::item {{ padding:9px 12px; font-size:16px; font-weight:640; }}
@@ -150,12 +207,46 @@ class Canvas(QWidget):
     def __init__(self, colors):
         super().__init__()
         self.colors = colors
+        self.radius = 0
+        self.backdrop_key = None
+        self.backdrop = QPixmap()
+
+    def set_backdrop(self, path):
+        if path == self.backdrop_key:
+            return
+        self.backdrop_key = path
+        self.backdrop = QPixmap()
+        if path:
+            reader = QImageReader(str(path))
+            size = reader.size()
+            if size.isValid():
+                reader.setScaledSize(size.scaled(QSize(28, 28), Qt.AspectRatioMode.KeepAspectRatio))
+                source = reader.read()
+                if not source.isNull():
+                    self.backdrop = QPixmap.fromImage(source.scaled(
+                        QSize(340, 340), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        self.update()
 
     def paintEvent(self, event):
         painter = QPainter(self)
         bounds = self.rect()
+        if self.radius:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            shape = QPainterPath()
+            shape.addRoundedRect(QRectF(bounds), self.radius, self.radius)
+            painter.setClipPath(shape)
         base = QColor(self.colors["bg"])
         painter.fillRect(bounds, base)
+        if not self.backdrop.isNull() and bounds.width() and bounds.height():
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            photo = QRectF(self.backdrop.rect())
+            scale = max(bounds.width() / photo.width(), bounds.height() / photo.height())
+            crop = QRectF(0, 0, bounds.width() / scale, bounds.height() / scale)
+            crop.moveCenter(photo.center())
+            painter.drawPixmap(QRectF(bounds), self.backdrop, crop)
+            base.setAlpha(181 if _luminance(base) > .5 else 184)
+            painter.fillRect(bounds, base)
+            return
         if self.colors["bg"] == "#000000":
             return
         radius = max(bounds.width() * .68, 1)
@@ -165,55 +256,46 @@ class Canvas(QWidget):
         painter.fillRect(bounds, wash)
 
 
-class Crossfade:
-    """Fade a visual snapshot away while the incoming UI remains interactive."""
+class PageFade:
+    """Reveal the current page without an image of the previous page."""
 
     def __init__(self, host):
         self.host = host
-        self.cover = QLabel(host)
-        self.cover.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.cover.hide()
-        self.effect = QGraphicsOpacityEffect(self.cover)
-        self.cover.setGraphicsEffect(self.effect)
-        self.motion = QPropertyAnimation(self.effect, b"opacity", self.cover)
-        self.motion.setDuration(175)
-        self.motion.setStartValue(1.0)
-        self.motion.setEndValue(0.0)
-        self.motion.setEasingCurve(QEasingCurve.Type.InOutQuad)
-        self.motion.finished.connect(self.clear)
+        self.motion = None
 
     def clear(self):
-        self.motion.stop()
-        self.cover.hide()
-        self.cover.clear()
+        if self.motion:
+            self.motion.stop()
+            self.motion.deleteLater()
+            self.motion = None
+            self.host.setGraphicsEffect(None)
 
-    def capture(self, enabled):
+    def show(self, enabled):
         self.clear()
-        if enabled and self.host.isVisible():
-            return self.host.grab()
-        return None
-
-    def show(self, snapshot):
-        if snapshot is None or snapshot.isNull():
+        if not enabled or not self.host.isVisible():
             return
-        self.cover.setGeometry(self.host.rect())
-        self.cover.setPixmap(snapshot)
-        self.cover.raise_()
-        self.effect.setOpacity(1.0)
-        self.cover.show()
+        effect = QGraphicsOpacityEffect(self.host)
+        self.host.setGraphicsEffect(effect)
+        self.motion = QPropertyAnimation(effect, b"opacity", self.host)
+        self.motion.setDuration(145)
+        self.motion.setStartValue(.86)
+        self.motion.setEndValue(1.0)
+        self.motion.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.motion.finished.connect(self.clear)
         self.motion.start()
 
 
 class GlassPanel(QFrame):
     """Artwork-tinted depth and a soft highlight on custom desktop surfaces."""
 
-    def __init__(self, colors, *, radius=17, bright=False, vertical=False, floating=False):
+    def __init__(self, colors, *, radius=17, bright=False, vertical=False, floating=False, opacity=255):
         super().__init__()
         self.colors = colors
         self.radius = radius
         self.bright = bright
         self.vertical = vertical
         self.floating = floating
+        self.opacity = opacity
         self.tint = QColor(colors["tint"])
         self.target_tint = self.tint
         self.tint_motion = None
@@ -259,9 +341,11 @@ class GlassPanel(QFrame):
         base = self.colors["panel"]
         end = box.bottomLeft() if self.vertical else box.bottomRight()
         surface = QLinearGradient(box.topLeft(), end)
-        surface.setColorAt(0, blend(base, self.tint, .28 if self.bright else .17))
-        surface.setColorAt(.54, blend(base, self.tint, .11))
-        surface.setColorAt(1, blend(base, self.colors["bg"], .38))
+        for position, shade in ((0, blend(base, self.tint, .28 if self.bright else .17)),
+                                (.54, blend(base, self.tint, .11)),
+                                (1, blend(base, self.colors["bg"], .38))):
+            shade.setAlpha(self.opacity)
+            surface.setColorAt(position, shade)
         painter.fillPath(edge, surface)
         if self.colors["bg"] != "#000000":
             center = QPointF(box.left() + box.width() * .25, box.top() - box.height() * .06)
@@ -318,6 +402,8 @@ LINES = {
     "grid": [[(4,4),(10,4),(10,10),(4,10),(4,4)],[(14,4),(20,4),(20,10),(14,10),(14,4)],[(4,14),(10,14),(10,20),(4,20),(4,14)],[(14,14),(20,14),(20,20),(14,20),(14,14)]],
     "list": [[(4,6),(20,6)],[(4,12),(20,12)],[(4,18),(20,18)]],
     "settings": [[(4,6),(20,6)],[(4,12),(20,12)],[(4,18),(20,18)],[(8,3),(8,9)],[(15,9),(15,15)],[(10,15),(10,21)]],
+    "equalizer": [[(4,11),(4,15)],[(8,6),(8,18)],[(12,3),(12,21)],[(16,8),(16,16)],[(20,10),(20,14)]],
+    "pin": [[(6,5),(19,5),(16,8),(16,12),(19,16),(6,16),(9,12),(9,8),(6,5)],[(12.5,16),(12.5,21)]],
     "search": [[(15,15),(20,20)]],
     "history": [[(12,7),(12,12),(16,15)],[(2,5),(2,10),(7,10)]],
     "up": [[(5,14),(12,7),(19,14)]],
@@ -328,6 +414,12 @@ LINES = {
 
 
 def icon(name, color, size=20):
+    return _icon(name, QColor(color).rgba(), size)
+
+
+@lru_cache(maxsize=256)
+def _icon(name, rgba, size):
+    color = QColor.fromRgba(rgba)
     pixmap = QPixmap(size * 2, size * 2)
     pixmap.fill(Qt.GlobalColor.transparent)
     p = QPainter(pixmap)
@@ -335,8 +427,10 @@ def icon(name, color, size=20):
     p.scale(size / 12, size / 12)
     pen = QPen(QColor(color), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
     p.setPen(pen)
-    for line in LINES.get(name, ()):
+    for line in LINES.get("repeat" if name == "repeat-one" else name, ()):
         p.drawPolyline(QPolygonF([QPointF(*point) for point in line]))
+    if name == "repeat-one":
+        p.drawPolyline(QPolygonF([QPointF(10, 10), QPointF(12.5, 8.5), QPointF(12.5, 15.5)]))
     if name in ("play", "prev", "next"):
         vertices = {"play": [(8,5),(19,12),(8,19)], "prev": [(17,6),(7,12),(17,18)], "next": [(7,6),(17,12),(7,18)]}
         p.setBrush(QColor(color))
@@ -446,6 +540,87 @@ def stack(parent=None, *, horizontal=False, margins=0, spacing=0):
     return layout
 
 
+class PlayerMenu(QMenu):
+    def __init__(self, parent, title=""):
+        super().__init__(title, parent)
+        self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+
+    def addMenu(self, title):
+        submenu = PlayerMenu(self, title)
+        super().addMenu(submenu)
+        return submenu
+
+
+def paint_chevron(painter, center, color, direction=1):
+    x, y = center.x(), center.y()
+    painter.setPen(QPen(color, 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    painter.drawPolyline(QPolygonF((QPointF(x - 3.8, y - 1.9 * direction), QPointF(x, y + 1.9 * direction),
+                                   QPointF(x + 3.8, y - 1.9 * direction))))
+
+
+class ChoiceDelegate(QStyledItemDelegate):
+    def paint(self, painter, option, index):
+        item = QStyleOptionViewItem(option)
+        item.rect = option.rect.adjusted(3, 1, -3, -1)
+        highlight = item.state & (QStyle.StateFlag.State_Selected | QStyle.StateFlag.State_MouseOver)
+        if highlight:
+            colors = item.palette
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(blend(colors.color(QPalette.ColorRole.Base), colors.color(QPalette.ColorRole.Highlight), .18))
+            painter.drawRoundedRect(QRectF(item.rect), 6, 6)
+            painter.restore()
+        item.rect.adjust(5, 0, -5, 0)
+        item.state &= ~(QStyle.StateFlag.State_Selected | QStyle.StateFlag.State_MouseOver | QStyle.StateFlag.State_HasFocus)
+        super().paint(painter, item, index)
+
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        size.setHeight(max(size.height() + 7, 23))
+        size.setWidth(size.width() + 16)
+        return size
+
+
+class ChoiceBox(QComboBox):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        view = QListView()
+        view.setObjectName("choicePopup")
+        view.setMouseTracking(True)
+        self.setView(view)
+        self.setItemDelegate(ChoiceDelegate(view))
+        popup = view.window()
+        popup.setObjectName("choiceShell")
+        popup.setFrameShape(QFrame.Shape.NoFrame)
+        popup.layout().setContentsMargins(0, 0, 0, 0)
+        popup.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+        popup.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        option = QStyleOptionComboBox()
+        self.initStyleOption(option)
+        rect = self.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, option, QStyle.SubControl.SC_ComboBoxArrow, self)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        paint_chevron(painter, rect.center(), self.palette().color(QPalette.ColorRole.ButtonText))
+
+
+class NumberField(QSpinBox):
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        option = QStyleOptionSpinBox()
+        self.initStyleOption(option)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        for control, direction in ((QStyle.SubControl.SC_SpinBoxUp, -1), (QStyle.SubControl.SC_SpinBoxDown, 1)):
+            rect = self.style().subControlRect(QStyle.ComplexControl.CC_SpinBox, option, control, self)
+            if not rect.isEmpty():
+                paint_chevron(painter, rect.center(), self.palette().color(QPalette.ColorRole.ButtonText), direction)
+
+
 class ResizeGrip(QWidget):
     def __init__(self, parent, edges, cursor):
         super().__init__(parent)
@@ -466,6 +641,7 @@ class WindowChrome(QWidget):
         super().__init__(canvas)
         self.host = window
         self.drag_start = None
+        self.mask_geometry = None
         row = stack(self, horizontal=True, margins=(0, 0, 6, 0), spacing=2)
         row.addStretch()
         self.minimize = window.control("Minimize window", "minimize", window.showMinimized, size=30)
@@ -499,13 +675,37 @@ class WindowChrome(QWidget):
         fullscreen = self.host.isFullScreen()
         maximized = self.host.isMaximized()
         self.setVisible(not fullscreen)
-        name = "Restore window" if maximized else "Maximize window"
+        name = self.host.text("Restore window" if maximized else "Maximize window")
         self.maximize.setIcon(icon("restore" if maximized else "maximize", self.host.colors()["text"]))
         self.maximize.setAccessibleName(name)
         self.maximize.setToolTip(name)
+        close_name = self.host.text("Send Sonora to the notification area" if self.host.can_close_to_tray() else "Close window")
+        self.close_button.setAccessibleName(close_name)
+        self.close_button.setToolTip(close_name)
         for grip in self.grips:
             grip.setVisible(not (fullscreen or maximized))
         self.place_grips()
+        self.update_shape()
+
+    def update_shape(self):
+        canvas = self.parentWidget()
+        radius = 0 if self.host.isMaximized() or self.host.isFullScreen() else 16
+        if canvas.radius != radius:
+            canvas.radius = radius
+            canvas.update()
+        if QGuiApplication.platformName() == "offscreen":
+            return
+        handle = self.host.windowHandle()
+        geometry = int(handle.winId()) if handle else 0, self.host.size(), radius
+        if geometry == self.mask_geometry:
+            return
+        self.mask_geometry = geometry
+        if not radius:
+            self.host.clearMask()
+            return
+        outline = QPainterPath()
+        outline.addRoundedRect(QRectF(self.host.rect()), radius, radius)
+        self.host.setMask(QRegion(outline.toFillPolygon().toPolygon()))
 
     def place_grips(self):
         width, height = self.parentWidget().size().toTuple()
@@ -523,6 +723,7 @@ class WindowChrome(QWidget):
     def eventFilter(self, watched, event):
         if event.type() == QEvent.Type.Resize:
             self.place_grips()
+            self.update_shape()
         return super().eventFilter(watched, event)
 
     def mousePressEvent(self, event):
@@ -559,6 +760,15 @@ class Artwork:
     def __init__(self, directory):
         self.directory = directory
         self.cache = OrderedDict()
+        self.cache_bytes = 0
+        self.tint = "#65d9bc"
+        self.base = "#101112"
+
+    def set_theme(self, colors):
+        if (self.tint, self.base) != (colors["tint"], colors["bg"]):
+            self.tint, self.base = colors["tint"], colors["bg"]
+            self.cache.clear()
+            self.cache_bytes = 0
 
     def get(self, key, title, size, ratio=1.0):
         physical = max(1, round(size * ratio))
@@ -568,10 +778,13 @@ class Artwork:
             return self.cache[token]
         pixmap = self._render(key, title, physical, ratio)
         pixmap.setDevicePixelRatio(ratio)
-        if pixmap.width() ** 2 * 4 <= 8_388_608:
+        cost = pixmap.width() * pixmap.height() * 4
+        if cost <= 8_388_608:
             self.cache[token] = pixmap
-        while len(self.cache) > 128 or sum(item.width() ** 2 * 4 for item in self.cache.values()) > 25_165_824:
-            self.cache.popitem(last=False)
+            self.cache_bytes += cost
+        while len(self.cache) > 128 or self.cache_bytes > 25_165_824:
+            _, evicted = self.cache.popitem(last=False)
+            self.cache_bytes -= evicted.width() * evicted.height() * 4
         return pixmap
 
     def _render(self, key, title, size, ratio):
@@ -595,10 +808,10 @@ class Artwork:
         if image is not None and not image.isNull():
             p.drawImage((size - image.width()) // 2, (size - image.height()) // 2, image)
         else:
-            hue = (hashlib.blake2s(title.encode(), digest_size=1).digest()[0] * 359 // 255) if title else 218
+            strength = hashlib.blake2s(title.encode(), digest_size=1).digest()[0] / 255 if title else .4
             gradient = QLinearGradient(0, size, size, 0)
-            gradient.setColorAt(0, QColor.fromHsv(hue, 64, 36))
-            gradient.setColorAt(1, QColor.fromHsv(hue, 92, 82))
+            gradient.setColorAt(0, blend(self.base, self.tint, .16))
+            gradient.setColorAt(1, blend(self.base, self.tint, .34 + .20 * strength))
             p.fillRect(pixmap.rect(), gradient)
             p.setPen(QPen(QColor(235, 243, 255, 29), max(1, size / 240)))
             center = QPointF(size * .58, size * .46)
@@ -611,15 +824,12 @@ class Artwork:
         p.end()
         return pixmap
 
-    def tint(self, key, title=""):
-        return self.get(key, title, 12).toImage().pixelColor(7, 5)
-
     def collage(self, tracks, size):
         unique = list(dict.fromkeys((track.artwork, track.album or track.title) for track in tracks))[:4]
         if len(unique) < 2:
             return self.widget(*(unique[0] if unique else ("", "")), size=size)
         image = QPixmap(size, size)
-        image.fill(QColor("#171722"))
+        image.fill(QColor(self.base))
         painter = QPainter(image)
         painter.setClipRect(0, 0, size, size)
         gap = 3
@@ -707,13 +917,23 @@ class AlbumGrid(QWidget):
 class TransportSlider(QSlider):
     """A Qt slider with exact pointer positioning and an optional track envelope."""
 
-    def __init__(self, colors, *, timeline=False):
+    def __init__(self, colors, *, timeline=False, motion_enabled=lambda: True):
         super().__init__(Qt.Orientation.Horizontal)
         self.colors = colors
         self.timeline = timeline
         self.peaks = ()
         self.muted = False
         self.shape_key = None
+        self.waveform_alpha = 0.0
+        self.waveform_hovered = False
+        self.waveform_keyboard = False
+        if timeline:
+            self.motion_enabled = motion_enabled
+            self.waveform_fade = QVariantAnimation(self)
+            self.waveform_fade.setEasingCurve(QEasingCurve.Type.InOutQuad)
+            self.waveform_fade.valueChanged.connect(self.set_waveform_alpha)
+            self.sliderPressed.connect(self.fade_waveform)
+            self.sliderReleased.connect(self.fade_waveform)
         self.setMinimumWidth(56)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -722,7 +942,60 @@ class TransportSlider(QSlider):
         if peaks != self.peaks:
             self.peaks = peaks
             self.shape_key = None
+            if self.timeline:
+                self.fade_waveform()
             self.update()
+
+    def set_waveform_alpha(self, value):
+        self.waveform_alpha = value
+        self.update()
+
+    def fade_waveform(self):
+        visible = self.waveform_hovered or self.waveform_keyboard or self.isSliderDown()
+        target = float(bool(visible and self.peaks))
+        self.waveform_fade.stop()
+        if self.waveform_alpha == target:
+            return
+        if not self.peaks or not self.motion_enabled():
+            self.set_waveform_alpha(target)
+            return
+        self.waveform_fade.setDuration(150 if target else 180)
+        self.waveform_fade.setStartValue(self.waveform_alpha)
+        self.waveform_fade.setEndValue(target)
+        self.waveform_fade.start()
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        if self.timeline:
+            self.waveform_hovered = True
+            self.fade_waveform()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        if self.timeline:
+            self.waveform_hovered = False
+            self.fade_waveform()
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        if self.timeline:
+            self.waveform_keyboard = event.reason() in (
+                Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason, Qt.FocusReason.ShortcutFocusReason)
+            self.fade_waveform()
+
+    def focusOutEvent(self, event):
+        super().focusOutEvent(event)
+        if self.timeline:
+            self.waveform_keyboard = False
+            self.fade_waveform()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        if self.timeline:
+            self.waveform_hovered = False
+            self.waveform_keyboard = False
+            self.waveform_fade.stop()
+            self.set_waveform_alpha(0.0)
 
     def set_muted(self, muted):
         if muted != self.muted:
@@ -784,9 +1057,11 @@ class TransportSlider(QSlider):
                 start = i * length // count
                 end = (i + 1) * length // count
                 level = max(self.peaks[start:end])
-                height = 2 + level * (track.height() - 4)
+                axis = track.center().y()
+                height = 1 + level * max(1, axis - track.top() - 3)
                 x = track.left() + ((count - i - 1 if reverse else i) + .5) * step
-                path.addRoundedRect(QRectF(x - width / 2, track.center().y() - height / 2, width, height), 1, 1)
+                path.addRoundedRect(QRectF(x - width / 2, axis - 2 - height, width, height), 1, 1)
+                path.addRoundedRect(QRectF(x - width / 2, axis + 2, width, height), 1, 1)
             self.shape = path
             self.shape_key = key
         return self.shape
@@ -805,27 +1080,27 @@ class TransportSlider(QSlider):
         if self.muted:
             active = QColor(self.colors["dim"])
         painter.setPen(Qt.PenStyle.NoPen)
-        if self.peaks:
+        width = span - position if reverse else position
+        left = x if reverse else track.left()
+        if self.peaks and self.waveform_alpha:
             shape = self.waveform_shape(track)
+            painter.save()
+            painter.setOpacity(.8 * self.waveform_alpha)
             painter.fillPath(shape, blend(self.colors["dim"], self.colors["rail"], .34))
-            if position != (span if reverse else 0):
-                fill = QRectF(x if reverse else track.left(), 0, span - position if reverse else position, self.height())
-                painter.setClipRect(fill)
+            if width:
+                painter.setClipRect(QRectF(left, 0, width, self.height()))
                 painter.fillPath(shape, active)
-                painter.setClipping(False)
-        else:
-            height = 6 if self.timeline else 5
-            painter.setBrush(inactive)
-            painter.drawRoundedRect(QRectF(track.left(), y - height / 2, span, height), height / 2, height / 2)
-            width = span - position if reverse else position
-            if width > 0:
-                painter.setBrush(active)
-                painter.drawRoundedRect(QRectF(x if reverse else track.left(), y - height / 2, width, height),
-                                        height / 2, height / 2)
+            painter.restore()
+        height = 4 if self.timeline else 5
+        painter.setBrush(inactive)
+        painter.drawRoundedRect(QRectF(track.left(), y - height / 2, span, height), height / 2, height / 2)
+        if width:
+            painter.setBrush(active)
+            painter.drawRoundedRect(QRectF(left, y - height / 2, width, height), height / 2, height / 2)
         if self.isEnabled():
             painter.setBrush(active)
             painter.setPen(QPen(QColor(self.colors["rail"]), 1.5))
-            painter.drawEllipse(QPointF(x, y), 4.8 if self.timeline else 4.4, 4.8 if self.timeline else 4.4)
+            painter.drawEllipse(QPointF(x, y), 4.4, 4.4)
         if self.hasFocus():
             painter.setPen(QPen(active, 1))
             painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -833,18 +1108,42 @@ class TransportSlider(QSlider):
 
 
 class Spectrum(QWidget):
-    def __init__(self, accent, base):
+    def __init__(self, accent, base, *, mirrored=False):
         super().__init__()
         self.accent = QColor(accent)
         self.base = QColor(base)
+        self.mirrored = mirrored
         self.levels = ()
 
     def update_levels(self, values):
+        if values == self.levels:
+            return
         self.levels = values
-        self.update()
+        if self.isVisible():
+            self.update()
 
     def paintEvent(self, event):
+        if self.mirrored and not self.levels:
+            return
         painter = QPainter(self)
+        if self.mirrored:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            x_center, y_center = self.width() / 2, self.height() / 2
+            count = min(16, len(self.levels))
+            step = x_center / count
+            for index in range(count):
+                start, end = index * len(self.levels) // count, (index + 1) * len(self.levels) // count
+                peak = max(self.levels[start:end])
+                height = max(0, min(1, (72 + float(peak)) / 64)) * (y_center * .84)
+                if height <= 1:
+                    continue
+                color = QColor(self.accent)
+                color.setAlpha(round(47 * (1 - .66 * index / count)))
+                painter.setPen(QPen(color, max(1.0, min(3, step * .43)), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                offset = (index + .5) * step
+                for x in (x_center - offset, x_center + offset):
+                    painter.drawLine(QPointF(x, y_center - height), QPointF(x, y_center + height))
+            return
         painter.setPen(self.base)
         painter.drawLine(0, self.height() - 1, self.width(), self.height() - 1)
         painter.setPen(Qt.PenStyle.NoPen)
@@ -856,16 +1155,113 @@ class Spectrum(QWidget):
         painter.end()
 
 
+class QueueList(QListWidget):
+    tracks_dropped = Signal(list, int)
+    rows_dropped = Signal(int)
+    move_selected = Signal(int)
+    remove_selected = Signal()
+    undo = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.drop_row = None
+
+    def selection_rows(self):
+        return sorted(self.row(item) for item in self.selectedItems())
+
+    def startDrag(self, supported_actions):
+        if self.selectedItems():
+            data = QMimeData()
+            data.setData("application/x-sonora-queue-rows", b"")
+            drag = QDrag(self)
+            drag.setMimeData(data)
+            drag.exec(Qt.DropAction.MoveAction)
+
+    def keyPressEvent(self, event):
+        if event.matches(QKeySequence.StandardKey.Undo):
+            self.undo.emit()
+        elif event.key() == Qt.Key.Key_Delete:
+            self.remove_selected.emit()
+        elif event.modifiers() == Qt.KeyboardModifier.AltModifier and event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+            self.move_selected.emit(-1 if event.key() == Qt.Key.Key_Up else 1)
+        else:
+            super().keyPressEvent(event)
+            return
+        event.accept()
+
+    def drop_action(self, event):
+        if event.source() is self:
+            return Qt.DropAction.MoveAction
+        if isinstance(event.source(), TrackTable) and event.mimeData().hasFormat(TRACK_DRAG):
+            return Qt.DropAction.CopyAction
+        return Qt.DropAction.IgnoreAction
+
+    def dragEnterEvent(self, event):
+        action = self.drop_action(event)
+        if action != Qt.DropAction.IgnoreAction:
+            event.setDropAction(action)
+            event.accept()
+
+    def dragMoveEvent(self, event):
+        action = self.drop_action(event)
+        if action == Qt.DropAction.IgnoreAction:
+            return
+        point = event.position().toPoint()
+        item = self.itemAt(point)
+        self.drop_row = self.count() if item is None else self.row(item) + (
+            point.y() > self.visualItemRect(item).center().y())
+        self.viewport().update()
+        event.setDropAction(action)
+        event.accept()
+
+    def dragLeaveEvent(self, event):
+        self.drop_row = None
+        self.viewport().update()
+        super().dragLeaveEvent(event)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.drop_row is not None:
+            before = self.item(self.drop_row)
+            previous = self.item(self.drop_row - 1) if self.drop_row else None
+            y = (self.visualItemRect(before).top() if before else
+                 self.visualItemRect(previous).bottom() if previous else 1)
+            painter = QPainter(self.viewport())
+            painter.setPen(QPen(self.palette().color(QPalette.ColorRole.Highlight), 2))
+            painter.drawLine(1, y, self.viewport().width() - 2, y)
+
+    def dropEvent(self, event):
+        action = self.drop_action(event)
+        row = self.count() if self.drop_row is None else self.drop_row
+        self.drop_row = None
+        self.viewport().update()
+        if action == Qt.DropAction.MoveAction:
+            event.setDropAction(action)
+            event.accept()
+            self.rows_dropped.emit(row)
+        elif action == Qt.DropAction.CopyAction:
+            data = json.loads(bytes(event.mimeData().data(TRACK_DRAG)))
+            event.setDropAction(action)
+            event.accept()
+            self.tracks_dropped.emit(data, row)
+
+
 class TrackModel(QAbstractTableModel):
     columns = ("#", "TITLE", "ARTIST", "ALBUM", "TIME")
 
-    def __init__(self, reader, artwork, colored, *, limit=None, active=None):
+    def __init__(self, reader, artwork, colored, *, limit=None, active=None, translate=lambda text: text,
+                 album_view=False):
         super().__init__()
         self.reader = reader
         self.artwork = artwork
         self.colors = colored
         self.limit = limit
         self.active = active
+        self.translate = translate
+        self.album_view = album_view
         self.pages = OrderedDict()
         if limit is not None:
             first = self.reader(0, limit)
@@ -880,10 +1276,23 @@ class TrackModel(QAbstractTableModel):
     def columnCount(self, parent=QModelIndex()):
         return len(self.columns)
 
+    def flags(self, index):
+        flags = super().flags(index)
+        return flags | Qt.ItemFlag.ItemIsDragEnabled if index.isValid() else flags
+
     def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
-        if role == Qt.ItemDataRole.DisplayRole and orientation == Qt.Orientation.Horizontal:
-            return self.columns[section]
+        if orientation == Qt.Orientation.Horizontal:
+            if role == Qt.ItemDataRole.DisplayRole:
+                return self.translate(self.columns[section])
+            if role == Qt.ItemDataRole.TextAlignmentRole:
+                return self.alignment(section)
         return None
+
+    @staticmethod
+    def alignment(column):
+        horizontal = (Qt.AlignmentFlag.AlignHCenter if column == 0 else
+                      Qt.AlignmentFlag.AlignRight if column == 4 else Qt.AlignmentFlag.AlignLeft)
+        return int(horizontal | Qt.AlignmentFlag.AlignVCenter)
 
     def track_at(self, row):
         if not 0 <= row < self.total:
@@ -900,12 +1309,34 @@ class TrackModel(QAbstractTableModel):
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         if not index.isValid():
             return None
+        col = index.column()
+        if role == Qt.ItemDataRole.TextAlignmentRole:
+            return self.alignment(col)
+        if role not in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ForegroundRole, Qt.ItemDataRole.ToolTipRole) and (
+                col != 1 or role not in (Qt.ItemDataRole.DecorationRole, Qt.ItemDataRole.FontRole)):
+            return None
         track = self.track_at(index.row())
         if track is None:
             return None
-        col = index.column()
         if role == Qt.ItemDataRole.DisplayRole:
-            return ("▶" if track.id == self.active else str(index.row() + 1), track.title, track.credit, track.record, clock(track.duration))[col]
+            match col:
+                case 0:
+                    if track.id == self.active:
+                        return "▶"
+                    if self.album_view and track.disc and track.number:
+                        return f"{track.disc}·{track.number:02d}"
+                    return str(track.number if self.album_view and track.number else index.row() + 1)
+                case 1:
+                    if track.missing:
+                        status = self.translate("File missing" if track.missing == 1 else "Location unavailable")
+                        return f"{track.title} · {status}"
+                    return track.title
+                case 2:
+                    return track.artist or self.translate("Unknown artist")
+                case 3:
+                    return track.album or self.translate("Unknown album")
+                case 4:
+                    return clock(track.duration)
         if role == Qt.ItemDataRole.DecorationRole and col == 1:
             return self.artwork.get(track.artwork, track.album or track.title, 29)
         if role == Qt.ItemDataRole.ForegroundRole:
@@ -915,6 +1346,9 @@ class TrackModel(QAbstractTableModel):
             font.setWeight(QFont.Weight.DemiBold)
             return font
         if role == Qt.ItemDataRole.ToolTipRole:
+            if track.missing:
+                status = self.translate("File missing" if track.missing == 1 else "Location unavailable")
+                return f"{status}\n{track.path}"
             return track.path
         return None
 
@@ -930,11 +1364,31 @@ class TrackModel(QAbstractTableModel):
 
 
 class TrackTable(QTableView):
+    def fit_rows(self):
+        self.ensurePolished()
+        heading = self.horizontalHeader().sizeHint().height()
+        self.setFixedHeight(heading + 2 * self.frameWidth()
+                            + self.verticalHeader().defaultSectionSize() * self.model().rowCount())
+
+    def startDrag(self, supported_actions):
+        rows = sorted(index.row() for index in self.selectionModel().selectedRows())
+        ids = [track.id for row in rows if (track := self.model().track_at(row))]
+        if ids:
+            data = QMimeData()
+            data.setData(TRACK_DRAG, json.dumps(ids).encode("ascii"))
+            drag = QDrag(self)
+            drag.setMimeData(data)
+            drag.exec(Qt.DropAction.CopyAction)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(self.rect()), 10, 10)
+        self.setMask(QRegion(clip.toFillPolygon().toPolygon()))
         width = self.viewport().width()
-        self.setColumnHidden(3, width < 630)
-        self.setColumnHidden(2, width < 340)
+        for column, hidden in ((3, self.model().album_view or width < 630), (2, width < 340)):
+            if self.isColumnHidden(column) != hidden:
+                self.setColumnHidden(column, hidden)
         self.horizontalHeader().resizeSection(2, round(width * (.23 if width >= 630 else .32)))
         self.horizontalHeader().resizeSection(3, round(width * .25))
 
@@ -942,10 +1396,14 @@ class TrackTable(QTableView):
 def table(model, compact):
     widget = TrackTable()
     widget.setModel(model)
+    if model.album_view:
+        widget.setColumnHidden(3, True)
+    widget.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
     widget.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
     widget.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
     widget.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     widget.setShowGrid(False)
+    widget.setAlternatingRowColors(True)
     widget.setWordWrap(False)
     widget.setTextElideMode(Qt.TextElideMode.ElideRight)
     widget.setIconSize(QSize(29, 29))
@@ -956,7 +1414,9 @@ def table(model, compact):
     header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
     for col in (2, 3):
         header.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
-    for col, width in ((0, 42), (4, 62)):
+    length = max(widget.fontMetrics().horizontalAdvance("−99:59"),
+                 widget.fontMetrics().horizontalAdvance(model.headerData(4, Qt.Orientation.Horizontal)))
+    for col, width in ((0, 65 if model.album_view else 42), (4, max(62, length + 20))):
         header.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
         header.resizeSection(col, width)
     return widget

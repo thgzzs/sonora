@@ -2,14 +2,20 @@
 from __future__ import annotations
 
 import random
+import sys
 import threading
 from pathlib import Path
 
 import gi
 
 gi.require_version("Gst", "1.0")
+gi.require_version("GstAudio", "1.0")
 gi.require_version("GstPbutils", "1.0")
-from gi.repository import GLib, Gst, GstPbutils
+from gi.repository import GLib, Gst, GstAudio, GstPbutils
+
+
+AUDIO_QUEUE_MS = 30
+FLAT_EQ = (0,) * 10
 
 
 class AudioEngine:
@@ -23,18 +29,56 @@ class AudioEngine:
         self.bus = self.pipeline.get_bus()
         self.lock = threading.RLock()
         self.following = None
+        self.following_gain = 0.0
+        self.handoff_gain = None
+        self.filter_started = False
         self.handoff = None
         self.started = False
         self.wanted = Gst.State.NULL
         self.pending_seek = None
+        self.segment_start = self.segment_end = 0
+        self.default_sink = sink
         self.sink = sink
         self.device = ""
         self.monitor = None
+        # Use the output stream's volume when available, with playbin's downstream fallback.
         self.pipeline.set_property("flags", 2 | 16 | 2048)
         if sink:
             self.pipeline.set_property("audio-sink", sink)
         self.filters = {}
+        self.dsp_profile = None
+        self.master_volume = (1.0, False)
         self.pipeline.connect("about-to-finish", self._about_to_finish)
+        self.pipeline.connect("element-setup", self.setup_output)
+        self.configure_dsp()
+
+    def setup_output(self, _pipeline, element):
+        parent = element.get_parent()
+        if parent is None:
+            return
+        audio_chain = parent.get_name() == "abin"
+        if audio_chain and element.get_name() == "aqueue":
+            # This queue holds PCM that has already gone through EQ.
+            factory = element.get_factory()
+            if factory and factory.get_name() == "queue":
+                element.set_property("max-size-time", AUDIO_QUEUE_MS * Gst.MSECOND)
+        if not element.flags & Gst.ElementFlags.SINK:
+            return
+        if isinstance(element, GstAudio.StreamVolume):
+            output = element
+        elif audio_chain and isinstance(element, Gst.Bin):
+            output = element.get_by_interface(GstAudio.StreamVolume)
+        else:
+            return
+        if output is not None:
+            # A newly selected sink can lose playbin's pending volume on a chain rebuild.
+            # Seed it before the first buffer, including when autoaudiosink changes child.
+            level, muted = self.master_volume
+            if muted:
+                output.set_property("mute", True)
+            output.set_property("volume", level)
+            if not muted:
+                output.set_property("mute", False)
 
     def configure_buffer(self, milliseconds):
         duration = int(milliseconds) * Gst.MSECOND if milliseconds else -1
@@ -52,16 +96,24 @@ class AudioEngine:
             self.started = False
             self.following = None
             self.handoff = None
+            self.handoff_gain = None
+            self.filter_started = False
         self.pending_seek = None
+        self.segment_start = self.segment_end = 0
         self.wanted = Gst.State.NULL
         self.pipeline.set_state(Gst.State.NULL)
         while self.bus.pop():
             pass
 
-    def load(self, path, *, playing=True, offset=0):
+    def load(self, path, *, playing=True, offset=0, following=None, gain=0.0, following_gain=0.0,
+             segment=(0, 0)):
         self.stop()
+        self.segment_start, self.segment_end = segment
         self.pipeline.set_property("uri", Path(path).absolute().as_uri())
-        self.pending_seek = offset if offset else None
+        if "rgvolume" in self.filters:
+            self.filters["rgvolume"].set_property("fallback-gain", gain)
+        self.set_following(following, gain=following_gain)
+        self.pending_seek = offset if offset or any(segment) else None
         self.wanted = Gst.State.PLAYING if playing else Gst.State.PAUSED
         # Seek after preroll, before releasing the pipeline to start playback.
         requested = Gst.State.PAUSED if self.pending_seek is not None else self.wanted
@@ -72,29 +124,52 @@ class AudioEngine:
         if self.pending_seek is None:
             self.pipeline.set_state(self.wanted)
 
+    def continue_segment(self, start, end):
+        """After EOS, reuse the decoder for the next adjacent segment of this stream."""
+        if self.wanted != Gst.State.PLAYING or not self.segment_end or self.segment_end != start:
+            return False
+        previous = self.segment_start, self.segment_end
+        self.segment_start, self.segment_end = start, end
+        if self.seek(0):
+            return True
+        self.segment_start, self.segment_end = previous
+        return False
+
     def seek(self, milliseconds):
         if self.pending_seek is not None:
             self.pending_seek = max(0, int(milliseconds))
             return True
-        return self.pipeline.seek_simple(
-            Gst.Format.TIME, Gst.SeekFlags.FLUSH | Gst.SeekFlags.ACCURATE,
-            max(0, int(milliseconds)) * Gst.MSECOND,
-        )
+        when = self.segment_start + max(0, int(milliseconds)) * Gst.MSECOND
+        flags = Gst.SeekFlags.FLUSH | Gst.SeekFlags.ACCURATE
+        if self.segment_end:
+            when = min(when, self.segment_end - 1)
+            return self.pipeline.seek(1.0, Gst.Format.TIME, flags, Gst.SeekType.SET, when,
+                                      Gst.SeekType.SET, self.segment_end)
+        return self.pipeline.seek_simple(Gst.Format.TIME, flags, when)
 
     def position(self):
         if self.pending_seek is not None:
             return self.pending_seek
         ok, value = self.pipeline.query_position(Gst.Format.TIME)
-        return value // Gst.MSECOND if ok and value >= 0 else 0
+        return max(0, value - self.segment_start) // Gst.MSECOND if ok else 0
 
     def volume(self, volume, muted=False):
-        self.pipeline.set_property("volume", min(1.0, max(0.0, volume)))
-        self.pipeline.set_property("mute", muted)
+        volume = min(1.0, max(0.0, volume))
+        muted = bool(muted)
+        previous_level, previous_mute = self.master_volume
+        self.master_volume = (volume, muted)
+        if muted and not previous_mute:
+            self.pipeline.set_property("mute", True)
+        if volume != previous_level:
+            self.pipeline.set_property("volume", volume)
+        if not muted and previous_mute:
+            self.pipeline.set_property("mute", False)
 
-    def set_following(self, path=None):
+    def set_following(self, path=None, *, gain=0.0):
         with self.lock:
             if self.handoff is None:
                 self.following = Path(path).absolute().as_uri() if path else None
+                self.following_gain = gain
                 return True
         return False
 
@@ -102,16 +177,29 @@ class AudioEngine:
         with self.lock:
             if self.following is not None and self.handoff is None:
                 self.handoff = self.following
+                self.handoff_gain = self.following_gain
                 self.following = None
                 playbin.set_property("uri", self.handoff)
 
     def poll(self):
         events = []
+        if self.monitor is not None:
+            bus = self.monitor.get_bus()
+            while (notice := bus.pop()) is not None:
+                if notice.type == Gst.MessageType.DEVICE_REMOVED:
+                    if device := notice.parse_device_removed():
+                        events.append(("device-removed", self.device_key(device)))
+                elif notice.type == Gst.MessageType.DEVICE_ADDED:
+                    if device := notice.parse_device_added():
+                        events.append(("device-added", self.device_key(device)))
         while (message := self.bus.pop()) is not None:
             kind = message.type
             if kind == Gst.MessageType.ERROR:
                 error, _debug = message.parse_error()
-                events.append(("error", error.message))
+                selected_output_failed = (self.device and self.sink and message.src
+                                          and (message.src == self.sink or message.src.has_as_ancestor(self.sink))
+                                          and GLib.quark_from_string(error.domain) == Gst.ResourceError.quark())
+                events.append(("output-error" if selected_output_failed else "error", error.message))
             elif kind == Gst.MessageType.STREAM_START:
                 with self.lock:
                     if self.started and self.handoff:
@@ -121,7 +209,9 @@ class AudioEngine:
             elif kind == Gst.MessageType.ASYNC_DONE and self.pending_seek is not None:
                 offset = self.pending_seek
                 self.pending_seek = None
-                self.seek(offset)
+                if not self.seek(offset) and (self.segment_start or self.segment_end):
+                    events.append(("error", "The decoder could not seek to the CUE track boundary."))
+                    break
                 self.pipeline.set_state(self.wanted)
             elif kind == Gst.MessageType.ELEMENT:
                 structure = message.get_structure()
@@ -141,17 +231,20 @@ class AudioEngine:
             self.monitor.start()
         devices = {}
         for device in self.monitor.get_devices():
-            name = device.get_display_name()
-            props = device.get_properties()
-            key = next((str(props.get_value(field)) for field in ("device.id", "device.path", "node.name", "device.name")
-                        if props and props.has_field(field)), name)
-            devices[key] = (name, device)
+            devices[self.device_key(device)] = (device.get_display_name(), device)
         return devices
+
+    @staticmethod
+    def device_key(device):
+        props = device.get_properties()
+        fields = ("device.id", "object.path", "device.path", "node.name", "device.name")
+        return next((str(props.get_value(field)) for field in fields if props and props.has_field(field)),
+                    device.get_display_name())
 
     def choose_device(self, key):
         if key == "":
             self.stop()
-            self.sink = None
+            self.sink = self.default_sink
         else:
             entry = self.devices().get(key)
             sink = entry[1].create_element(None) if entry else None
@@ -167,57 +260,125 @@ class AudioEngine:
     def supports(name):
         return bool(Gst.ElementFactory.find(name))
 
-    def configure_dsp(self, *, replaygain=False, bands=(), preamp=0, balance=0, spectrum=False, spectrum_bands=32):
-        self.stop()
-        filters = []
-        self.filters = {}
+    def configure_dsp(self, *, replaygain=False, album_gain=False, bands=(), preamp=0, balance=0,
+                      spectrum=False, spectrum_bands=32):
+        profile = (replaygain, album_gain, preamp, balance, spectrum, spectrum_bands)
+        if profile == self.dsp_profile and (self.update_equalizer(bands) or not any(bands)):
+            return
+        filters = {}
         for kind, enabled in [
-            ("rgvolume", replaygain), ("equalizer-10bands", any(bands)),
+            ("rgvolume", replaygain), ("equalizer-10bands", any(bands) or self.supports("equalizer-10bands")),
             ("volume", preamp != 0), ("audiopanorama", balance != 0), ("spectrum", spectrum),
         ]:
             if enabled:
                 element = Gst.ElementFactory.make(kind)
                 if element is None:
                     raise RuntimeError(f"GStreamer plug-in {kind} is unavailable.")
-                filters.append(element)
-                self.filters[kind] = element
-        if "equalizer-10bands" in self.filters:
-            for i, gain in enumerate(bands):
-                self.filters["equalizer-10bands"].set_property(f"band{i}", gain)
-        if "volume" in self.filters:
-            self.filters["volume"].set_property("volume", 10 ** (preamp / 20))
-        if "audiopanorama" in self.filters:
-            self.filters["audiopanorama"].set_property("panorama", balance)
-        if "rgvolume" in self.filters:
-            self.filters["rgvolume"].set_property("album-mode", False)
-        if "spectrum" in self.filters:
-            self.filters["spectrum"].set_property("bands", spectrum_bands if spectrum_bands in (16, 32, 64) else 32)
-            self.filters["spectrum"].set_property("interval", 100_000_000)
-        if not filters:
-            self.pipeline.set_property("audio-filter", None)
-            return
-        chain = Gst.Bin.new("sonora-dsp")
-        items = [Gst.ElementFactory.make("audioconvert"), *filters, Gst.ElementFactory.make("audioconvert")]
-        for current in items:
-            chain.add(current)
-        for source, target in zip(items, items[1:]):
-            if not source.link(target):
-                raise RuntimeError("Unable to link the audio filter chain.")
-        chain.add_pad(Gst.GhostPad.new("sink", items[0].get_static_pad("sink")))
-        chain.add_pad(Gst.GhostPad.new("src", items[-1].get_static_pad("src")))
+                filters[kind] = element
+        if "equalizer-10bands" in filters:
+            for i, gain in enumerate(bands or FLAT_EQ):
+                filters["equalizer-10bands"].set_property(f"band{i}", gain)
+        if "volume" in filters:
+            filters["volume"].set_property("volume", 10 ** (preamp / 20))
+        if "audiopanorama" in filters:
+            filters["audiopanorama"].set_property("panorama", balance)
+        if "rgvolume" in filters:
+            gain = filters["rgvolume"]
+            gain.set_property("album-mode", album_gain)
+            gain.get_static_pad("sink").add_probe(Gst.PadProbeType.EVENT_DOWNSTREAM, self._audio_stream_start)
+        if "spectrum" in filters:
+            filters["spectrum"].set_property("bands", spectrum_bands if spectrum_bands in (16, 32, 64) else 32)
+            filters["spectrum"].set_property("interval", 100_000_000)
+            filters["spectrum"].set_property("threshold", -80)
+        splitter = Gst.ElementFactory.make("audiobuffersplit")
+        if splitter:
+            Gst.util_set_object_arg(splitter, "output-buffer-duration", "1/100")
+        chain = None
+        if filters or splitter:
+            chain = Gst.Bin.new("sonora-dsp")
+            items = [Gst.ElementFactory.make("audioconvert")]
+            if splitter:
+                items.append(splitter)
+            for kind, element in filters.items():
+                if kind == "equalizer-10bands":
+                    # Flat EQ passes audio through. Double precision avoids truncating
+                    # high-resolution PCM while negotiating the equalizer's input format.
+                    endian = "LE" if sys.byteorder == "little" else "BE"
+                    precision = Gst.ElementFactory.make("capsfilter")
+                    precision.set_property("caps", Gst.Caps.from_string(
+                        f"audio/x-raw,format={{S16{endian},F64{endian}}}"))
+                    items.append(precision)
+                elif kind == "audiopanorama" and "equalizer-10bands" in filters:
+                    items.append(Gst.ElementFactory.make("audioconvert"))
+                items.append(element)
+            if filters:
+                items.append(Gst.ElementFactory.make("audioconvert"))
+            for current in items:
+                chain.add(current)
+            for source, target in zip(items, items[1:]):
+                if not source.link(target):
+                    raise RuntimeError("Unable to link the audio filter chain.")
+            chain.add_pad(Gst.GhostPad.new("sink", items[0].get_static_pad("sink")))
+            chain.add_pad(Gst.GhostPad.new("src", items[-1].get_static_pad("src")))
+        self.stop()
+        self.filters = filters
         self.pipeline.set_property("audio-filter", chain)
+        self.dsp_profile = profile
+
+    def update_equalizer(self, bands):
+        equalizer = self.filters.get("equalizer-10bands")
+        if not equalizer:
+            return False
+        for index, gain in enumerate(bands or FLAT_EQ):
+            band = f"band{index}"
+            if equalizer.get_property(band) != gain:
+                equalizer.set_property(band, gain)
+        return True
+
+    def _audio_stream_start(self, pad, info):
+        if info.get_event().type == Gst.EventType.STREAM_START:
+            with self.lock:
+                if self.filter_started and self.handoff_gain is not None:
+                    self.filters["rgvolume"].set_property("fallback-gain", self.handoff_gain)
+                    self.handoff_gain = None
+                self.filter_started = True
+        return Gst.PadProbeReturn.OK
 
     def signal_format(self):
-        sink = self.pipeline.get_property("audio-sink")
-        if sink:
-            pad = sink.get_static_pad("sink")
-            caps = pad.get_current_caps() if pad else None
-            if caps and caps.get_size():
-                fields = caps.get_structure(0)
-                return " · ".join(str(fields.get_value(key)) + suffix for key, suffix in (
-                    ("format", ""), ("rate", " Hz"), ("channels", " ch"),
-                ) if fields.has_field(key))
+        configured = self.pipeline.get_property("audio-sink")
+        if configured:
+            caps = self.sink_audio_caps(configured)
+            if caps:
+                return self.describe_audio(caps)
+        sinks = self.pipeline.iterate_recurse()
+        for _ in range(64):
+            result, sink = sinks.next()
+            if result == Gst.IteratorResult.RESYNC:
+                sinks.resync()
+                continue
+            if result != Gst.IteratorResult.OK:
+                break
+            factory = sink.get_factory()
+            if factory and "Sink" in (factory.get_metadata("klass") or "").split("/"):
+                caps = self.sink_audio_caps(sink)
+                if caps:
+                    return self.describe_audio(caps)
         return ""
+
+    @staticmethod
+    def sink_audio_caps(sink):
+        pad = sink.get_static_pad("sink")
+        caps = pad.get_current_caps() if pad else None
+        if caps and caps.get_size() and caps.get_structure(0).get_name() == "audio/x-raw":
+            return caps
+        return None
+
+    @staticmethod
+    def describe_audio(caps):
+        fields = caps.get_structure(0)
+        return " · ".join(str(fields.get_value(key)) + suffix for key, suffix in (
+            ("format", ""), ("rate", " Hz"), ("channels", " ch"),
+        ) if fields.has_field(key))
 
 
 class PlayQueue:
@@ -243,6 +404,12 @@ class PlayQueue:
             self.upcoming = self.cycle[:index] + self.upcoming
             random.shuffle(self.upcoming)
             self.previous = []
+
+    def start_track(self, key):
+        if self.current is not None and self.current != key:
+            self.previous.append(self.current)
+        self.current = key
+        self.cycle = [key, *self.upcoming]
 
     def peek(self, *, automatic=True):
         if self.repeat == 2 and automatic:

@@ -8,7 +8,7 @@ on:
 jobs:
   portable:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: msys2/setup-msys2@v2
@@ -16,8 +16,12 @@ jobs:
           msystem: UCRT64
           update: true
           install: >-
+            git
+            make
             mingw-w64-ucrt-x86_64-binutils
             mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-nasm
+            mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-python
             mingw-w64-ucrt-x86_64-python-gobject
             mingw-w64-ucrt-x86_64-python-pip
@@ -26,6 +30,7 @@ jobs:
             mingw-w64-ucrt-x86_64-gst-plugins-base
             mingw-w64-ucrt-x86_64-gst-plugins-good
             mingw-w64-ucrt-x86_64-gst-plugins-bad
+            mingw-w64-ucrt-x86_64-gst-plugins-ugly
             mingw-w64-ucrt-x86_64-gst-libav
             mingw-w64-ucrt-x86_64-ffmpeg
       - name: Test on Windows
@@ -35,19 +40,116 @@ jobs:
           export PYTHONPATH="$(cygpath -w "$PWD/src")"
           export QT_QPA_PLATFORM=offscreen
           python -m unittest discover -s tests -v
+      - name: Record the reference decoders and FFmpeg toolchain
+        id: codec-reference
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          PYTHONPATH="$(cygpath -w "$PWD/src")" python packaging/windows-codecs.py --record dist/reference-audio.json
+          packages=()
+          for name in ffmpeg gcc crt binutils nasm pkgconf gsm opencore-amr opus libvorbis speex liblc3; do
+            packages+=("$MINGW_PACKAGE_PREFIX-$name")
+          done
+          fingerprint=$(pacman -Q "${packages[@]}" | sha256sum | cut -d ' ' -f 1)
+          printf 'fingerprint=%s\n' "$fingerprint" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: audio-cache
+        with:
+          path: dist/audio-ffmpeg
+          key: sonora-ucrt64-ffmpeg-${{ hashFiles('packaging/build-audio-ffmpeg.sh') }}-${{ steps.codec-reference.outputs.fingerprint }}
+      - name: Build audio-only FFmpeg DLLs
+        if: steps.audio-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 22
+        shell: msys2 {0}
+        run: |
+          bash packaging/build-audio-ffmpeg.sh "$PWD/dist/audio-ffmpeg"
+      - uses: actions/cache/save@v4
+        if: steps.audio-cache.outputs.cache-hit != 'true'
+        with:
+          path: dist/audio-ffmpeg
+          key: ${{ steps.audio-cache.outputs.cache-primary-key }}
       - name: Stage portable distribution
         shell: msys2 {0}
         run: |
           set -e
-          python packaging/build-windows.py "$(cygpath -w "$MINGW_PREFIX")" dist/Sonora
+          python packaging/build-windows.py "$(cygpath -w "$MINGW_PREFIX")" dist/Sonora --audio-ffmpeg dist/audio-ffmpeg
           windres -i packaging/windows-icon.rc -o dist/sonora-icon.o
           gcc -municode -mwindows -Wall -Wextra -O2 packaging/windows-launcher.c dist/sonora-icon.o -o dist/Sonora/Sonora.exe
-          ffmpeg -v error -f lavfi -i sine=frequency=440:sample_rate=48000:duration=2 -c:a flac dist/portable-test.flac
-      - name: Run packaged Windows desktop and FLAC smoke tests
-        timeout-minutes: 2
+          mkdir dist/audio-tests
+          printf 'SONORA_TEST_FFMPEG=%s\n' "$(cygpath -w "$(command -v ffmpeg)")" >> "$GITHUB_ENV"
+          for spec in flac:flac:48000 mp3:libmp3lame:44100 m4a:aac:44100 ogg:libvorbis:44100 opus:libopus:48000 wav:pcm_s16le:48000 aiff:pcm_s24be:96000; do
+            IFS=: read -r extension encoder rate <<< "$spec"
+            duration=2
+            if [[ "$extension" == wav ]]; then duration=6; fi
+            ffmpeg -v error -f lavfi -i "sine=frequency=440:sample_rate=$rate:duration=$duration" -c:a "$encoder" "dist/audio-tests/fixture.$extension"
+          done
+          ffmpeg -v error -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=2" -c:a alac dist/audio-tests/fixture-alac.m4a
+          ffmpeg -v error -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=2" -c:a wavpack dist/audio-tests/fixture-wavpack.wv
+          ffmpeg -v error -f lavfi -i "sine=frequency=440:sample_rate=44100:duration=2" -c:a wmav2 dist/audio-tests/fixture-wma.wma
+          ffmpeg -v error -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=2" -c:a mp2 dist/audio-tests/fixture-mp2.mp2
+          ffmpeg -v error -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=2" -c:a aac -f adts dist/audio-tests/fixture-adts.aac
+          ffmpeg -v error -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=2" -c:a flac dist/audio-tests/fixture-matroska.mka
+          ffmpeg -v error -f lavfi -i "color=c=blue:s=48x48:d=2" -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=2" -c:v mpeg4 -c:a aac dist/audio-tests/fixture-video.mp4
+      - name: Build the Windows system media bridge
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++20 /EHsc /O2 /MT /LD packaging\windows-media.cpp packaging\windows-taskbar.cpp /Fo:dist\ /link /OUT:dist\Sonora\runtime\bin\sonora-smtc.dll windowsapp.lib user32.lib ole32.lib gdi32.lib uuid.lib
+      - name: Build the ZIP, solid 7z and size report
+        timeout-minutes: 5
         shell: pwsh
         run: |
-          $base = (Resolve-Path "dist/Sonora").Path
+          $seven = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
+          if (!(Test-Path $seven)) { $seven = (Get-Command 7z -ErrorAction Stop).Source }
+          $base = (Resolve-Path 'dist/Sonora').Path
+          $files = @(Get-ChildItem $base -Recurse -File)
+          Compress-Archive -Path dist/Sonora -DestinationPath dist/Sonora-Windows-x64.zip
+          Push-Location dist
+          try {
+            & $seven a -t7z -mx=9 -m0=lzma2 -md=32m -ms=on -mmt=4 'Sonora-Windows-x64.7z' 'Sonora'
+            if ($LASTEXITCODE -ne 0) { throw "Failed to compress package" }
+            & $seven t 'Sonora-Windows-x64.7z'
+            if ($LASTEXITCODE -ne 0) { throw "Compact archive failed verification" }
+          } finally {
+            Pop-Location
+          }
+          $archives = Get-ChildItem 'dist/Sonora-Windows-x64.*' -File | ForEach-Object {
+            @{ name = $_.Name; bytes = $_.Length; sha256 = (Get-FileHash $_.FullName -Algorithm SHA256).Hash }
+          }
+          $groups = $files | Group-Object {
+            $path = [IO.Path]::GetRelativePath($base, $_.FullName).Replace('\', '/')
+            switch -Regex ($path) {
+              '^third-party-|^LICENSE$' { 'Dependency notices'; break }
+              '^Sonora\.exe$|site-packages/sonora/|/sonora-smtc\.dll$' { 'Sonora'; break }
+              '/(PySide6|shiboken6|qt6)/|/((lib)?shiboken|Qt6|libqt)' { 'Qt and bindings'; break }
+              '/(gstreamer-1\.0/|libgst)|/Gst[^/]+\.typelib$' { 'GStreamer'; break }
+              '/(avcodec|avformat|avfilter|avutil|swresample|swscale)-\d+\.dll$' { 'FFmpeg'; break }
+              '/girepository-1\.0/|/gi/|/lib(gio|glib|gobject|gmodule|gthread|girepository)' { 'GLib and GI'; break }
+              '/libicu' { 'ICU'; break }
+              '^runtime/lib/python|/libpython|/pythonw?\.exe$' { 'Python and other Python modules'; break }
+              default { 'Shared native dependencies and other files' }
+            }
+          } | ForEach-Object {
+            @{ name = $_.Name; files = $_.Count; bytes = ($_.Group | Measure-Object Length -Sum).Sum }
+          }
+          $report = @{
+            unpacked_bytes = ($files | Measure-Object Length -Sum).Sum
+            files = $files.Count
+            archives = @($archives)
+            runtime_groups = @($groups | Sort-Object { $_.bytes } -Descending)
+            largest = @($files | Sort-Object Length -Descending | Select-Object -First 15 | ForEach-Object {
+              @{ file = [IO.Path]::GetRelativePath($base, $_.FullName); bytes = $_.Length }
+            })
+          }
+          $report | ConvertTo-Json -Depth 5 | Tee-Object -FilePath 'dist/package-sizes.json'
+      - name: Run packaged Windows desktop and codec smoke tests
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          Expand-Archive -Path dist/Sonora-Windows-x64.zip -DestinationPath dist/verify-package
+          $base = (Resolve-Path "dist/verify-package/Sonora").Path
           $env:PATH = "$base\runtime\bin;$env:SystemRoot\System32;$env:SystemRoot"
           Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
           Remove-Item Env:PYTHONHOME -ErrorAction SilentlyContinue
@@ -56,14 +158,66 @@ jobs:
           $env:GI_TYPELIB_PATH = "$base\runtime\lib\girepository-1.0"
           $env:GST_PLUGIN_SYSTEM_PATH_1_0 = "$base\runtime\lib\gstreamer-1.0"
           $env:GST_PLUGIN_SCANNER_1_0 = "$base\runtime\libexec\gstreamer-1.0\gst-plugin-scanner.exe"
-          & "$base\runtime\bin\python.exe" -c 'import gi; import mutagen; import PySide6.QtWidgets; from sonora.playback import AudioEngine; engine = AudioEngine(); assert AudioEngine.supports("flacdec"); engine.close()'
+          $env:GST_REGISTRY_1_0 = Join-Path $env:RUNNER_TEMP 'sonora-audio-only-registry.bin'
+          $env:SONORA_SMOKE_REPORT = Join-Path $env:RUNNER_TEMP 'sonora-smoke.txt'
+          & "$base\runtime\bin\python.exe" -c 'import ctypes, gi, mutagen, PySide6.QtWidgets, sys; from pathlib import Path; from sonora.playback import AudioEngine, Gst, GstAudio; assert ctypes.WinDLL(str(Path(sys.executable).with_name("sonora-smtc.dll"))).sonora_taskbar_update; engine = AudioEngine(); assert AudioEngine.supports("flacdec") and AudioEngine.supports("spectrum"); assert isinstance(Gst.ElementFactory.make("wasapi2sink"), GstAudio.StreamVolume); engine.close()'
           if ($LASTEXITCODE -ne 0) { throw "Portable dependency check failed" }
-          $app = Start-Process -FilePath "$base\Sonora.exe" -ArgumentList '--smoke-test', ('"' + (Resolve-Path 'dist/portable-test.flac').Path + '"') -Wait -PassThru
-          if ($app.ExitCode -ne 0) { throw "Portable Sonora exited with code $($app.ExitCode)" }
-          Compress-Archive -Path dist/Sonora -DestinationPath dist/Sonora-Windows-x64.zip
-          Get-FileHash dist/Sonora-Windows-x64.zip -Algorithm SHA256
+          & "$base\runtime\bin\python.exe" packaging/windows-codecs.py dist/reference-audio.json
+          if ($LASTEXITCODE -ne 0) { throw "Portable audio decoder registry differs from the reference" }
+          if (!(Test-Path $env:SONORA_TEST_FFMPEG)) { throw "Fixture encoder not found" }
+          & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_playback.py -k test_lossy_priming_and_padding -v
+          if ($LASTEXITCODE -ne 0) { throw "Portable PCM trim check failed" }
+          & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_playback.py -k test_master_volume -k test_live_controls -k test_output_volume -k test_flat_equalizer -k test_gapless_handoff -v
+          if ($LASTEXITCODE -ne 0) { throw "Portable audio controls or PCM continuity check failed" }
+          $env:SONORA_TEST_MATROSKA = (Resolve-Path 'dist/audio-tests/fixture-matroska.mka').Path
+          & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_playback.py -k test_matroska_waveform -v
+          if ($LASTEXITCODE -ne 0) { throw "Portable Matroska waveform check failed" }
+          Remove-Item Env:SONORA_TEST_MATROSKA
+          foreach ($sample in Get-ChildItem dist/audio-tests -File) {
+            # The WAV exercises native transport commands. Every fixture must import,
+            # decode and advance under the extracted executable, independently of SMTC.
+            $env:SONORA_REQUIRE_SMTC = if ($sample.Extension -eq '.wav') { '1' } else { '0' }
+            Remove-Item $env:SONORA_SMOKE_REPORT -ErrorAction SilentlyContinue
+            $app = Start-Process -FilePath "$base\Sonora.exe" -ArgumentList '--smoke-test', ('"' + $sample.FullName + '"') -Wait -PassThru
+            if ($app.ExitCode -ne 0) {
+              if (Test-Path $env:SONORA_SMOKE_REPORT) { Get-Content $env:SONORA_SMOKE_REPORT }
+              & "$base\runtime\bin\python.exe" -c 'import sys, tempfile; from sonora import playback; from sonora.library import Catalog, scan; profile = tempfile.TemporaryDirectory(); db = Catalog(profile.name); print(scan(db, [sys.argv[1]], playback, print, lambda: False)); print(db.tracks())' $sample.FullName
+              throw "Portable Sonora exited with code $($app.ExitCode) for $($sample.Name)"
+            }
+            Write-Output "Packaged decoder passed for $($sample.Name)"
+          }
+          $leftover = @(Get-CimInstance Win32_Process | Where-Object {
+            $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$base\", [StringComparison]::OrdinalIgnoreCase)
+          })
+          if ($leftover.Count) { throw "Processes remained after Sonora exited: $($leftover.Name -join ', ')" }
+          $profile = Join-Path $env:RUNNER_TEMP 'sonora-job-test'
+          $launcher = Start-Process -FilePath "$base\Sonora.exe" -ArgumentList '--data-dir', ('"' + $profile + '"') -PassThru
+          try {
+            $until = [DateTime]::UtcNow.AddSeconds(10)
+            do {
+              $child = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($launcher.Id)" |
+                Where-Object ExecutablePath -eq "$base\runtime\bin\pythonw.exe" | Select-Object -First 1
+              if (!$child) { Start-Sleep -Milliseconds 100 }
+            } until ($child -or $launcher.HasExited -or [DateTime]::UtcNow -ge $until)
+            if (!$child) { throw "The packaged launcher did not start its interpreter" }
+            $python = Get-Process -Id $child.ProcessId -ErrorAction Stop
+            Stop-Process -Id $launcher.Id
+            if (!$python.WaitForExit(5000)) { throw "The interpreter outlived the launcher" }
+            Write-Output "Portable runtime exited cleanly and its interpreter also stopped on launcher termination."
+          } finally {
+            if (!$launcher.HasExited) { Stop-Process -Id $launcher.Id }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: Sonora-Windows-x64
           path: dist/Sonora-Windows-x64.zip
           if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sonora-Windows-x64-compact
+          path: |
+            dist/Sonora-Windows-x64.7z
+            dist/package-sizes.json
+          if-no-files-found: error
+          compression-level: 0
