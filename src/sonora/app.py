@@ -1321,6 +1321,8 @@ class Window(QMainWindow):
         self.waveforms.select(track if self.settings.get("waveform", True) else None)
         self.refresh_clock()
         self.sync_windows_media(force=True)
+        if self.mpris:
+            self.mpris.sync()
         self.sync_windows_taskbar()
         for model in self.page.findChildren(TrackModel):
             model.set_active(track.id if track else None)
@@ -1867,6 +1869,8 @@ class Window(QMainWindow):
             self.spectrum.update_levels(())
         self.update_play_state()
         self.sync_windows_media(force=True)
+        if self.mpris:
+            self.mpris.sync()
         if self.windows_taskbar and self.windows_taskbar.handle:
             QTimer.singleShot(0, self.sync_windows_taskbar)
 
@@ -2025,6 +2029,8 @@ class Window(QMainWindow):
         self.engine.volume(self.volume / 100, self.muted)
         self.settings.update(volume=self.volume, muted=self.muted)
         self.update_volume_display()
+        if self.mpris:
+            self.mpris.sync()
         if self.processing_label:
             self.processing_label.setText(self.processing_summary())
 
