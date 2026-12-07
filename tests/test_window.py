@@ -41,6 +41,11 @@ class WindowTests(unittest.TestCase):
         note = diagnostic() if diagnostic else ""
         self.fail(f"Timed out waiting for the desktop workflow. {note}")
 
+    def close_window(self, window):
+        window.quit_player()
+        self.wait_for(lambda: window.closed)
+        self.qt.processEvents()
+
     def test_palette_legibility(self):
         for theme in THEMES:
             for accent in ("", "#112222", "#ffffff", "#cc0077", "#ffff00"):
@@ -146,7 +151,7 @@ class WindowTests(unittest.TestCase):
                 sink = Gst.ElementFactory.make("fakesink")
                 sink.set_property("sync", True)
                 window = Window(database, AudioEngine(sink))
-                cleanup.callback(window.close)
+                cleanup.callback(self.close_window, window)
                 window.resize(1100, 680)
                 window.show()
                 return window
@@ -373,7 +378,7 @@ class WindowTests(unittest.TestCase):
                 sink.set_property("sync", True)
                 window = Window(database, AudioEngine(sink))
                 window.show()
-                cleanup.callback(window.close)
+                cleanup.callback(self.close_window, window)
                 return window
 
             first = make_window()
@@ -442,8 +447,7 @@ class WindowTests(unittest.TestCase):
             first.toggle_play()
             first.seekbar.setValue(1900)
             self.wait_for(lambda: 1750 <= first.position <= 2050)
-            first.close()
-            QTest.qWait(30)
+            self.close_window(first)
 
             second = make_window()
             self.assertEqual(second.current.id, other.id)
@@ -451,7 +455,7 @@ class WindowTests(unittest.TestCase):
             self.wait_for(lambda: 1750 <= second.position <= 2050 and second.engine.pending_seek is None)
             second.navigate("Playlist", key)
             self.assertEqual(second.active_table.model().rowCount(), 2)
-            second.close()
+            self.close_window(second)
 
     def test_cue_queue_and_software_output_recovery(self):
         with tempfile.TemporaryDirectory() as temp, ExitStack() as cleanup:
@@ -474,7 +478,7 @@ class WindowTests(unittest.TestCase):
 
             def new_window():
                 window = Window(database, AudioEngine(new_sink()))
-                cleanup.callback(window.close)
+                cleanup.callback(self.close_window, window)
                 window.show()
                 return window
 
