@@ -60,6 +60,10 @@ class Track:
         return self.artist or "Unknown artist"
 
     @property
+    def live(self):
+        return self.id < 0
+
+    @property
     def record(self):
         return self.album or "Unknown album"
 
@@ -273,6 +277,19 @@ CREATE TABLE IF NOT EXISTS playlist_undo (
 );
 CREATE TABLE IF NOT EXISTS roots(path TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS online_details (
+    track INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    release_id TEXT NOT NULL DEFAULT '',
+    lyrics TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS radio_stations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+    saved INTEGER NOT NULL DEFAULT 0, favorite INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS radio_bookmarks (
+    id INTEGER PRIMARY KEY, station INTEGER NOT NULL REFERENCES radio_stations(id),
+    title TEXT NOT NULL, artist TEXT NOT NULL, heard_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS listening_events(
     id INTEGER PRIMARY KEY, track INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
     played_at INTEGER NOT NULL
@@ -378,8 +395,55 @@ class Catalog:
             return db.execute(sql, params).lastrowid
 
     def track(self, key):
+        if isinstance(key, int) and key < 0:
+            rows = self.query("SELECT id,url,name,favorite FROM radio_stations WHERE id=?", (-key,))
+            return self.station_track(*rows[0]) if rows else None
         row = self.query(f"SELECT {TRACK_COLUMNS} FROM tracks t WHERE t.id=?", (key,))
         return Track(*row[0]) if row else None
+
+    @staticmethod
+    def station_track(key, url, name, favorite):
+        return Track(-key, url, name, "", "", "", "", "", 0, 0, 0, "", 0, 0, 0, 0, "",
+                     favorite, 0, 0, 0, AVAILABLE)
+
+    def station(self, url, name, *, saved=False):
+        with closing(self.connect()) as db, db:
+            db.execute("""INSERT INTO radio_stations(url,name,saved) VALUES(?,?,?)
+                ON CONFLICT(url) DO UPDATE SET saved=max(saved,excluded.saved),
+                    name=case when excluded.saved then excluded.name else name end""", (url, name, int(saved)))
+            key = db.execute("SELECT id FROM radio_stations WHERE url=?", (url,)).fetchone()[0]
+        return -key
+
+    def stations(self):
+        return [self.station_track(*row) for row in self.query("""SELECT id,url,name,favorite FROM radio_stations
+                    WHERE saved=1 ORDER BY favorite DESC,name COLLATE NOCASE,id""")]
+
+    def online_details(self, key):
+        rows = self.query("SELECT release_id,lyrics FROM online_details WHERE track=?", (key,))
+        return rows[0] if rows else ("", "")
+
+    def apply_online_details(self, tracks, *, fields=None, release=None, lyrics=None, cover=None):
+        fields = fields or {}
+        allowed = {"title", "artist", "album", "album_artist", "year"}
+        if fields.keys() - allowed or any(not isinstance(value, str) or not value.strip() or len(value) > 250
+                                           for value in fields.values()):
+            raise ValueError("The selected metadata could not be applied.")
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            for track in tracks:
+                snapshot = db.execute("SELECT title,artist,album,album_artist,year FROM tracks WHERE id=?",
+                                      (track.id,)).fetchone()
+                if snapshot != (track.title, track.artist, track.album, track.album_artist, track.year):
+                    raise ValueError("The library changed. Open a fresh lookup before applying results.")
+                if fields:
+                    db.execute("UPDATE tracks SET " + ",".join(f"{key}=?" for key in fields) + " WHERE id=?",
+                               (*fields.values(), track.id))
+                if cover is not None:
+                    db.execute("UPDATE tracks SET custom_artwork=? WHERE id=?", (cover, track.id))
+                if release is not None or lyrics is not None:
+                    db.execute("""INSERT INTO online_details(track,release_id,lyrics) VALUES(?,coalesce(?,''),coalesce(?, ''))
+                        ON CONFLICT(track) DO UPDATE SET release_id=coalesce(?,online_details.release_id),
+                        lyrics=coalesce(?,online_details.lyrics)""", (track.id, release, lyrics, release, lyrics))
 
     def file_track_ids(self, path):
         if Path(path).suffix.casefold() == ".cue":
@@ -393,7 +457,13 @@ class Catalog:
         if not keys:
             return {}
         slots = ", ".join("?" for _ in keys)
-        return {row[0]: Track(*row) for row in self.query(f"SELECT {TRACK_COLUMNS} FROM tracks t WHERE t.id IN ({slots})", keys)}
+        tracks = {row[0]: Track(*row) for row in self.query(f"SELECT {TRACK_COLUMNS} FROM tracks t WHERE t.id IN ({slots})", keys)}
+        stations = [-key for key in keys if key < 0]
+        if stations:
+            slots = ",".join("?" for _ in stations)
+            tracks.update({-row[0]: self.station_track(*row) for row in self.query(
+                f"SELECT id,url,name,favorite FROM radio_stations WHERE id IN ({slots})", stations)})
+        return tracks
 
     def tracks(self, *, view="", group=None, search="", sort="title", playlist=None, offset=0, limit=PAGE, ids=False, count=False):
         tests = ["t.missing=0"]
@@ -645,6 +715,9 @@ class Catalog:
     def cache_artwork(self, source):
         with Path(source).open("rb") as image:
             data = image.read(ART_LIMIT + 1)
+        return self.store_artwork(data)
+
+    def store_artwork(self, data):
         if not data or len(data) > ART_LIMIT:
             raise ValueError("Choose an image no larger than 8 MiB.")
         key = hashlib.sha256(data).hexdigest()

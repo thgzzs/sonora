@@ -5,6 +5,23 @@ from PySide6.QtCore import QCoreApplication, QTranslator
 LANGUAGES = {"en": "English", "pt-BR": "Português (Brasil)"}
 
 PORTUGUESE = {
+    "Online lookup": "Consulta online",
+    "Look up details…": "Consultar detalhes…",
+    "Find cover…": "Buscar capa…",
+    "Find lyrics…": "Buscar letras…",
+    "Choose a MusicBrainz release": "Escolher uma edição no MusicBrainz",
+    "Preview library details": "Revisar detalhes da biblioteca",
+    "Open stream URL…": "Abrir URL de transmissão…",
+    "Saved stations…": "Estações salvas…",
+    "Find Internet radio…": "Buscar rádio online…",
+    "Radio bookmarks…": "Músicas marcadas no rádio…",
+    "Live": "Ao vivo",
+    "Live Internet radio": "Rádio online ao vivo",
+    "Live · plays until stopped": "Ao vivo · toca até você parar",
+    "Retry station": "Tentar estação novamente",
+    "Save station": "Salvar estação",
+    "Station name": "Nome da estação",
+    "Station saved.": "Estação salva.",
     "Resume ReplayGain analysis": "Retomar análise ReplayGain",
     "This backup contains {tracks:,} tracks and {playlists:,} playlists.":
         "Este backup contém {tracks:,} faixas e {playlists:,} playlists.",

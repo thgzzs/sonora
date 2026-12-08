@@ -193,3 +193,7 @@ On the same offscreen Debian host, compare 0.5.0 with the library update using 1
 The scroll benchmark moves the scrollbar directly and measures redraw cost. The wheel test separately verifies eased mouse-wheel steps and native trackpad handling. In two eight-second hidden-window runs per revision, Sonora stopped posting spectrum messages and continued advancing. CPU samples overlapped at 102–106 ms before and 97–129 ms after. They do not establish a CPU saving.
 
 A five-minute, 96 kHz FLAC took 309–324 ms to decode and store as a peak envelope. Reading the same 320 peaks from the disk cache took 0.15–0.18 ms across three trials. These results cover warm-cache software runs. Native cold startup, large real collections, and external Windows drives and audio devices still need measurement.
+
+## Offline startup with online sources available
+
+On the same offscreen Debian host, the median first-paint time across each set of seven warm launches ranged from 186–235 ms on PR #4 and 198–214 ms with optional lookups and radio available. Reversing run order changed the direction of the timing difference. Median startup memory was 85.7 MiB before and 87.0–87.1 MiB after. A saved-radio test verifies that launching the app with a station selected does not start a connection.

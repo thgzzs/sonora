@@ -23,6 +23,7 @@ jobs:
       - name: Test
         env:
           QT_QPA_PLATFORM: offscreen
+          SONORA_TEST_HTTP: 1
         run: .venv/bin/python -m unittest discover -s tests -v
       - name: Verify the session-bus media interface
         env:

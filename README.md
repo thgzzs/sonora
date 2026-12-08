@@ -49,6 +49,7 @@ Use the system Python when creating the environment so it can see the distributi
 - Drag the seek line to preview a time and release to seek. Hover or tab to the line to reveal its waveform. The **Equalizer** button to the left of **Audio output** opens ten vertical bands and presets. Volume and mute control Sonora's playback independently of the equalizer. The default volume shortcuts are Ctrl+Up and Ctrl+Down. The waveform can be disabled in Settings.
 - Press **Ctrl+Shift+F** for Focus mode with blurred album art behind the player, or press **F11** for full screen. The live spectrum behind the track title can be disabled under **Settings → Audio**.
 - Double-click a track or use its **Play** action to play it while preserving the upcoming queue. Use **Play all** to start a folder, album, or playlist in order.
+- The Song and Album pages offer **Online lookup** when you want to preview new details, artwork, or lyrics. Use **Add music → Open stream URL** for a known radio stream, or **Find Internet radio** to search Radio Browser. Every lookup or stream starts from an explicit action.
 
 ## Test and build
 

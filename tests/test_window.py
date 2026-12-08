@@ -298,6 +298,44 @@ class WindowTests(unittest.TestCase):
             finally:
                 self.close_window(window)
 
+    def test_saved_radio_restores_offline_and_failure_leaves_local_queue_playable(self):
+        Gst.init(None)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            recording = root / "local.flac"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=440:duration=3",
+                            str(recording)], check=True)
+            db = Catalog(root / "profile")
+            scan(db, [str(recording)], playback, lambda *_: None, lambda: False)
+            track = db.tracks(limit=1)[0]
+            station = db.station("https://example.invalid/live", "Test radio", saved=True)
+            db.configure("session", {"current": station, "upcoming": [track.id]})
+            sink = Gst.ElementFactory.make("fakesink")
+            sink.set_property("sync", True)
+            engine = AudioEngine(sink)
+            with patch.object(engine, "load_stream", return_value=False) as request:
+                window = Window(db, engine)
+                try:
+                    window.show()
+                    self.assertTrue(window.current.live)
+                    self.assertFalse(window.is_playing)
+                    self.assertFalse(window.seekbar.isEnabled())
+                    self.assertFalse(hasattr(window, "online_client"))
+                    request.assert_not_called()
+                    window.toggle_play()
+                    self.assertEqual(window.radio_retries, 1)
+                    for _ in range(2):
+                        window.radio_retry_at = 0
+                        window.poll_audio()
+                    self.assertEqual(request.call_count, 3)
+                    self.assertFalse(window.is_playing)
+                    self.assertEqual(window.queue.upcoming, [track.id])
+                    window.next()
+                    self.wait_for(lambda: window.current.id == track.id and window.position > 100)
+                    self.assertTrue(window.seekbar.isEnabled())
+                finally:
+                    self.close_window(window)
+
     def test_selecting_a_song_preserves_existing_queue_without_adding_its_folder(self):
         Gst.init(None)
         with tempfile.TemporaryDirectory() as temp:

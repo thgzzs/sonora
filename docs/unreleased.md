@@ -1,5 +1,13 @@
 # Unreleased
 
+## Optional online sources
+
+- **Online lookup** on Song and Album requests edition matches from MusicBrainz and previews each changed library field. Album lookup applies common release fields to the selected album. **Find cover** previews Cover Art Archive artwork before replacing the displayed cover. You can still restore the embedded artwork from the track menu. **Write library details to file** uses the separate tag review and save flow.
+- **Find lyrics** on Song previews a LRCLIB candidate with its track, artist, album, and duration. Local lyrics take precedence. Accepted lyrics stay in the library and can sync in the Playing inspector.
+- **Add music → Open stream URL** plays direct HTTP or HTTPS radio. **Saved stations** reopens favorites and can add stations to the same queue as local tracks. **Find Internet radio** searches Radio Browser by name, country, language, or genre. The Playing inspector distinguishes the station from its reported song, offers a retry, and can save the reported title and artist as a bookmark.
+- The seek bar is disabled for radio. Sonora tries at most two reconnects per manual play and keeps the queue intact after a failure. A restored station remains stopped until you choose Play.
+- Sonora contacts providers only from an online action. Metadata candidate and cover response caches are bounded in memory. Saving a manual playlist with a station remains unavailable. Navidrome, server credentials and mixed-source playlists, and Audius remain later milestones.
+
 ## Changes after 0.5.0
 
 - Album art casts a soft, color-matched glow on album cards and in the Playing pane. Current and upcoming queue tracks show covers, titles, and artists. Mouse-wheel scrolling eases between positions and follows the reduced-motion setting. Trackpad scrolling keeps the platform’s own gestures.

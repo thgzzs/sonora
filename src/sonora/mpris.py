@@ -49,6 +49,8 @@ def interface_xml():
 
 
 def track_path(track):
+    if track and track.live:
+        return f"{OBJECT}/track/r{-track.id}"
     return f"{OBJECT}/track/t{track.id}" if track else f"{OBJECT}/TrackList/NoTrack"
 
 
@@ -190,11 +192,12 @@ class Mpris(QObject):
         self.key = key
         metadata = {"mpris:trackid": GLib.Variant("o", track_path(track))}
         if track:
-            metadata.update({"mpris:length": GLib.Variant("x", track.duration * 1000),
-                             "xesam:title": GLib.Variant("s", track.title),
+            metadata.update({"xesam:title": GLib.Variant("s", track.title),
                              "xesam:album": GLib.Variant("s", track.album),
-                             "xesam:artist": GLib.Variant("as", [track.artist] if track.artist else []),
-                             "xesam:url": GLib.Variant("s", QUrl.fromLocalFile(track.path).toString())})
+                             "xesam:artist": GLib.Variant("as", [track.artist] if track.artist else [])})
+            if not track.live:
+                metadata.update({"mpris:length": GLib.Variant("x", track.duration * 1000),
+                                 "xesam:url": GLib.Variant("s", QUrl.fromLocalFile(track.path).toString())})
             if track.artwork:
                 metadata["mpris:artUrl"] = GLib.Variant("s", (host.db.artwork / track.artwork).absolute().as_uri())
         values = {

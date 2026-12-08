@@ -1,6 +1,7 @@
 """GStreamer playback adapter and the application's ordered play queue."""
 from __future__ import annotations
 
+import os
 import random
 import sys
 import threading
@@ -11,7 +12,7 @@ import gi
 gi.require_version("Gst", "1.0")
 gi.require_version("GstAudio", "1.0")
 gi.require_version("GstPbutils", "1.0")
-from gi.repository import GLib, Gst, GstAudio, GstPbutils
+from gi.repository import Gio, GLib, Gst, GstAudio, GstPbutils
 
 
 AUDIO_QUEUE_MS = 30
@@ -50,7 +51,22 @@ class AudioEngine:
         self.master_volume = (1.0, False)
         self.pipeline.connect("about-to-finish", self._about_to_finish)
         self.pipeline.connect("element-setup", self.setup_output)
+        self.pipeline.connect("source-setup", self.setup_stream_source)
+        self.live = False
         self.configure_dsp()
+
+    def setup_stream_source(self, pipeline, source):
+        if self.live:
+            for name, value in (("timeout", 7), ("retries", 0)):
+                if source.find_property(name) is not None:
+                    source.set_property(name, value)
+            if sys.platform == "win32" and source.find_property("tls-database") is not None:
+                certificates = os.environ.get("SSL_CERT_FILE")
+                if certificates and Path(certificates).is_file():
+                    try:
+                        source.set_property("tls-database", Gio.TlsFileDatabase.new(certificates))
+                    except GLib.Error:
+                        pass
 
     def setup_output(self, _pipeline, element):
         parent = element.get_parent()
@@ -102,8 +118,18 @@ class AudioEngine:
         self.segment_start = self.segment_end = 0
         self.wanted = Gst.State.NULL
         self.pipeline.set_state(Gst.State.NULL)
+        self.live = False
         while self.bus.pop():
             pass
+
+    def load_stream(self, uri):
+        self.stop()
+        self.live = True
+        self.pipeline.set_property("uri", uri)
+        if "rgvolume" in self.filters:
+            self.filters["rgvolume"].set_property("fallback-gain", 0.0)
+        self.wanted = Gst.State.PLAYING
+        return self.pipeline.set_state(self.wanted) != Gst.StateChangeReturn.FAILURE
 
     def load(self, path, *, playing=True, offset=0, following=None, gain=0.0, following_gain=0.0,
              segment=(0, 0)):
@@ -213,6 +239,14 @@ class AudioEngine:
                     events.append(("error", "The decoder could not seek to the CUE track boundary."))
                     break
                 self.pipeline.set_state(self.wanted)
+            elif kind == Gst.MessageType.ASYNC_DONE and self.live:
+                events.append(("radio-ready", None))
+            elif kind == Gst.MessageType.TAG and self.live:
+                tags = message.parse_tag()
+                found_title, title = tags.get_string("title")
+                found_artist, artist = tags.get_string("artist")
+                if found_title or found_artist:
+                    events.append(("radio-tags", (title if found_title else "", artist if found_artist else "")))
             elif kind == Gst.MessageType.ELEMENT:
                 structure = message.get_structure()
                 if structure and structure.get_name() == "spectrum":

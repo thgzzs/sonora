@@ -34,6 +34,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
     SetEnvironmentVariableW(L"QT_PLUGIN_PATH", config);
     swprintf(config, ARRAYSIZE(config), L"%ls\\runtime\\lib\\girepository-1.0", root);
     SetEnvironmentVariableW(L"GI_TYPELIB_PATH", config);
+    swprintf(config, ARRAYSIZE(config), L"%ls\\runtime\\lib\\gio\\modules", root);
+    SetEnvironmentVariableW(L"GIO_EXTRA_MODULES", config);
+    swprintf(config, ARRAYSIZE(config), L"%ls\\runtime\\etc\\sonora-ca.pem", root);
+    SetEnvironmentVariableW(L"SSL_CERT_FILE", config);
     swprintf(config, ARRAYSIZE(config), L"%ls\\runtime\\lib\\gstreamer-1.0", root);
     SetEnvironmentVariableW(L"GST_PLUGIN_SYSTEM_PATH_1_0", config);
     SetEnvironmentVariableW(L"GST_PLUGIN_PATH_1_0", NULL);

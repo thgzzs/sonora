@@ -25,7 +25,7 @@ from .brand import app_icon, brand_pixmap
 from .i18n import apply_popup_language, translate
 from .library import OFFLINE, PAGE, RULES, Catalog, clock, parse_search, path_range, read_playlist, scan
 from .loudness import analyze, fallback_gain
-from .lyrics import load_lyrics
+from .lyrics import load_lyrics, parse_lyrics
 from .playback import AudioEngine, PlayQueue
 from .settings import SettingsPage
 from .tags import FIELDS, MULTIPLE, REPLAYGAIN_FORMATS, apply_tags, prepare_tags, validate_tags
@@ -112,6 +112,9 @@ class Window(QMainWindow):
         self.waveforms = WaveformLoader(self, self.db.directory)
         self.waveforms.updated.connect(self.update_waveform)
         self.is_playing = False
+        self.radio_now = ("", "")
+        self.radio_retries = 0
+        self.radio_retry_at = self.radio_start_by = None
         self.counted = False
         self.position = self.saved_position
         self.volume = min(100, max(0, self.settings.get("volume", 74)))
@@ -176,7 +179,7 @@ class Window(QMainWindow):
             self.notify(str(error))
         self.engine.volume(self.volume / 100, self.muted)
         resume = self.db.track(self.state.get("current"))
-        if resume is not None and not resume.missing and Path(resume.path).is_file():
+        if resume is not None and not resume.missing and (resume.live or Path(resume.path).is_file()):
             self.open_track(resume.id, playing=False, offset=min(self.position, resume.duration or self.position))
         self.audio_timer = QTimer(self)
         self.audio_timer.timeout.connect(self.poll_audio)
@@ -869,6 +872,7 @@ class Window(QMainWindow):
             row.addWidget(order)
         if hero:
             hero.addWidget(controls)
+            self.add_online_button(hero, track, detail)
         elif view != "Missing":
             layout.addWidget(controls)
         if albums:
@@ -969,10 +973,11 @@ class Window(QMainWindow):
         hero.addWidget(actions)
         if track.missing:
             self.recovery_controls(hero, track)
+        self.add_online_button(hero, track)
         hero.addStretch()
 
         self.heading(layout, "Lyrics")
-        lyrics = load_lyrics(track)
+        lyrics = self.track_lyrics(track)
         if lyrics:
             listing = QListWidget()
             listing.setObjectName("trackLyrics")
@@ -1017,6 +1022,17 @@ class Window(QMainWindow):
             self.toggle_play()
         else:
             self.play_track(track.id)
+
+    def add_online_button(self, layout, track, album=None):
+        from .lookup import online_menu
+
+        action = button(self.text("Online lookup"), lambda: online_menu(self, action, track, album), style="flat")
+        layout.addWidget(action, 0, Qt.AlignmentFlag.AlignLeft)
+
+    def track_lyrics(self, track):
+        if track.id < 0:
+            return []
+        return load_lyrics(track) or parse_lyrics(self.db.online_details(track.id)[1])
 
     def seek_track_detail(self, track, position):
         if position is None:
@@ -1298,7 +1314,10 @@ class Window(QMainWindow):
         if self.current:
             if self.mode:
                 self.set_mode("")
-            self.navigate("Track", self.current.id)
+            if self.current.live:
+                self.show_inspector("Playing")
+            else:
+                self.navigate("Track", self.current.id)
 
     def update_transport(self):
         track = self.current
@@ -1310,6 +1329,8 @@ class Window(QMainWindow):
         self.song_title.setEnabled(bool(track))
         self.song_title.setAccessibleName(f"{self.text('Open track details')}: {track.title}" if track else self.text("Nothing playing"))
         artist = (track.artist or self.text("Unknown artist")) if track else self.text("Choose a track from your library")
+        if track and track.live:
+            artist = " · ".join(filter(None, (self.text("Live"), *self.radio_now)))
         self.song_credit.setText(artist)
         self.song_credit.setToolTip(artist if track else "")
         self.track_icon.set_cover(track.artwork if track else "", (track.album or track.title) if track else "")
@@ -1317,7 +1338,7 @@ class Window(QMainWindow):
         self.favorite.setEnabled(bool(track))
         self.favorite.setIcon(icon("heart", accent if track and track.favorite else dim))
         chosen(self.favorite, bool(track and track.favorite))
-        self.play_button.setEnabled(bool(track or self.db.query("SELECT 1 FROM tracks WHERE missing=0 LIMIT 1")))
+        self.play_button.setEnabled(bool(track or self.queue.upcoming or self.db.query("SELECT 1 FROM tracks WHERE missing=0 LIMIT 1")))
         self.update_play_state()
         self.previous_button.setEnabled(bool(track))
         self.next_button.setEnabled(self.queue.peek(automatic=False) is not None)
@@ -1331,7 +1352,7 @@ class Window(QMainWindow):
         self.update_spectrum(self.levels if self.is_playing else ())
         chosen(self.shuffle_button, self.queue.shuffled)
         chosen(self.repeat_button, self.queue.repeat > 0)
-        self.format_button.setText(track.codec if track and track.codec else self.text("Audio"))
+        self.format_button.setText(self.text("Live") if track and track.live else track.codec if track and track.codec else self.text("Audio"))
         self.format_button.setVisible(bool(track) and not self.transport_mode[1])
         with QSignalBlocker(self.seekbar):
             if self.seek_track != (track.id if track else None):
@@ -1339,7 +1360,7 @@ class Window(QMainWindow):
                 self.seekbar.setSliderDown(False)
             self.seekbar.setRange(0, min(track.duration, 2_147_483_647) if track else 0)
             self.seekbar.setEnabled(bool(track and track.duration))
-        maximum = clock(track.duration if track else 0)
+        maximum = self.text("Live") if track and track.live else clock(track.duration if track else 0)
         time_width = self.elapsed.fontMetrics().horizontalAdvance("−" + maximum)
         self.elapsed.setFixedWidth(time_width)
         self.remaining.setFixedWidth(time_width)
@@ -1442,6 +1463,18 @@ class Window(QMainWindow):
         inside = stack(content, margins=(0, 2, 0, 5), spacing=10)
         self.inspect_layout.addWidget(scroll, 1)
         scroll.setWidget(content)
+        if track and track.live:
+            self.heading(inside, track.title, subtitle=self.text("Live Internet radio"))
+            now = label(" · ".join(filter(None, self.radio_now)) or self.text("The station has not reported a track."), "muted")
+            now.setWordWrap(True)
+            inside.addWidget(now)
+            inside.addWidget(button(self.text("Retry station"), lambda: self.open_track(track.id), style="flat"))
+            inside.addWidget(button(self.text("Save station"), lambda: self.save_radio_station(track.id), style="flat"))
+            bookmark = button(self.text("Bookmark reported song"), self.bookmark_radio, style="flat")
+            bookmark.setEnabled(bool(self.radio_now[0]))
+            inside.addWidget(bookmark)
+            inside.addStretch()
+            return
         if not self.companion_inspector:
             size = max(100, min(330, self.inspector.width() - 34))
             image = self.art.widget(track.artwork if track else "", (track.album or track.title) if track else "",
@@ -1529,12 +1562,14 @@ class Window(QMainWindow):
             track = lookup.get(key)
             name = track.title if track else self.text("Unavailable track")
             credit = (track.credit or self.text("Unknown artist")) if track else ""
+            if track and track.live:
+                credit = self.text("Live · plays until stopped")
             if track and track.missing:
                 status = self.text("File missing" if track.missing == 1 else "Location unavailable")
                 credit = f"{credit} · {status}"
             title = " · ".join(filter(None, (name, credit)))
             item = QListWidgetItem(title)
-            item.setToolTip(f"{title}\n{track.path}" if track else title)
+            item.setToolTip(f"{title}\n{track.path}" if track and not track.live else title)
             item.setData(Qt.ItemDataRole.UserRole, index)
             item.setData(QUEUE_DISPLAY, (track.artwork if track else "", name, credit))
             listing.addItem(item)
@@ -1654,6 +1689,26 @@ class Window(QMainWindow):
     def open_track(self, key, *, playing=True, offset=0, after_eos=False):
         self.queue_dirty = True
         track = self.db.track(key)
+        self.radio_retry_at = self.radio_start_by = None
+        self.radio_now = ("", "")
+        if track and track.live:
+            self.engine.stop()
+            self.queue.current = key
+            self.prepared_key = None
+            self.current = track
+            self.position = 0
+            self.is_playing = playing
+            self.counted = True
+            self.lyrics = self.levels = ()
+            self.radio_retries = 0
+            self.notify("")
+            if playing:
+                self.start_radio()
+            self.update_transport()
+            self.update_inspector()
+            self.refresh_mode()
+            self.save_state()
+            return
         try:
             available = track and not track.missing and Path(track.path).is_file()
         except OSError:
@@ -1678,7 +1733,7 @@ class Window(QMainWindow):
         self.levels = ()
         self.notify("")
         upcoming = self.next_available_track()
-        if upcoming and (upcoming.cue_path or track.cue_path):
+        if upcoming and (upcoming.live or upcoming.cue_path or track.cue_path):
             upcoming = None
         self.prepared_key = upcoming.id if upcoming else None
         gain = self.track_gain(track)
@@ -1691,7 +1746,7 @@ class Window(QMainWindow):
                                 segment=(track.segment_start, track.segment_end)):
             self.is_playing = False
             self.notify("Playback could not start. Check the audio device and installed decoders.")
-        self.lyrics = load_lyrics(track)
+        self.lyrics = self.track_lyrics(track)
         self.update_transport()
         self.update_inspector()
         self.refresh_mode()
@@ -1717,17 +1772,24 @@ class Window(QMainWindow):
 
     def prepare_following(self):
         upcoming = self.next_available_track()
-        if upcoming and (upcoming.cue_path or (self.current and self.current.cue_path)):
+        if upcoming and (upcoming.live or upcoming.cue_path or (self.current and (self.current.live or self.current.cue_path))):
             upcoming = None
         if self.engine.set_following(upcoming.path if upcoming else None, gain=self.track_gain(upcoming)):
             self.prepared_key = upcoming.id if upcoming else None
 
     def track_gain(self, track):
-        if track and self.dsp.get("replaygain"):
+        if track and not track.live and self.dsp.get("replaygain"):
             return fallback_gain(self.db.replaygain(track.id), self.dsp.get("album_gain", False), self.dsp.get("preamp", 0))
         return 0.0
 
     def poll_audio(self):
+        live = self.current and self.current.live
+        now = time.monotonic()
+        if live and self.is_playing:
+            if self.radio_retry_at is not None and now >= self.radio_retry_at:
+                self.start_radio()
+            elif self.radio_start_by is not None and now >= self.radio_start_by:
+                self.radio_failed()
         dock = self.settings.get("transport_spectrum", True) and self.transport_spectrum.isVisible()
         analyzer = dock or (self.spectrum is not None and self.spectrum.isVisible())
         measuring = bool(self.is_playing and self.isVisible() and not self.isMinimized() and analyzer)
@@ -1741,6 +1803,20 @@ class Window(QMainWindow):
                 break
             elif event == "device-added" and not self.engine.device and message == self.settings.get("device"):
                 self.notify("Your preferred output is available again. Select it in the audio output menu.")
+            elif live and event in ("ended", "error"):
+                self.radio_failed()
+                break
+            elif live and event == "radio-ready":
+                self.radio_start_by = None
+                self.notify("")
+            elif live and event == "radio-tags":
+                title, artist = (" ".join(value.split())[:250] for value in message)
+                changed = title or self.radio_now[0], artist or (self.radio_now[1] if not title else "")
+                if changed != self.radio_now:
+                    self.radio_now = changed
+                    self.update_transport()
+                    if self.inspect_view == "Playing":
+                        self.update_inspector()
             elif event == "ended":
                 if not self.advance_queue(automatic=True):
                     self.is_playing = False
@@ -1764,7 +1840,7 @@ class Window(QMainWindow):
                     self.queue_dirty = True
                     self.current = track
                     self.counted = False
-                    self.lyrics = load_lyrics(track)
+                    self.lyrics = self.track_lyrics(track)
                     self.prepare_following()
                     self.update_transport()
                     self.update_inspector()
@@ -1780,7 +1856,7 @@ class Window(QMainWindow):
                 self.update_transport()
                 self.save_state()
                 break
-        if self.current:
+        if self.current and not self.current.live:
             current_position = self.engine.position()
             if self.is_playing or self.engine.wanted != playback.Gst.State.NULL:
                 self.position = current_position
@@ -1893,6 +1969,10 @@ class Window(QMainWindow):
         self.show_position(position)
 
     def show_position(self, position):
+        if self.current and self.current.live:
+            self.elapsed.setText(self.text("Live"))
+            self.remaining.clear()
+            return
         self.elapsed.setText(clock(position))
         length = self.current.duration if self.current else 0
         self.remaining.setText("−" + clock(length - position))
@@ -1920,6 +2000,16 @@ class Window(QMainWindow):
             tracks = self.db.tracks(sort="added", limit=1)
             if tracks:
                 self.play_track(tracks[0].id)
+            return
+        if self.current.live:
+            if self.is_playing:
+                self.is_playing = False
+                self.radio_retry_at = self.radio_start_by = None
+                self.engine.stop()
+                self.notify("")
+                self.update_transport()
+            else:
+                self.open_track(self.current.id)
             return
         if self.engine.wanted == playback.Gst.State.NULL:
             self.open_track(self.current.id, offset=self.position)
@@ -2049,6 +2139,9 @@ class Window(QMainWindow):
 
     def save_queue_as_playlist(self):
         ids = ([self.current.id] if self.current else []) + self.queue.upcoming
+        if any(key < 0 for key in ids):
+            self.notify("A playlist containing radio stations is not supported yet. The queue is still saved.")
+            return
         if ids:
             self.create_playlist(ids=ids)
 
@@ -2065,7 +2158,10 @@ class Window(QMainWindow):
             self.open_track(key, after_eos=after_eos)
 
     def toggle_favorite(self, key):
-        self.db.write("UPDATE tracks SET favorite=1-favorite WHERE id=?", (key,))
+        if key < 0:
+            self.db.write("UPDATE radio_stations SET favorite=1-favorite,saved=1 WHERE id=?", (-key,))
+        else:
+            self.db.write("UPDATE tracks SET favorite=1-favorite WHERE id=?", (key,))
         if self.current and self.current.id == key:
             self.current = self.db.track(key)
             self.update_transport()
@@ -2234,8 +2330,14 @@ class Window(QMainWindow):
         self.set_mode("" if self.mode == "Focus" else "Focus")
 
     def import_menu(self):
+        from .radio import discover_radio, radio_bookmarks, saved_stations
+
         menu = PlayerMenu(self)
         menu.addAction(self.text("Play file…"), self.pick_play_file)
+        menu.addAction(self.text("Open stream URL…"), self.open_radio)
+        menu.addAction(self.text("Saved stations…"), lambda: saved_stations(self))
+        menu.addAction(self.text("Find Internet radio…"), lambda: discover_radio(self))
+        menu.addAction(self.text("Radio bookmarks…"), lambda: radio_bookmarks(self))
         menu.addAction(self.text("Add audio files…"), self.pick_files)
         menu.addAction(self.text("Add a music folder…"), self.pick_folder)
         menu.addAction(self.text("Import playlist…"), self.import_playlist)
@@ -2248,6 +2350,53 @@ class Window(QMainWindow):
         menu.addAction(self.text("Find exact duplicate files…"), lambda: self.run_maintenance("duplicates"))
         menu.addAction(self.text("Music locations and backup…"), self.library_settings)
         menu.exec(self.cursor().pos())
+
+    def open_radio(self):
+        from .radio import ask_station
+
+        if not self.engine.supports("souphttpsrc"):
+            self.notify("Internet radio requires the GStreamer HTTP plug-in.")
+            return
+        if (key := ask_station(self)) is not None:
+            self.play_track(key)
+
+    def start_radio(self):
+        self.radio_retry_at = None
+        self.radio_start_by = time.monotonic() + 14
+        self.notify("Connecting to the station…")
+        if not self.engine.load_stream(self.current.path):
+            self.radio_failed()
+
+    def radio_failed(self):
+        self.engine.stop()
+        self.radio_start_by = None
+        if self.radio_retries < 2:
+            self.radio_retry_at = time.monotonic() + (1, 3)[self.radio_retries]
+            self.radio_retries += 1
+            self.notify("Station interrupted. Reconnecting…")
+        else:
+            self.radio_retry_at = None
+            self.is_playing = False
+            self.update_transport()
+            self.notify("The station could not play. Retry it or choose Next.")
+        self.save_state()
+
+    def save_radio_station(self, key):
+        track = self.db.track(key)
+        if not track or not track.live:
+            return
+        value, accepted = QInputDialog.getText(self, self.text("Save station"), self.text("Station name"), text=track.title)
+        if not accepted:
+            return
+        self.db.station(track.path, " ".join(value.split())[:150] or track.title, saved=True)
+        self.reload_current()
+        self.notify("Station saved.")
+
+    def bookmark_radio(self):
+        if self.current and self.current.live and self.radio_now[0]:
+            self.db.write("INSERT INTO radio_bookmarks(station,title,artist,heard_at) VALUES(?,?,?,?)",
+                          (-self.current.id, *self.radio_now, time.time_ns()))
+            self.notify("Reported song bookmarked.")
 
     def pick_files(self):
         from .library import AUDIO

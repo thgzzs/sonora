@@ -26,6 +26,8 @@ jobs:
             mingw-w64-ucrt-x86_64-python-gobject
             mingw-w64-ucrt-x86_64-python-pip
             mingw-w64-ucrt-x86_64-pyside6
+            mingw-w64-ucrt-x86_64-glib-networking
+            mingw-w64-ucrt-x86_64-ca-certificates
             mingw-w64-ucrt-x86_64-gstreamer
             mingw-w64-ucrt-x86_64-gst-plugins-base
             mingw-w64-ucrt-x86_64-gst-plugins-good
@@ -156,6 +158,8 @@ jobs:
           $env:PYTHONHOME = "$base\runtime"
           $env:QT_PLUGIN_PATH = "$base\runtime\share\qt6\plugins"
           $env:GI_TYPELIB_PATH = "$base\runtime\lib\girepository-1.0"
+          $env:GIO_EXTRA_MODULES = "$base\runtime\lib\gio\modules"
+          $env:SSL_CERT_FILE = "$base\runtime\etc\sonora-ca.pem"
           $env:GST_PLUGIN_SYSTEM_PATH_1_0 = "$base\runtime\lib\gstreamer-1.0"
           $env:GST_PLUGIN_SCANNER_1_0 = "$base\runtime\libexec\gstreamer-1.0\gst-plugin-scanner.exe"
           $env:GST_REGISTRY_1_0 = Join-Path $env:RUNNER_TEMP 'sonora-audio-only-registry.bin'
@@ -165,6 +169,12 @@ jobs:
           & "$base\runtime\bin\python.exe" packaging/windows-codecs.py dist/reference-audio.json
           if ($LASTEXITCODE -ne 0) { throw "Portable audio decoder registry differs from the reference" }
           if (!(Test-Path $env:SONORA_TEST_FFMPEG)) { throw "Fixture encoder not found" }
+          & "$base\runtime\bin\python.exe" -c 'import ssl; from gi.repository import Gio; assert ssl.create_default_context().get_ca_certs(); assert Gio.TlsBackend.get_default().supports_tls()'
+          if ($LASTEXITCODE -ne 0) { throw "Portable HTTPS trust support is missing" }
+          $env:SONORA_TEST_HTTP = '1'
+          & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_online.py -v
+          if ($LASTEXITCODE -ne 0) { throw "Portable online source tests failed" }
+          Remove-Item Env:SONORA_TEST_HTTP
           & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_playback.py -k test_lossy_priming_and_padding -v
           if ($LASTEXITCODE -ne 0) { throw "Portable PCM trim check failed" }
           & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_playback.py -k test_master_volume -k test_live_controls -k test_output_volume -k test_flat_equalizer -k test_gapless_handoff -v
