@@ -182,6 +182,18 @@ class PlaybackTests(unittest.TestCase):
         engine.volume(.2, False)
         self.assertFalse(switched.get_property("mute"))
 
+    def test_waveform_disk_cache_respects_revision_and_cue_range(self):
+        store = self.root / "waveform-test.sqlite"
+        original = ("track.flac", 4000, 100, 200, 0, 400)
+        with patch.object(waveform, "DISK_ENTRIES", 2):
+            self.assertEqual(waveform.read_or_decode(store, original, lambda: (.25, 1), lambda: False), (.25, 1))
+            self.assertEqual(waveform.read_or_decode(store, original, lambda: self.fail("Decoded a cached waveform"),
+                                                     lambda: False), (.25, 1))
+            for new in (("track.flac", 4000, 100, 200, 0, 405), ("track.flac", 4000, 101, 200, 0, 400)):
+                self.assertEqual(waveform.read_or_decode(store, new, lambda: (.5,), lambda: False), (.5,))
+            self.assertEqual(waveform.read_or_decode(store, original, lambda: (.75,), lambda: False), (.75,))
+            self.assertEqual(waveform.read_or_decode(store, original, lambda: (), lambda: True), ())
+
     def test_waveform_retains_silence_and_a_right_only_signal(self):
         Gst.init(None)
         source = self.root / "silence then stereo.wav"

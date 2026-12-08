@@ -8,10 +8,11 @@ import re
 import sqlite3
 import stat as stat_mode
 import time
+import unicodedata
 from collections.abc import Callable, Iterable
 from contextlib import closing
 from dataclasses import dataclass, fields
-from difflib import get_close_matches
+from difflib import SequenceMatcher, get_close_matches
 from pathlib import Path
 
 import mutagen
@@ -266,6 +267,10 @@ CREATE TABLE IF NOT EXISTS playlist_tracks (
     track INTEGER NOT NULL REFERENCES tracks(id), position INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS playlist_order ON playlist_tracks(playlist, position);
+CREATE TABLE IF NOT EXISTS playlist_undo (
+    playlist INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE,
+    original TEXT NOT NULL, committed TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS roots(path TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS listening_events(
@@ -445,6 +450,9 @@ class Catalog:
             elif field in ("year", "codec"):
                 tests.append(f"lower(t.{field})=lower(?)")
                 params.append(value)
+            elif field == "path":
+                tests.append("instr(lower(COALESCE(NULLIF(t.source_path,''),t.path)),lower(?))>0")
+                params.append(value)
             else:
                 tests.append(f"instr(lower(t.{field}),lower(?))>0")
                 params.append(value)
@@ -476,6 +484,46 @@ class Catalog:
                     candidates.setdefault(part.casefold(), part)
         matches = get_close_matches(word, candidates.keys(), n=1, cutoff=.73)
         return candidates[matches[0]] if matches and matches[0] != word else ""
+
+    def nearby_tracks(self, search):
+        """Rank a limited sample of indexed candidates only after the exact search."""
+        words, filters = parse_search(search)
+        if not self.fts or filters or not 1 <= len(words) <= 4 or any(not 3 <= len(word) <= 40 for word in words):
+            return []
+
+        def fold(value):
+            return "".join(char for char in unicodedata.normalize("NFKD", value.casefold())
+                           if not unicodedata.combining(char))
+
+        accents = {"a": "áàâãä", "c": "ç", "e": "éèêë", "i": "íìîï", "n": "ñ",
+                   "o": "óòôõö", "u": "úùûü", "y": "ýÿ"}
+        normalized = [fold(word) for word in words]
+        seeds = dict.fromkeys(word.casefold() for word in words)
+        for word in normalized:
+            for index in range(len(word) - 2):
+                part = word[index:index + 3]
+                seeds[part] = None
+                if len(word) == 3:
+                    for offset, char in enumerate(part):
+                        for accent in accents.get(char, ""):
+                            seeds[part[:offset] + accent + part[offset + 1:]] = None
+        match = " OR ".join('"' + part.replace('"', '""') + '"' for part in list(seeds)[:60])
+        rows = self.query("""
+            SELECT t.id,t.title,t.artist,t.album,t.path
+            FROM track_search JOIN tracks t ON t.id=track_search.rowid
+            WHERE track_search MATCH ? AND t.missing=0 LIMIT 120
+        """, (match,))
+        ranked = []
+        for key, title, artist, album, path in rows:
+            tokens = set(re.findall(r"[^\W_]+", fold(f"{title} {artist} {album} {path}")))
+            if not tokens:
+                continue
+            scores = [max((1 if word in token else SequenceMatcher(None, word, token).ratio()
+                           for token in tokens if abs(len(token) - len(word)) <= 12), default=0)
+                      for word in normalized]
+            if min(scores) >= .75:
+                ranked.append((-sum(scores), title.casefold(), key))
+        return [key for _, _, key in sorted(ranked)[:45]]
 
     def albums(self, limit=8, offset=0, search="", sort="added", artist=None):
         order = {
@@ -514,18 +562,61 @@ class Catalog:
             JOIN tracks t ON t.id=p.track WHERE playlist=? ORDER BY position,p.id""", (key,))
 
     def playlist_add(self, playlist, track_ids):
+        if not track_ids:
+            return
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             position = db.execute("SELECT coalesce(max(position)+1,0) FROM playlist_tracks WHERE playlist=?", (playlist,)).fetchone()[0]
             db.executemany("INSERT INTO playlist_tracks(playlist,track,position) VALUES(?,?,?)",
                            ((playlist, key, position + index) for index, key in enumerate(track_ids)))
+            db.execute("DELETE FROM playlist_undo WHERE playlist=?", (playlist,))
 
-    def playlist_reorder(self, playlist, item_ids, remove=()):
+    def playlist_reorder(self, playlist, item_ids, remove=(), *, expected=None):
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            original = self.playlist_order(db, playlist)
+            tracks = dict(original)
+            if expected is not None and tuple(tracks) != tuple(expected):
+                return False
+            if len(item_ids) != len(set(item_ids)) or set(item_ids) != set(tracks) - set(remove):
+                return False
+            committed = [(key, tracks[key]) for key in item_ids]
+            if committed == original:
+                return True
             db.executemany("DELETE FROM playlist_tracks WHERE playlist=? AND id=?", ((playlist, key) for key in remove))
             db.executemany("UPDATE playlist_tracks SET position=? WHERE playlist=? AND id=?",
                            ((index, playlist, key) for index, key in enumerate(item_ids)))
+            db.execute("INSERT OR REPLACE INTO playlist_undo VALUES(?,?,?)",
+                       (playlist, json.dumps(original), json.dumps(committed)))
+            return True
+
+    @staticmethod
+    def playlist_order(db, playlist):
+        return db.execute("SELECT id,track FROM playlist_tracks WHERE playlist=? ORDER BY position,id",
+                          (playlist,)).fetchall()
+
+    def can_undo_playlist(self, playlist):
+        return bool(self.query("SELECT 1 FROM playlist_undo WHERE playlist=?", (playlist,)))
+
+    def undo_playlist(self, playlist):
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            saved = db.execute("SELECT original,committed FROM playlist_undo WHERE playlist=?", (playlist,)).fetchone()
+            actual = self.playlist_order(db, playlist)
+            if not saved or json.dumps(actual) != saved[1]:
+                return False
+            original = json.loads(saved[0])
+            kept = dict(actual)
+            removed = {track for key, track in original if key not in kept}
+            for track in removed:
+                if not db.execute("SELECT 1 FROM tracks WHERE id=?", (track,)).fetchone():
+                    return False
+            db.executemany("UPDATE playlist_tracks SET position=? WHERE playlist=? AND id=?",
+                           ((position, playlist, key) for position, (key, _) in enumerate(original) if key in kept))
+            db.executemany("INSERT INTO playlist_tracks(playlist,track,position) VALUES(?,?,?)",
+                           ((playlist, track, position) for position, (key, track) in enumerate(original) if key not in kept))
+            db.execute("DELETE FROM playlist_undo WHERE playlist=?", (playlist,))
+            return True
 
     def mark_played(self, track_id):
         now = time.time_ns()
@@ -805,7 +896,7 @@ class Catalog:
 
 
 SEARCH_TOKEN = re.compile(r'(?:[^\s"]+|"[^"]*")+')
-FILTERS = {"artist", "album", "genre", "title", "codec", "year", "rating"}
+FILTERS = {"artist", "album", "genre", "title", "codec", "year", "rating", "path"}
 
 
 def parse_search(search):

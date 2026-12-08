@@ -14,15 +14,15 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
-from PySide6.QtGui import QEnterEvent, QFocusEvent, QFont, QFontInfo, QImage
+from PySide6.QtGui import QEnterEvent, QFocusEvent, QFont, QFontInfo, QImage, QWheelEvent
 from PySide6.QtTest import QSignalSpy, QTest
-from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLabel, QPushButton, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLabel, QPushButton, QScrollArea, QSystemTrayIcon
 
 from sonora import playback
 from sonora.app import Window
 from sonora.library import OFFLINE, Catalog, scan
 from sonora.playback import AudioEngine, Gst
-from sonora.ui import AlbumGrid, QueueList, THEMES, TransportSlider, contrast, theme_palette
+from sonora.ui import QUEUE_DISPLAY, AlbumGrid, QueueList, THEMES, TransportSlider, WheelScroll, contrast, theme_palette
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg creates integration fixtures")
@@ -214,6 +214,14 @@ class WindowTests(unittest.TestCase):
                     self.wait_for(lambda: window.transport_spectrum.levels
                                   and max(window.transport_spectrum.levels) > -60)
                     self.assertFalse(window.transport_spectrum.grab().isNull())
+                    window.hide()
+                    window.poll_audio()
+                    self.assertFalse(window.engine.filters["spectrum"].get_property("post-messages"))
+                    self.assertTrue(window.is_playing)
+                    window.show()
+                    window.activateWindow()
+                    window.poll_audio()
+                    self.assertTrue(window.engine.filters["spectrum"].get_property("post-messages"))
                     window.toggle_play()
                     self.assertFalse(window.transport_spectrum.levels)
                 QTest.keyClick(window, Qt.Key.Key_Escape)
@@ -221,6 +229,26 @@ class WindowTests(unittest.TestCase):
                 self.assertTrue(window.canvas.backdrop.isNull())
             finally:
                 self.close_window(window)
+
+    def test_wheel_steps_ease_and_pixel_scrolling_stays_native(self):
+        scroll = QScrollArea()
+        content = QLabel("Scroll")
+        content.resize(200, 1000)
+        scroll.setWidget(content)
+        scroll.resize(220, 180)
+        scroll.show()
+        self.qt.processEvents()
+        wheel = WheelScroll(scroll, lambda: True)
+        view = scroll.viewport()
+
+        def event(pixel, angle):
+            return QWheelEvent(QPointF(12, 12), QPointF(12, 12), QPoint(0, pixel), QPoint(0, angle),
+                               Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+
+        self.assertFalse(wheel.eventFilter(view, event(-15, -120)))
+        self.assertTrue(wheel.eventFilter(view, event(0, -120)))
+        self.wait_for(lambda: scroll.verticalScrollBar().value() == 70)
+        scroll.close()
 
     def test_pinned_library_targets_and_companion_inspector(self):
         Gst.init(None)
@@ -448,6 +476,12 @@ class WindowTests(unittest.TestCase):
                 return first.inspector.findChildren(QueueList)[-1]
 
             self.assertIn("Location unavailable", view().item(0).text())
+            _cover, title, credit = view().item(0).data(QUEUE_DISPLAY)
+            self.assertTrue(title)
+            self.assertIn("Location unavailable", credit)
+            view().setCurrentRow(0)
+            self.wait_for(lambda: any(child.isVisible() and child.text() == "Retry availability"
+                                      for child in first.inspector.findChildren(QPushButton)))
             view().clearSelection()
             for row in (1, 3):
                 view().item(row).setSelected(True)

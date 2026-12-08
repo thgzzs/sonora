@@ -5,6 +5,17 @@ from PySide6.QtCore import QCoreApplication, QTranslator
 LANGUAGES = {"en": "English", "pt-BR": "Português (Brasil)"}
 
 PORTUGUESE = {
+    "Resume ReplayGain analysis": "Retomar análise ReplayGain",
+    "This backup contains {tracks:,} tracks and {playlists:,} playlists.":
+        "Este backup contém {tracks:,} faixas e {playlists:,} playlists.",
+    "Include similar matches": "Incluir resultados semelhantes",
+    "Similar titles, artists, albums or paths": "Títulos, artistas, álbuns ou caminhos semelhantes",
+    'Try artist:"Miles Davis", path:"Live Demos", codec:FLAC, or rating:4+':
+        'Tente artist:"Miles Davis", path:"Live Demos", codec:FLAC ou rating:4+',
+    "Undo last saved playlist edit": "Desfazer a última alteração salva na playlist",
+    "Saved playlist edit undone.": "Alteração salva na playlist desfeita.",
+    "The playlist changed while it was being edited.": "A playlist mudou enquanto estava sendo editada.",
+    "The saved playlist edit could not be undone.": "Não foi possível desfazer a alteração salva na playlist.",
     "Settings": "Configurações", "Appearance": "Aparência", "Audio": "Áudio",
     "Audio output": "Saída de áudio", "Equalizer": "Equalizador", "Desktop": "Área de trabalho",
     "Shortcuts": "Atalhos", "Keyboard shortcuts": "Atalhos de teclado", "Language": "Idioma",

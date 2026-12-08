@@ -31,7 +31,7 @@ from .settings import SettingsPage
 from .tags import FIELDS, MULTIPLE, REPLAYGAIN_FORMATS, apply_tags, prepare_tags, validate_tags
 from .ui import (
     AlbumGrid, Artwork, Canvas, ChoiceBox, ElidedLabel, GlassPanel, NumberField, PageFade, PlayerMenu,
-    QueueList, Spectrum, TrackModel, TransportSlider, WindowChrome, button, chosen, icon, label,
+    QUEUE_DISPLAY, QueueList, Spectrum, TrackModel, TransportSlider, WheelScroll, WindowChrome, button, chosen, icon, label,
     register_fonts, rule, stack, stylesheet, table, theme_palette, widget_palette,
 )
 from .waveform import WaveformLoader
@@ -109,7 +109,7 @@ class Window(QMainWindow):
         self.saved_position = self.db.setting("play_offset", self.state.get("offset", 0))
         self.current = None
         self.seek_track = None
-        self.waveforms = WaveformLoader(self)
+        self.waveforms = WaveformLoader(self, self.db.directory)
         self.waveforms.updated.connect(self.update_waveform)
         self.is_playing = False
         self.counted = False
@@ -293,7 +293,7 @@ class Window(QMainWindow):
         self.search = QLineEdit()
         self.search.setPlaceholderText(self.text("Search your music"))
         self.search.setAccessibleName(self.text("Search your music"))
-        self.search.setToolTip(self.text('Try artist:"Miles Davis", codec:FLAC, year:1959, or rating:4+'))
+        self.search.setToolTip(self.text('Try artist:"Miles Davis", path:"Live Demos", codec:FLAC, or rating:4+'))
         self.search.setClearButtonEnabled(True)
         self.search.setMinimumWidth(65)
         self.search.setMaximumWidth(self.ui_size(470))
@@ -481,6 +481,7 @@ class Window(QMainWindow):
 
     def scroll_body(self):
         scroll = QScrollArea()
+        WheelScroll(scroll, self.motion_enabled)
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         body = QWidget()
@@ -663,8 +664,9 @@ class Window(QMainWindow):
 
     def hero(self, layout, track, resume):
         panel = GlassPanel(self.colors(), bright=True)
+        panel.set_tint(self.art.ambient(track.artwork))
         row = stack(panel, horizontal=True, margins=(13, 13, 16, 13), spacing=15)
-        row.addWidget(self.art.widget(track.artwork, track.album or track.title, 82))
+        row.addWidget(self.art.widget(track.artwork, track.album or track.title, 82, ambient=True))
         info = QWidget()
         inside = stack(info, spacing=5)
         inside.addStretch()
@@ -710,7 +712,7 @@ class Window(QMainWindow):
             tile.clicked.connect(lambda _checked=False, key=(name, artist): self.navigate("Album", key))
             tile.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             inside = stack(tile, margins=(7, 7, 7, 6), spacing=5)
-            art = self.art.widget(artwork, name, 64)
+            art = self.art.widget(artwork, name, 64, ambient=True)
             art.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             inside.addWidget(art, 0, Qt.AlignmentFlag.AlignHCenter)
             for value, style in ((name, "strong"), (artist or "Unknown artist", "muted")):
@@ -810,6 +812,20 @@ class Window(QMainWindow):
             filters["view"] = view
         reader = lambda offset, limit, count=False, ids=False: self.db.tracks(**filters, offset=offset, limit=limit, count=count, ids=ids)
         samples = reader(0, 12 if view == "Playlist" else 1)
+        if view == "Search" and not samples and self.settings.get("nearby_search", False):
+            nearby = self.db.nearby_tracks(detail)
+            if nearby:
+                lookup = self.db.track_map(nearby)
+                close = [lookup[key] for key in nearby if key in lookup]
+
+                def reader(offset, limit, count=False, ids=False):
+                    if count:
+                        return len(close)
+                    matches = close[offset:] if limit < 0 else close[offset:offset + limit]
+                    return [track.id for track in matches] if ids else matches
+
+                samples = reader(0, 1)
+                subtitle = self.text("Similar titles, artists, albums or paths")
         if view == "Album" and samples:
             track = samples[0]
             subtitle = "  ·  ".join(value for value in (subtitle, track.year, track.genre) if value)
@@ -817,6 +833,11 @@ class Window(QMainWindow):
         else:
             self.heading(layout, title, subtitle=subtitle)
             hero = None
+        if view == "Search" and self.db.fts:
+            tolerance = QCheckBox(self.text("Include similar matches"))
+            tolerance.setChecked(self.settings.get("nearby_search", False))
+            tolerance.toggled.connect(self.toggle_nearby_search)
+            layout.addWidget(tolerance, 0, Qt.AlignmentFlag.AlignLeft)
         if view in ("Albums", "Songs", "Favorites"):
             self.library_tabs(layout, view)
         controls = QWidget()
@@ -897,7 +918,7 @@ class Window(QMainWindow):
         album = category == "ALBUM"
         row = stack(panel, horizontal=True, margins=10 if album else 16, spacing=13 if album else 19)
         scale = self.album_cover_size() if album else 158 if self.center.width() >= 650 else 105
-        cover = self.art.widget(track.artwork, track.album or track.title, scale)
+        cover = self.art.widget(track.artwork, track.album or track.title, scale, ambient=True)
         if album:
             self.album_cover = cover
         row.addWidget(cover)
@@ -946,6 +967,8 @@ class Window(QMainWindow):
                                  style="flat"))
         row.addStretch()
         hero.addWidget(actions)
+        if track.missing:
+            self.recovery_controls(hero, track)
         hero.addStretch()
 
         self.heading(layout, "Lyrics")
@@ -1008,6 +1031,11 @@ class Window(QMainWindow):
         self.snapshots.pop(self.selection, None)
         self.render()
 
+    def toggle_nearby_search(self, enabled):
+        self.settings["nearby_search"] = enabled
+        self.save_state()
+        self.render()
+
     def track_table(self, layout, reader, limit=None, *, album_view=False):
         model = TrackModel(reader, self.art, self.colors(), limit=limit, active=self.queue.current,
                            translate=self.text, album_view=album_view)
@@ -1025,6 +1053,7 @@ class Window(QMainWindow):
             widget.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         else:
             self.active_table = widget
+            WheelScroll(widget, self.motion_enabled)
         widget.activated.connect(lambda index: self.play_table_track(model, index.row()))
         widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         widget.customContextMenuRequested.connect(lambda point: self.track_menu(widget, model, point))
@@ -1374,7 +1403,8 @@ class Window(QMainWindow):
 
     def update_inspector(self):
         self.empty(self.inspect_layout)
-        self.inspector.set_tint(self.colors()["tint"])
+        tint = self.art.ambient(self.current.artwork) if self.current and self.inspect_view == "Playing" else self.colors()["tint"]
+        self.inspector.set_tint(tint, animate=self.motion_enabled())
         self.output_label = None
         self.processing_label = None
         self.inspector_cover = None
@@ -1403,6 +1433,7 @@ class Window(QMainWindow):
     def playing_panel(self):
         track = self.current
         scroll = QScrollArea()
+        WheelScroll(scroll, self.motion_enabled)
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setStyleSheet("QScrollArea, QWidget#nowSurface {background:transparent}")
@@ -1413,7 +1444,8 @@ class Window(QMainWindow):
         scroll.setWidget(content)
         if not self.companion_inspector:
             size = max(100, min(330, self.inspector.width() - 34))
-            image = self.art.widget(track.artwork if track else "", (track.album or track.title) if track else "", size)
+            image = self.art.widget(track.artwork if track else "", (track.album or track.title) if track else "",
+                                    size, ambient=True)
             self.inspector_cover = image
             inside.addWidget(image, 0, Qt.AlignmentFlag.AlignHCenter)
             caption = label(track.title if track else self.text("Nothing playing"), "section")
@@ -1457,15 +1489,25 @@ class Window(QMainWindow):
             if upcoming:
                 inside.addWidget(rule())
                 self.heading(inside, "Up next", "Queue", lambda: self.show_inspector("Queue"))
-                next_track = label(upcoming.title + "  ·  " + upcoming.credit, "muted")
-                next_track.setWordWrap(True)
-                inside.addWidget(next_track)
+                inside.addWidget(self.track_preview(upcoming))
         inside.addStretch()
+
+    def track_preview(self, track):
+        widget = QWidget()
+        widget.setAccessibleName(f"{track.title} · {track.credit}")
+        row = stack(widget, horizontal=True, spacing=8)
+        row.addWidget(self.art.widget(track.artwork, track.album or track.title, self.ui_size(43), ambient=True))
+        names = QWidget()
+        lines = stack(names, spacing=2)
+        lines.addWidget(ElidedLabel(track.title, "strong"))
+        lines.addWidget(ElidedLabel(track.credit or self.text("Unknown artist"), "muted"))
+        row.addWidget(names, 1)
+        return widget
 
     def queue_panel(self):
         if self.current:
             self.inspect_layout.addWidget(label(self.text("Now playing"), "caption"))
-            self.inspect_layout.addWidget(ElidedLabel(self.current.title, "strong"))
+            self.inspect_layout.addWidget(self.track_preview(self.current))
         header = QWidget()
         line = stack(header, horizontal=True, spacing=4)
         line.addWidget(label(self.text("Up next"), "section"), 1)
@@ -1477,20 +1519,24 @@ class Window(QMainWindow):
         start = self.queue_page * count
         keys = self.queue.upcoming[start:start + count]
         lookup = self.db.track_map(keys)
-        listing = QueueList()
+        listing = QueueList(self.art, min(54, self.ui_size(36)))
+        WheelScroll(listing, self.motion_enabled)
         listing.setAccessibleName(self.text("Up next"))
         listing.setAccessibleDescription(self.text("Drag tracks here. Alt+Up and Alt+Down move the selection. Delete removes it."))
         listing.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         listing.setTextElideMode(Qt.TextElideMode.ElideRight)
         for index, key in enumerate(keys, start):
             track = lookup.get(key)
-            title = f"{track.title} · {track.credit}" if track else self.text("Unavailable track")
+            name = track.title if track else self.text("Unavailable track")
+            credit = (track.credit or self.text("Unknown artist")) if track else ""
             if track and track.missing:
                 status = self.text("File missing" if track.missing == 1 else "Location unavailable")
-                title = f"{title} · {status}"
+                credit = f"{credit} · {status}"
+            title = " · ".join(filter(None, (name, credit)))
             item = QListWidgetItem(title)
             item.setToolTip(f"{title}\n{track.path}" if track else title)
             item.setData(Qt.ItemDataRole.UserRole, index)
+            item.setData(QUEUE_DISPLAY, (track.artwork if track else "", name, credit))
             listing.addItem(item)
         listing.itemActivated.connect(lambda item: self.jump_queue(item.data(Qt.ItemDataRole.UserRole)))
         listing.rows_dropped.connect(lambda before: self.reorder_queue(self.queue_selection, start + before))
@@ -1513,6 +1559,9 @@ class Window(QMainWindow):
             hint.setWordWrap(True)
             self.inspect_layout.addWidget(hint)
         self.inspect_layout.addWidget(listing, 1)
+        recovery = QWidget()
+        recovery_layout = stack(recovery, spacing=3)
+        self.inspect_layout.addWidget(recovery)
         selected = [row - start for row in self.queue_selection if start <= row < start + len(keys)]
         if selected:
             listing.setCurrentRow(selected[0])
@@ -1524,8 +1573,15 @@ class Window(QMainWindow):
 
         def selected_rows_changed():
             self.queue_selection = [start + row for row in listing.selection_rows()]
+            track = lookup.get(keys[listing.row(listing.currentItem())]) if listing.currentItem() else None
+            self.empty(recovery_layout)
+            if track and track.missing:
+                self.recovery_controls(recovery_layout, track)
+            recovery.setVisible(bool(track and track.missing))
 
         listing.itemSelectionChanged.connect(selected_rows_changed)
+        listing.currentItemChanged.connect(lambda *_: selected_rows_changed())
+        selected_rows_changed()
         if keys:
             tools = QWidget()
             line = stack(tools, horizontal=True, spacing=4)
@@ -1670,6 +1726,10 @@ class Window(QMainWindow):
         return 0.0
 
     def poll_audio(self):
+        dock = self.settings.get("transport_spectrum", True) and self.transport_spectrum.isVisible()
+        analyzer = dock or (self.spectrum is not None and self.spectrum.isVisible())
+        measuring = bool(self.is_playing and self.isVisible() and not self.isMinimized() and analyzer)
+        self.engine.spectrum_messages(measuring)
         for event, message in self.engine.poll():
             if event == "device-removed" and self.engine.device and message == self.engine.device:
                 self.recover_output()
@@ -1709,7 +1769,8 @@ class Window(QMainWindow):
                     self.refresh_mode()
                     self.save_state()
             elif event == "spectrum":
-                self.update_spectrum(message if self.is_playing else ())
+                if measuring:
+                    self.update_spectrum(message if self.is_playing else ())
             elif event == "error":
                 self.is_playing = False
                 self.engine.stop()
@@ -2180,6 +2241,8 @@ class Window(QMainWindow):
         menu.addAction(self.text("Rescan music folders"), self.rescan)
         if self.scan_thread or self.maintenance:
             menu.addAction(self.text("Cancel library work"), self.cancel_library_work)
+        elif getattr(self, "pending_gain", None):
+            menu.addAction(self.text("Resume ReplayGain analysis"), self.resume_gain)
         menu.addAction(self.text("Find exact duplicate files…"), lambda: self.run_maintenance("duplicates"))
         menu.addAction(self.text("Music locations and backup…"), self.library_settings)
         menu.exec(self.cursor().pos())
@@ -2269,6 +2332,8 @@ class Window(QMainWindow):
         self.render()
         self.prepare_following()
         self.update_transport()
+        if self.inspect_view == "Queue" and self.inspector.isVisible():
+            self.update_inspector()
         for callback in callbacks:
             callback()
 
@@ -2280,10 +2345,20 @@ class Window(QMainWindow):
             self.start_scan()
 
     def recovery_actions(self, menu, track):
+        for title, action in self.track_recovery(track):
+            menu.addAction(self.text(title), action)
+
+    def recovery_controls(self, layout, track):
+        path = track.cue_path or track.path
+        layout.addWidget(ElidedLabel(str(Path(path).parent), "muted"))
+        for title, action in self.track_recovery(track):
+            layout.addWidget(button(self.text(title), action, style="flat"))
+
+    def track_recovery(self, track):
         if not track.missing:
-            return
+            return ()
         source = track.cue_path or track.path
-        menu.addAction(self.text("Retry availability"), lambda: self.import_paths([source]))
+        actions = [("Retry availability", lambda: self.import_paths([source]))]
         roots = (Path(path) for (path,) in self.db.query("SELECT path FROM roots"))
         root = max((item for item in roots if Path(source).is_relative_to(item)),
                    key=lambda item: len(item.parts), default=None)
@@ -2293,9 +2368,10 @@ class Window(QMainWindow):
                 if replacement:
                     self.review_folder_relink(root, replacement)
 
-            menu.addAction(self.text("Locate folder…"), locate)
+            actions.append(("Locate folder…", locate))
         if not track.cue_path:
-            menu.addAction(self.text("Review replacement…"), lambda: self.review_replacement(track))
+            actions.append(("Review replacement…", lambda: self.review_replacement(track)))
+        return actions
 
     def review_replacement(self, track):
         target, _ = QFileDialog.getOpenFileName(self, self.text("Choose the replacement audio file"))
@@ -2514,9 +2590,7 @@ class Window(QMainWindow):
             QMessageBox.information(parent, self.text("Music scan running"), self.text("Wait for the music scan to finish before restoring a backup."))
             return
         path, _ = QFileDialog.getOpenFileName(parent, self.text("Restore library backup"), "", self.text("Sonora backup (*.zip)"))
-        if not path or QMessageBox.question(
-            parent, self.text("Restore library backup"), self.text("Replace the current library index, playlists and settings with this backup?")
-        ) != QMessageBox.StandardButton.Yes:
+        if not path:
             return
         try:
             with tempfile.TemporaryDirectory() as directory, ZipFile(path) as archive:
@@ -2529,6 +2603,21 @@ class Window(QMainWindow):
                     names = {name for (name,) in source.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                     if not {"tracks", "playlists", "playlist_tracks", "roots", "settings"} <= names:
                         raise ValueError("This file does not contain a Sonora library.")
+                    tracks = source.execute("SELECT count(*) FROM tracks").fetchone()[0]
+                    playlists = source.execute("SELECT count(*) FROM playlists").fetchone()[0]
+                    folders = [name for name, in source.execute("SELECT path FROM roots ORDER BY path LIMIT 100")]
+                    review = QMessageBox(parent)
+                    review.setWindowTitle(self.text("Restore library backup"))
+                    review.setTextFormat(Qt.TextFormat.PlainText)
+                    review.setText(self.text("This backup contains {tracks:,} tracks and {playlists:,} playlists.")
+                                   .format(tracks=tracks, playlists=playlists))
+                    review.setInformativeText(self.text("Replace the current library index, playlists and settings with this backup?"))
+                    if folders:
+                        review.setDetailedText("\n".join(folders))
+                    review.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
+                    review.setDefaultButton(QMessageBox.StandardButton.Cancel)
+                    if review.exec() != QMessageBox.StandardButton.Yes:
+                        return
                     for item in archive.infolist():
                         if re.fullmatch(r"artwork/[a-f0-9]{64}", item.filename) and item.file_size <= 8_388_608:
                             with archive.open(item) as artwork, (self.db.directory / item.filename).open("wb") as destination:
@@ -2555,6 +2644,8 @@ class Window(QMainWindow):
         self.inspect_visible = self.settings.get("inspector", True)
         self.sidebar_visible = self.settings.get("sidebar", True)
         self.art.cache.clear()
+        self.art.cache_bytes = 0
+        self.pending_gain = None
         self.engine.configure_dsp(**self.output_dsp(self.dsp, self.settings.get("transport_spectrum", True)))
         self.engine.configure_buffer(self.settings.get("buffer_ms", 0))
         self.saved_preferences = dict(self.settings)
@@ -2755,6 +2846,8 @@ class Window(QMainWindow):
             menu.addAction(self.text("Edit smart rules…"), edit_rules)
         else:
             menu.addAction(self.text("Reorder or remove tracks…"), lambda: self.edit_order(key, name))
+            menu.addAction(self.text("Undo last saved playlist edit"), lambda: self.undo_playlist(key)).setEnabled(
+                self.db.can_undo_playlist(key))
         menu.addAction(self.text("Duplicate"), duplicate)
         menu.addAction(self.text("Export…"), lambda: self.export_playlist(key, name))
         menu.addSeparator()
@@ -2843,8 +2936,17 @@ class Window(QMainWindow):
         layout.addWidget(actions)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             final = order()
-            self.db.playlist_reorder(key, final, remove=set(descriptions) - set(final))
+            if self.db.playlist_reorder(key, final, remove=set(descriptions) - set(final), expected=descriptions):
+                self.render()
+            else:
+                self.notify("The playlist changed while it was being edited.")
+
+    def undo_playlist(self, key):
+        if self.db.undo_playlist(key):
             self.render()
+            self.notify("Saved playlist edit undone.")
+        else:
+            self.notify("The saved playlist edit could not be undone.")
 
     def edit_tags(self, tracks):
         if any(track.cue_path for track in tracks):
@@ -2907,8 +3009,15 @@ class Window(QMainWindow):
         self.scan_gain(tracks, album=True)
 
     def scan_gain(self, tracks, *, album=False):
+        if self.maintenance or self.scan_thread:
+            self.notify("Music maintenance is already running.")
+            return
+        self.pending_gain = None
+
         def finish(result):
             saved, cached, errors, canceled = result
+            if canceled:
+                self.pending_gain = tuple(track.id for track in tracks), album
             self.prepare_following()
             self.notify(f"{saved:,} measured  ·  {cached:,} cached  ·  {len(errors):,} skipped"
                         + ("  ·  canceled" if canceled else ""))
@@ -2916,6 +3025,16 @@ class Window(QMainWindow):
                 self.notice_label.setToolTip("\n".join(errors[:100]))
         self.run_library_job(lambda stopped, progress: analyze(self.db, tracks, album, stopped, progress),
                              "Analyzing ReplayGain…", finish)
+
+    def resume_gain(self):
+        keys, album = self.pending_gain
+        items = {}
+        for offset in range(0, len(keys), PAGE):
+            items.update(self.db.track_map(keys[offset:offset + PAGE]))
+        if album and len(items) != len(keys):
+            self.notify("Reconnect the entire album before analyzing album gain.")
+            return
+        self.scan_gain([items[key] for key in keys if key in items], album=album)
 
     def preview_gain_tags(self, tracks):
         def prepare(stopped, progress):

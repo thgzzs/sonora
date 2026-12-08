@@ -260,6 +260,11 @@ class AudioEngine:
     def supports(name):
         return bool(Gst.ElementFactory.find(name))
 
+    def spectrum_messages(self, enabled):
+        spectrum = self.filters.get("spectrum")
+        if spectrum is not None and spectrum.get_property("post-messages") != enabled:
+            spectrum.set_property("post-messages", enabled)
+
     def configure_dsp(self, *, replaygain=False, album_gain=False, bands=(), preamp=0, balance=0,
                       spectrum=False, spectrum_bands=32):
         profile = (replaygain, album_gain, preamp, balance, spectrum, spectrum_bands)
