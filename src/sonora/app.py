@@ -1571,17 +1571,19 @@ class Window(QMainWindow):
             listing.setFocus()
             self.queue_focus = False
 
-        def selected_rows_changed():
-            self.queue_selection = [start + row for row in listing.selection_rows()]
+        def update_recovery():
             track = lookup.get(keys[listing.row(listing.currentItem())]) if listing.currentItem() else None
             self.empty(recovery_layout)
             if track and track.missing:
                 self.recovery_controls(recovery_layout, track)
             recovery.setVisible(bool(track and track.missing))
 
+        def selected_rows_changed():
+            self.queue_selection = [start + row for row in listing.selection_rows()]
+
         listing.itemSelectionChanged.connect(selected_rows_changed)
-        listing.currentItemChanged.connect(lambda *_: selected_rows_changed())
-        selected_rows_changed()
+        listing.currentItemChanged.connect(lambda *_: update_recovery())
+        update_recovery()
         if keys:
             tools = QWidget()
             line = stack(tools, horizontal=True, spacing=4)
