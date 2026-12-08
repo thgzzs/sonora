@@ -1,5 +1,14 @@
 # Unreleased
 
+## Changes after 0.5.0
+
+- Album art casts a soft, color-matched glow on album cards and in the Playing pane. Current and upcoming queue tracks show covers, titles, and artists. Mouse-wheel scrolling eases between positions and follows the reduced-motion setting. Trackpad scrolling keeps the platform’s own gestures.
+- Undo the last committed reorder or removal of a manual playlist from **Manage playlist**. Undo persists between launches and preserves track order and duplicate occurrences. Adding tracks clears the saved undo for that playlist.
+- The Search page has an optional **Include similar matches** toggle. Sonora tries the normal indexed query first and searches a bounded set of candidates for common accent differences and typos when it finds no exact track matches. Use `path:"Live Demos"` to match a filename or directory.
+- An unavailable queue selection or track detail shows the affected directory and offers retry or relinking actions. Backup restore previews the track and playlist counts and lists watched folders before replacement.
+- Resume a canceled ReplayGain batch from **Add music**. Track scans reuse completed results during the current session. A resumed album scan runs the album pass again so its gain is measured across the full album. Saving tags still requires explicit confirmation.
+- The analyzer pauses spectrum messages when Sonora is hidden or minimized. Waveforms reuse up to 512 saved peak envelopes across sessions. The waveform worker keys them by file revision and CUE range.
+
 ## Desktop interface
 
 - The transport is translucent. Repeat has distinct off, queue, and one-track states, with an accented outline for both active states. Play and pause use a lit gradient. A live, muted spectrum sits behind the track title and can be turned off in Audio settings.

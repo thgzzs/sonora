@@ -93,7 +93,7 @@ def main():
         window.navigate("Albums")
         capture(window, destination / "sonora-portrait.webp")
         window.resize(1680, 940)
-        window.settings.update(theme="Light", scale=115, language="pt-BR")
+        window.settings.update(theme="Light", scale=115, language="en")
         window.build()
         window.navigate("Home")
         capture(window, destination / "sonora-light.webp")
