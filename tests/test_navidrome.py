@@ -1,0 +1,274 @@
+"""Verify music-server references, offline restore and authenticated seekable playback."""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+import re
+import tempfile
+import time
+import unittest
+import wave
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Event, Thread
+from urllib.parse import parse_qs, urlsplit
+from unittest.mock import Mock, patch
+
+from sonora import playback
+from sonora.library import Catalog, MusicServer, scan
+from sonora.navidrome import SERVER_PAGE, Subsonic, server_url
+from sonora.online import LookupError
+from sonora.playback import AudioEngine, Gst, PlayQueue
+
+
+SONG = {"id": "song/123", "title": "Night Drive", "artist": "Serein", "albumId": "a1",
+        "coverArt": "al-a1", "album": "Dusk", "suffix": "wav", "duration": 6}
+PROFILE = MusicServer("test-music", "Home server", "https://example.invalid/music", "listener")
+PASSWORD = "fixture-password"
+
+
+def wav_file(path):
+    with wave.open(str(path), "wb") as audio:
+        audio.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+        audio.writeframes((b"\x01\x00\xff\xff" * 4000) * 6)
+
+
+class NavidromeTests(unittest.TestCase):
+    def test_stream_uses_fresh_tokens_and_stable_id(self):
+        client = Subsonic(PROFILE, PASSWORD)
+        first, second = map(urlsplit, (client.stream(SONG["id"]), client.stream(SONG["id"])))
+        self.assertEqual(first.path, "/music/rest/stream.view")
+        one, two = [parse_qs(url.query) for url in (first, second)]
+        self.assertNotEqual(one["s"], two["s"])
+        self.assertNotEqual(one["t"], two["t"])
+        self.assertEqual(one["id"], [SONG["id"]])
+        self.assertEqual(one["format"], ["raw"])
+        self.assertEqual(one["t"], [hashlib.md5((PASSWORD + one["s"][0]).encode()).hexdigest()])
+        self.assertNotIn(PASSWORD, first.geturl())
+        for invalid in ("file:///tmp/server", "https://u:p@example.invalid", "https://example.invalid/?token=s"):
+            with self.assertRaises(LookupError):
+                server_url(invalid)
+        self.assertEqual(server_url(" https://music.example.org/navidrome/ "), "https://music.example.org/navidrome")
+
+    def test_browse_paginates_and_errors_never_include_authentication(self):
+        payload = {"subsonic-response": {"status": "ok", "searchResult3": {"song": [SONG]}}}
+        opener = Mock(side_effect=lambda *_args, **_kw: io.BytesIO(json.dumps(payload).encode()))
+        client = Subsonic(PROFILE, PASSWORD, opener)
+        self.assertEqual(client.browse(Event(), "Search", SERVER_PAGE, query="Drive & dusk"), [SONG])
+        sent = urlsplit(opener.call_args.args[0].full_url)
+        query = parse_qs(sent.query)
+        self.assertEqual(sent.path, "/music/rest/search3.view")
+        self.assertEqual(query["query"], ["Drive & dusk"])
+        self.assertEqual(query["songOffset"], [str(SERVER_PAGE)])
+        self.assertEqual(query["songCount"], [str(SERVER_PAGE + 1)])
+        canceled = Event()
+        canceled.set()
+        with self.assertRaisesRegex(LookupError, "canceled"):
+            client.browse(canceled, "Albums")
+        self.assertEqual(opener.call_count, 1)
+        payload["subsonic-response"] = {"status": "failed", "error": {"code": 40, "message": sent.query}}
+        with self.assertRaisesRegex(LookupError, "^The music server rejected"):
+            client.request("ping", Event())
+
+    def test_saved_mixed_playlist_survives_restore_and_duplicate_entries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            db = Catalog(root / "catalog")
+            track = db.save_music_server(PROFILE)
+            local = root / "local.wav"
+            wav_file(local)
+            scan(db, [local], playback, lambda *_: None, lambda: False)
+            local_id = db.tracks()[0].id
+            remote = db.server_tracks(track, [SONG])[0]
+            other = db.save_music_server(MusicServer("another", "Other server", PROFILE.url, "other"))
+            other_remote = db.server_tracks(other, [SONG])[0]
+            self.assertNotEqual(other_remote.id, remote.id)
+            db.write("UPDATE tracks SET favorite=1 WHERE id=?", (remote.id,))
+            updated = db.server_tracks(track, [SONG | {"title": "Night Drive (2026)"}])[0]
+            self.assertEqual((updated.id, updated.favorite), (remote.id, 1))
+            self.assertEqual(updated.server_name, PROFILE.name)
+            self.assertNotIn(PROFILE.url, updated.path)
+            playlist = db.write("INSERT INTO playlists(name) VALUES(?)", ("Mixed",))
+            sequence = [local_id, remote.id, local_id, remote.id]
+            db.playlist_add(playlist, sequence)
+            queue = PlayQueue()
+            queue.start(sequence, 1)
+            db.configure("session", queue.dump())
+            db.verify_files(lambda: False)
+            reopened = Catalog(root / "catalog")
+            self.assertEqual(reopened.music_servers(), [PROFILE, other])
+            self.assertEqual(reopened.tracks(playlist=playlist, ids=True), sequence)
+            self.assertEqual(PlayQueue(reopened.setting("session")).upcoming, sequence[2:])
+            self.assertEqual(reopened.tracks(view="Favorites", ids=True), [remote.id])
+            self.assertEqual(reopened.tracks(search="Night Drive", ids=True), [])
+            self.assertEqual(reopened.tracks(view="Missing", ids=True), [])
+            self.assertEqual(reopened.track(remote.id).missing, 0)
+            restored = root / "restored"
+            restored.mkdir()
+            snapshot = restored / "library.sqlite3"
+            db.export(snapshot)
+            self.assertNotIn(PASSWORD.encode(), snapshot.read_bytes())
+            self.assertEqual(Catalog(restored).tracks(playlist=playlist, ids=True), sequence)
+
+    def test_status_preserves_next_local_track_when_password_unavailable(self):
+        from PySide6.QtWidgets import QApplication
+        from sonora.app import Window
+
+        application = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            db = Catalog(root)
+            wav_file(local := root / "local.wav")
+            scan(db, [local], playback, lambda *_: None, lambda: False)
+            local_id = db.tracks()[0].id
+            db.save_music_server(PROFILE)
+            remote = db.server_tracks(PROFILE, [SONG])[0]
+            queue = PlayQueue()
+            queue.start([remote.id, local_id])
+            db.configure("session", queue.dump())
+            db.configure("play_offset", 1800)
+            db.configure("preferences", {"waveform": False})
+            Gst.init(None)
+            window = Window(db, AudioEngine(Gst.ElementFactory.make("fakesink")))
+            try:
+                self.assertEqual(window.current.id, remote.id)
+                self.assertEqual(window.position, 1800)
+                self.assertFalse(window.is_playing)
+                self.assertFalse(window.engine.remote)
+                self.assertFalse(window.seekbar.isEnabled())
+                with patch.object(window.engine, "supports", return_value=True), patch(
+                        "sonora.server_credentials.password_for", return_value=None) as credential:
+                    window.toggle_play()
+                    deadline = time.monotonic() + 3
+                    while window.is_playing and time.monotonic() < deadline:
+                        application.processEvents()
+                        time.sleep(.01)
+                    credential.assert_called_once_with(PROFILE)
+                self.assertFalse(window.is_playing)
+                self.assertIn("Sign in", window.notice)
+                self.assertEqual(window.queue.upcoming, [local_id])
+                window.next()
+                self.assertEqual(window.current.id, local_id)
+                self.assertTrue(window.is_playing)
+            finally:
+                window.quit_player()
+                application.processEvents()
+
+    def test_browser_can_browse_and_queue_a_server_track(self):
+        from PySide6.QtWidgets import QApplication, QListWidget, QPushButton
+        from sonora.app import Window
+        from sonora.server_browser import ServerBrowser
+
+        application = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            db = Catalog(root)
+            wav_file(local := root / "local.wav")
+            scan(db, [local], playback, lambda *_: None, lambda: False)
+            db.configure("session", {"current": db.tracks()[0].id})
+            db.configure("preferences", {"waveform": False})
+            db.save_music_server(PROFILE)
+            responses = {
+                "/music/rest/getAlbumList2.view": {"albumList2": {"album": [{"id": "a1", "name": "Dusk"}]}},
+                "/music/rest/getAlbum.view": {"album": {"id": "a1", "song": [SONG]}},
+            }
+
+            def open_response(request, **_options):
+                payload = responses[urlsplit(request.full_url).path]
+                return io.BytesIO(json.dumps({"subsonic-response": {"status": "ok", **payload}}).encode())
+
+            Gst.init(None)
+            window = Window(db, AudioEngine(Gst.ElementFactory.make("fakesink")))
+            browser = ServerBrowser(window, Subsonic(PROFILE, PASSWORD, open_response), "")
+            try:
+                browser.show()
+                application.processEvents()
+                listing = browser.findChild(QListWidget)
+                self.assertEqual(listing.currentItem().text(), "Dusk")
+                listing.itemActivated.emit(listing.currentItem())
+                add = next(button for button in browser.findChildren(QPushButton) if button.text() == "Add to queue")
+                add.click()
+                [key] = window.queue.upcoming
+                self.assertEqual(db.track(key).remote_id, SONG["id"])
+            finally:
+                browser.close()
+                window.quit_player()
+                application.processEvents()
+
+    @unittest.skipUnless(os.environ.get("SONORA_TEST_HTTP"), "set SONORA_TEST_HTTP on a native runner")
+    def test_authenticated_http_wav_seek_and_failure(self):
+        Gst.init(None)
+        self.assertTrue(AudioEngine.supports("souphttpsrc"))
+        with tempfile.TemporaryDirectory() as directory:
+            wav_file(sample := Path(directory) / "sample.wav")
+            pcm = sample.read_bytes()
+            requests = []
+
+            class Fixture(BaseHTTPRequestHandler):
+                def log_message(self, *_args):
+                    pass
+
+                def do_GET(self):
+                    args = parse_qs(urlsplit(self.path).query)
+                    expected = hashlib.md5((PASSWORD + args.get("s", [""])[0]).encode()).hexdigest()
+                    if args.get("id") != [SONG["id"]] or args.get("t") != [expected]:
+                        self.send_error(403)
+                        return
+                    match = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
+                    start, end = (int(match[1]), int(match[2] or len(pcm) - 1)) if match else (0, len(pcm) - 1)
+                    requests.append((start, args["s"][0]))
+                    self.send_response(206 if match else 200)
+                    self.send_header("Content-Type", "audio/wav")
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.send_header("Content-Length", str(end - start + 1))
+                    if match:
+                        self.send_header("Content-Range", f"bytes {start}-{end}/{len(pcm)}")
+                    self.end_headers()
+                    try:
+                        self.wfile.write(pcm[start:end + 1])
+                    except (ConnectionError, OSError):
+                        pass
+
+            with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
+                thread = Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                profile = MusicServer("loopback", "Loopback", f"http://127.0.0.1:{server.server_port}", "listener")
+                client = Subsonic(profile, PASSWORD)
+                sink = Gst.ElementFactory.make("fakesink")
+                sink.set_property("sync", True)
+                engine = AudioEngine(sink)
+                try:
+                    self.assertTrue(engine.load_network(client.stream(SONG["id"]), offset=2000))
+                    self.wait_audio(engine, lambda: engine.remote_ready and engine.position() >= 2000)
+                    self.assertTrue(engine.remote_seekable)
+                    self.assertTrue(engine.seek(4400))
+                    self.wait_audio(engine, lambda: engine.position() >= 4400)
+                    self.assertTrue(any(start > 0 for start, _salt in requests), requests)
+                    self.assertTrue(engine.load_network(client.stream("unavailable")))
+                    error = self.wait_audio(engine, lambda: False, expect_error=True)
+                    self.assertIn("Retry", error)
+                    self.assertNotIn(profile.url, error)
+                    self.assertNotIn(PASSWORD, error)
+                    salt = requests[0][1]
+                    self.assertTrue(engine.load_network(client.stream(SONG["id"])))
+                    self.wait_audio(engine, lambda: engine.remote_ready)
+                    self.assertNotEqual(requests[-1][1], salt)
+                finally:
+                    engine.close()
+                    server.shutdown()
+                    thread.join(timeout=3)
+
+    def wait_audio(self, engine, ready, *, expect_error=False):
+        deadline = time.monotonic() + 6
+        while time.monotonic() < deadline:
+            for event, message in engine.poll():
+                if event == "error":
+                    if expect_error:
+                        return message
+                    self.fail(message)
+            if ready():
+                return None
+            time.sleep(.02)
+        self.fail("The network playback operation timed out.")

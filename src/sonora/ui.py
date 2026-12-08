@@ -1455,7 +1455,8 @@ class TrackModel(QAbstractTableModel):
                         return f"{track.title} · {status}"
                     return track.title
                 case 2:
-                    return track.artist or self.translate("Unknown artist")
+                    artist = track.artist or self.translate("Unknown artist")
+                    return f"{artist} · {track.server_name}" if track.server_name else artist
                 case 3:
                     return track.album or self.translate("Unknown album")
                 case 4:
@@ -1472,7 +1473,7 @@ class TrackModel(QAbstractTableModel):
             if track.missing:
                 status = self.translate("File missing" if track.missing == 1 else "Location unavailable")
                 return f"{status}\n{track.path}"
-            return track.path
+            return track.server_name if track.server_id else track.path
         return None
 
     def set_active(self, key):

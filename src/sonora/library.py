@@ -14,6 +14,7 @@ from contextlib import closing
 from dataclasses import dataclass, fields
 from difflib import SequenceMatcher, get_close_matches
 from pathlib import Path
+from urllib.parse import quote
 
 import mutagen
 
@@ -54,6 +55,11 @@ class Track:
     cue_path: str = ""
     segment_start: int = 0
     segment_end: int = 0
+    server_id: str = ""
+    remote_id: str = ""
+    remote_album: str = ""
+    remote_cover: str = ""
+    server_name: str = ""
 
     @property
     def credit(self):
@@ -64,8 +70,20 @@ class Track:
         return self.id < 0
 
     @property
+    def streamed(self):
+        return self.live or bool(self.server_id)
+
+    @property
     def record(self):
         return self.album or "Unknown album"
+
+
+@dataclass(frozen=True, slots=True)
+class MusicServer:
+    id: str
+    name: str
+    url: str
+    username: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,6 +265,7 @@ def embedded_art(file):
 
 
 TRACK_COLUMN_ALIASES = {
+    "server_name": "CASE WHEN t.server_id<>'' THEN COALESCE((SELECT name FROM music_servers WHERE id=t.server_id),'') ELSE '' END",
     "artwork": "COALESCE(NULLIF(t.custom_artwork, ''), t.artwork)",
     "path": "COALESCE(NULLIF(t.source_path, ''), t.path)",
 }
@@ -281,6 +300,14 @@ CREATE TABLE IF NOT EXISTS online_details (
     track INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
     release_id TEXT NOT NULL DEFAULT '',
     lyrics TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS music_servers (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL, username TEXT NOT NULL,
+    UNIQUE(url, username)
+);
+CREATE TABLE IF NOT EXISTS server_covers (
+    server_id TEXT NOT NULL REFERENCES music_servers(id), cover_id TEXT NOT NULL,
+    artwork TEXT NOT NULL, used_at INTEGER NOT NULL, PRIMARY KEY(server_id,cover_id)
 );
 CREATE TABLE IF NOT EXISTS radio_stations (
     id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
@@ -349,7 +376,9 @@ class Catalog:
                                "custom_artwork": "TEXT NOT NULL DEFAULT ''", "content_hash": "TEXT NOT NULL DEFAULT ''",
                                "file_key": "TEXT NOT NULL DEFAULT ''",
                                "source_path": "TEXT NOT NULL DEFAULT ''", "cue_path": "TEXT NOT NULL DEFAULT ''",
-                               "segment_start": "INTEGER NOT NULL DEFAULT 0", "segment_end": "INTEGER NOT NULL DEFAULT 0"},
+                               "segment_start": "INTEGER NOT NULL DEFAULT 0", "segment_end": "INTEGER NOT NULL DEFAULT 0",
+                               "server_id": "TEXT NOT NULL DEFAULT ''", "remote_id": "TEXT NOT NULL DEFAULT ''",
+                               "remote_album": "TEXT NOT NULL DEFAULT ''", "remote_cover": "TEXT NOT NULL DEFAULT ''"},
                     "playlists": {"folder": "TEXT NOT NULL DEFAULT ''", "cover": "TEXT NOT NULL DEFAULT ''"},
                 }.items():
                     available = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
@@ -360,6 +389,7 @@ class Catalog:
                 db.execute("CREATE INDEX IF NOT EXISTS by_hash ON tracks(content_hash) WHERE content_hash<>'' AND missing=0")
                 db.execute("CREATE INDEX IF NOT EXISTS by_file_key ON tracks(file_key) WHERE file_key<>''")
                 db.execute("CREATE INDEX IF NOT EXISTS by_known_hash_size ON tracks(size) WHERE content_hash<>''")
+                db.execute("CREATE INDEX IF NOT EXISTS track_server_cover ON tracks(server_id,remote_cover) WHERE server_id<>''")
                 db.execute("CREATE INDEX IF NOT EXISTS by_cue ON tracks(cue_path,number) WHERE cue_path<>''")
             try:
                 db.execute("BEGIN IMMEDIATE")
@@ -400,6 +430,79 @@ class Catalog:
             return self.station_track(*rows[0]) if rows else None
         row = self.query(f"SELECT {TRACK_COLUMNS} FROM tracks t WHERE t.id=?", (key,))
         return Track(*row[0]) if row else None
+
+    def music_servers(self):
+        return [MusicServer(*row) for row in self.query(
+            "SELECT id,name,url,username FROM music_servers ORDER BY name COLLATE NOCASE,id")]
+
+    def save_music_server(self, profile):
+        with closing(self.connect()) as db, db:
+            db.execute("""INSERT INTO music_servers(id,name,url,username) VALUES(?,?,?,?)
+                ON CONFLICT(url,username) DO UPDATE SET name=excluded.name""",
+                (profile.id, profile.name, profile.url, profile.username))
+            row = db.execute("SELECT id,name,url,username FROM music_servers WHERE url=? AND username=?",
+                             (profile.url, profile.username)).fetchone()
+            return MusicServer(*row)
+
+    def server_tracks(self, profile, items, album=None):
+        """Upsert displayed tracks without replacing their playlist or queue identities."""
+        from .navidrome import remote_number, remote_text
+
+        album = album or {}
+        now = int(time.time())
+        keys = []
+        with closing(self.connect()) as db, db:
+            for item in items:
+                remote_id = remote_text(item, "id")
+                path = f"sonora-server:{profile.id}/{quote(remote_id, safe='')}"
+                cover = remote_text(item, "coverArt", remote_text(album, "coverArt"))
+                cached = db.execute("SELECT artwork FROM server_covers WHERE server_id=? AND cover_id=?",
+                                    (profile.id, cover)).fetchone() if cover else None
+                data = (path, remote_text(item, "title") or remote_id, remote_text(item, "artist"),
+                        remote_text(item, "album", remote_text(album, "name")), remote_text(album, "artist"),
+                        remote_text(item, "genre"), str(remote_number(item, "year", 9999) or ""),
+                        remote_number(item, "discNumber", 9999), remote_number(item, "track", 9999),
+                        remote_number(item, "duration", 2_147_483) * 1000,
+                        remote_text(item, "suffix", size=10).upper(), now, profile.id, remote_id,
+                        remote_text(item, "albumId", remote_text(album, "id")), cover, cached[0] if cached else "")
+                row = db.execute("""INSERT INTO tracks
+                    (path,title,artist,album,album_artist,genre,year,disc,number,duration,codec,added,server_id,
+                    remote_id,remote_album,remote_cover,artwork,mtime,size,rate,depth,channels,bitrate)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,0,0,0,0)
+                    ON CONFLICT(path) DO UPDATE SET
+                    title=excluded.title,artist=excluded.artist,album=excluded.album,
+                    album_artist=COALESCE(NULLIF(excluded.album_artist,''),tracks.album_artist), genre=excluded.genre,
+                    year=excluded.year,disc=excluded.disc,number=excluded.number,duration=excluded.duration,
+                    codec=excluded.codec,remote_album=COALESCE(NULLIF(excluded.remote_album,''),tracks.remote_album),
+                    artwork=CASE WHEN excluded.artwork<>'' THEN excluded.artwork
+                        WHEN excluded.remote_cover<>tracks.remote_cover AND excluded.remote_cover<>'' THEN ''
+                        ELSE tracks.artwork END,
+                    remote_cover=COALESCE(NULLIF(excluded.remote_cover,''),tracks.remote_cover),missing=0
+                    RETURNING id""", data).fetchone()
+                keys.append(row[0])
+        tracks = self.track_map(keys)
+        return [tracks[key] for key in keys]
+
+    def set_server_cover(self, server_id, cover_id, artwork=""):
+        with closing(self.connect()) as db, db:
+            now = time.time_ns()
+            if artwork:
+                db.execute("""INSERT INTO server_covers VALUES(?,?,?,?)
+                    ON CONFLICT(server_id,cover_id) DO UPDATE SET artwork=excluded.artwork,used_at=excluded.used_at""",
+                    (server_id, cover_id, artwork, now))
+            else:
+                row = db.execute("""UPDATE server_covers SET used_at=? WHERE server_id=? AND cover_id=?
+                    RETURNING artwork""", (now, server_id, cover_id)).fetchone()
+                if row is None:
+                    return False
+                artwork = row[0]
+            db.execute("UPDATE tracks SET artwork=? WHERE server_id=? AND remote_cover=?",
+                       (artwork, server_id, cover_id))
+            evicted = db.execute("""DELETE FROM server_covers WHERE (server_id,cover_id) IN (
+                SELECT server_id,cover_id FROM server_covers ORDER BY used_at DESC LIMIT -1 OFFSET 128)
+                RETURNING server_id,cover_id""").fetchall()
+            db.executemany("UPDATE tracks SET artwork='' WHERE server_id=? AND remote_cover=?", evicted)
+            return True
 
     @staticmethod
     def station_track(key, url, name, favorite):
@@ -467,6 +570,7 @@ class Catalog:
 
     def tracks(self, *, view="", group=None, search="", sort="title", playlist=None, offset=0, limit=PAGE, ids=False, count=False):
         tests = ["t.missing=0"]
+        local_only = view not in ("Favorites", "Recently played", "Frequent")
         params = []
         join = ""
         order = SORT.get(sort, SORT["title"])
@@ -483,6 +587,7 @@ class Catalog:
                             tests.append(f"t.{field} {operator} ?")
                         params.append(value)
             else:
+                local_only = False
                 join = "JOIN playlist_tracks p ON p.track=t.id AND p.playlist=?"
                 tests[0] = "1"
                 params.append(playlist)
@@ -511,6 +616,8 @@ class Catalog:
             elif field in ("artist", "genre"):
                 tests.append(f"instr(' · '||t.{field}||' · ', ' · '||?||' · ') > 0")
                 params.append(value)
+        if local_only:
+            tests.append("t.server_id=''")
         terms, filters = parse_search(search)
         for field, value in filters:
             if field == "rating":
@@ -581,7 +688,7 @@ class Catalog:
         rows = self.query("""
             SELECT t.id,t.title,t.artist,t.album,t.path
             FROM track_search JOIN tracks t ON t.id=track_search.rowid
-            WHERE track_search MATCH ? AND t.missing=0 LIMIT 120
+            WHERE track_search MATCH ? AND t.missing=0 AND t.server_id='' LIMIT 120
         """, (match,))
         ranked = []
         for key, title, artist, album, path in rows:
@@ -603,7 +710,7 @@ class Catalog:
         }.get(sort, "max(added) DESC, max(id) DESC")
         return self.query(f"""
             SELECT album, COALESCE(NULLIF(album_artist,''),artist) AS credit, max(COALESCE(NULLIF(custom_artwork,''),artwork)), count(*)
-            FROM tracks WHERE missing=0 AND album<>'' AND instr(lower(album||' '||artist||' '||album_artist),lower(?))>0
+            FROM tracks WHERE missing=0 AND server_id='' AND album<>'' AND instr(lower(album||' '||artist||' '||album_artist),lower(?))>0
               AND (? IS NULL OR instr(' · '||artist||' · ', ' · '||?||' · ')>0 OR album_artist=?)
             GROUP BY album,credit ORDER BY {order} LIMIT ? OFFSET ?
         """, (search, artist, artist, artist, limit, offset))
@@ -613,12 +720,12 @@ class Catalog:
             # Strip the basename without imposing a filesystem query per indexed track.
             with closing(self.connect()) as db:
                 db.create_function("dirname", 1, os.path.dirname, deterministic=True)
-                return db.execute("""SELECT dirname(path), count(*) FROM tracks WHERE missing=0
+                return db.execute("""SELECT dirname(path), count(*) FROM tracks WHERE missing=0 AND server_id=''
                     GROUP BY 1 ORDER BY 1 COLLATE NOCASE LIMIT ? OFFSET ?""", (limit, offset)).fetchall()
         if field not in ("artist", "genre"):
             return []
         return self.query(f"""WITH RECURSIVE tokens(id, name, rest) AS (
-                SELECT id, '', {field}||' · ' FROM tracks WHERE missing=0
+                SELECT id, '', {field}||' · ' FROM tracks WHERE missing=0 AND server_id=''
                 UNION ALL
                 SELECT id, substr(rest,1,instr(rest,' · ')-1), substr(rest,instr(rest,' · ')+3)
                 FROM tokens WHERE rest<>''
@@ -729,8 +836,8 @@ class Catalog:
     def find_duplicates(self, stopped):
         # Only read files whose lengths match another indexed track.
         candidates = self.query("""SELECT id,path,size,mtime,content_hash FROM tracks
-            WHERE missing=0 AND cue_path='' AND size IN
-                (SELECT size FROM tracks WHERE missing=0 AND cue_path='' GROUP BY size HAVING count(*)>1)""")
+            WHERE missing=0 AND server_id='' AND cue_path='' AND size IN
+                (SELECT size FROM tracks WHERE missing=0 AND server_id='' AND cue_path='' GROUP BY size HAVING count(*)>1)""")
         with closing(self.connect()) as db:
             for key, name, size, mtime, digest in candidates:
                 if stopped():
@@ -770,7 +877,7 @@ class Catalog:
 
         with closing(self.connect()) as db:
             rows = db.execute("""SELECT id,COALESCE(NULLIF(cue_path,''),path),missing,source_path,number
-                FROM tracks ORDER BY id""")
+                FROM tracks WHERE server_id='' ORDER BY id""")
             return update_availability(db, rows, status, stopped)
 
     def prepare_root_relink(self, original, replacement, stopped):
@@ -938,6 +1045,7 @@ class Catalog:
     def prune_artwork(self, stopped):
         referenced = {key for (key,) in self.query("""SELECT artwork FROM tracks WHERE artwork<>''
             UNION SELECT custom_artwork FROM tracks WHERE custom_artwork<>''
+            UNION SELECT artwork FROM server_covers
             UNION SELECT cover FROM playlists WHERE cover<>''""")}
         saved = count = 0
         cutoff = time.time() - 86400

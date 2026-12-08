@@ -107,7 +107,7 @@ extern "C" __declspec(dllexport) void sonora_media_state(Session* state, int sta
         controls.IsNextEnabled(active && can_next);
         controls.PlaybackStatus(status == 2 ? MediaPlaybackStatus::Playing :
                                 status == 1 ? MediaPlaybackStatus::Paused : MediaPlaybackStatus::Closed);
-        if (active && duration > 0) {
+        if (active) {
             SystemMediaTransportControlsTimelineProperties timeline;
             timeline.StartTime({});
             timeline.MinSeekTime({});

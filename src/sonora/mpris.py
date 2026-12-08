@@ -186,7 +186,7 @@ class Mpris(QObject):
         self.position = max(0, host.position) * 1000
         status = "Playing" if host.is_playing else "Stopped" if host.engine.wanted == Gst.State.NULL else "Paused"
         key = (track, status, host.queue.repeat, host.queue.shuffled, host.volume, host.muted,
-               host.next_button.isEnabled(), host.play_button.isEnabled())
+               host.next_button.isEnabled(), host.play_button.isEnabled(), host.can_seek())
         if key == self.key:
             return
         self.key = key
@@ -196,8 +196,9 @@ class Mpris(QObject):
                              "xesam:album": GLib.Variant("s", track.album),
                              "xesam:artist": GLib.Variant("as", [track.artist] if track.artist else [])})
             if not track.live:
-                metadata.update({"mpris:length": GLib.Variant("x", track.duration * 1000),
-                                 "xesam:url": GLib.Variant("s", QUrl.fromLocalFile(track.path).toString())})
+                metadata["mpris:length"] = GLib.Variant("x", track.duration * 1000)
+            if not track.streamed:
+                metadata["xesam:url"] = GLib.Variant("s", QUrl.fromLocalFile(track.path).toString())
             if track.artwork:
                 metadata["mpris:artUrl"] = GLib.Variant("s", (host.db.artwork / track.artwork).absolute().as_uri())
         values = {
@@ -205,7 +206,7 @@ class Mpris(QObject):
             "Shuffle": host.queue.shuffled, "Metadata": metadata,
             "Volume": 0.0 if host.muted else host.volume / 100, "MinimumRate": 1.0, "MaximumRate": 1.0,
             "CanGoNext": host.next_button.isEnabled(), "CanGoPrevious": bool(track),
-            "CanPlay": host.play_button.isEnabled(), "CanPause": bool(track), "CanSeek": bool(track and track.duration),
+            "CanPlay": host.play_button.isEnabled(), "CanPause": bool(track), "CanSeek": host.can_seek(),
             "CanControl": True,
         }
         latest = {name: GLib.Variant(PLAYER_PROPERTIES[name], value) for name, value in values.items()}

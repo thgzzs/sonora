@@ -53,11 +53,17 @@ class AudioEngine:
         self.pipeline.connect("element-setup", self.setup_output)
         self.pipeline.connect("source-setup", self.setup_stream_source)
         self.live = False
+        self.remote = False
+        self.remote_ready = False
+        self.remote_seekable = False
         self.configure_dsp()
 
     def setup_stream_source(self, pipeline, source):
-        if self.live:
-            for name, value in (("timeout", 7), ("retries", 0)):
+        if self.live or self.remote:
+            settings = [("timeout", 7), ("retries", 0)]
+            if self.remote:
+                settings.append(("automatic-redirect", False))
+            for name, value in settings:
                 if source.find_property(name) is not None:
                     source.set_property(name, value)
             if sys.platform == "win32" and source.find_property("tls-database") is not None:
@@ -118,18 +124,28 @@ class AudioEngine:
         self.segment_start = self.segment_end = 0
         self.wanted = Gst.State.NULL
         self.pipeline.set_state(Gst.State.NULL)
-        self.live = False
+        self.live = self.remote = self.remote_ready = self.remote_seekable = False
         while self.bus.pop():
             pass
 
     def load_stream(self, uri):
+        return self.load_network(uri, live=True)
+
+    def load_network(self, uri, *, live=False, offset=0):
         self.stop()
-        self.live = True
+        self.live = live
+        self.remote = not live
         self.pipeline.set_property("uri", uri)
         if "rgvolume" in self.filters:
             self.filters["rgvolume"].set_property("fallback-gain", 0.0)
+        self.pending_seek = offset if offset and self.remote else None
         self.wanted = Gst.State.PLAYING
-        return self.pipeline.set_state(self.wanted) != Gst.StateChangeReturn.FAILURE
+        requested = Gst.State.PAUSED if self.pending_seek is not None else self.wanted
+        return self.pipeline.set_state(requested) != Gst.StateChangeReturn.FAILURE
+
+    def query_remote_seek(self):
+        query = Gst.Query.new_seeking(Gst.Format.TIME)
+        return self.pipeline.query(query) and query.parse_seeking()[1]
 
     def load(self, path, *, playing=True, offset=0, following=None, gain=0.0, following_gain=0.0,
              segment=(0, 0)):
@@ -225,13 +241,25 @@ class AudioEngine:
                 selected_output_failed = (self.device and self.sink and message.src
                                           and (message.src == self.sink or message.src.has_as_ancestor(self.sink))
                                           and GLib.quark_from_string(error.domain) == Gst.ResourceError.quark())
-                events.append(("output-error" if selected_output_failed else "error", error.message))
+                reason = ("The music server track could not play. Retry it or choose Next."
+                          if self.remote else error.message)
+                events.append(("output-error" if selected_output_failed else "error", reason))
             elif kind == Gst.MessageType.STREAM_START:
                 with self.lock:
                     if self.started and self.handoff:
                         events.append(("advance", self.handoff))
                         self.handoff = None
                     self.started = True
+            elif kind == Gst.MessageType.ASYNC_DONE and self.remote and not self.remote_ready:
+                self.remote_ready = True
+                self.remote_seekable = bool(self.query_remote_seek())
+                offset = self.pending_seek
+                self.pending_seek = None
+                if offset and self.remote_seekable:
+                    self.seek(offset)
+                if offset is not None:
+                    self.pipeline.set_state(self.wanted)
+                events.append(("server-ready", None))
             elif kind == Gst.MessageType.ASYNC_DONE and self.pending_seek is not None:
                 offset = self.pending_seek
                 self.pending_seek = None

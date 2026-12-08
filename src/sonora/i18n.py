@@ -5,6 +5,47 @@ from PySide6.QtCore import QCoreApplication, QTranslator
 LANGUAGES = {"en": "English", "pt-BR": "Português (Brasil)"}
 
 PORTUGUESE = {
+    "Music server": "Servidor de música",
+    "Music servers": "Servidores de música",
+    "Music servers…": "Servidores de música…",
+    "Connect music server": "Conectar servidor de música",
+    "Connect music server…": "Conectar servidor de música…",
+    "Sign in…": "Entrar…",
+    "Sign in to music server": "Entrar no servidor de música",
+    "Server name": "Nome do servidor",
+    "Server address": "Endereço do servidor",
+    "Username": "Nome de usuário",
+    "Password": "Senha",
+    "Remember in system credential store": "Salvar no gerenciador de credenciais do sistema",
+    "Enter the server password.": "Digite a senha do servidor.",
+    "Enter a name and username for this server.": "Informe um nome e um usuário para o servidor.",
+    "Could not connect. Check the server address and sign-in, then retry.":
+        "Não foi possível conectar. Confira o endereço e as credenciais e tente novamente.",
+    "The password is available for this session. The system store was unavailable.":
+        "A senha está disponível nesta sessão. O gerenciador de credenciais estava indisponível.",
+    "Search songs on this server": "Buscar músicas neste servidor",
+    "Enter a title, artist or album and press Return.": "Digite um título, artista ou álbum e pressione Enter.",
+    "No results on this music server.": "Nenhum resultado neste servidor de música.",
+    "Load cover": "Carregar capa",
+    "Catalog format": "Formato no catálogo",
+    "Music server track": "Faixa do servidor de música",
+    "Original audio requested": "Áudio original solicitado",
+    "Stream": "Transmissão",
+    "Retry server track": "Tentar reproduzir a faixa novamente",
+    "Connecting to the music server…": "Conectando ao servidor de música…",
+    "The music server track could not play. Retry it or choose Next.":
+        "Não foi possível reproduzir a faixa do servidor. Tente novamente ou escolha Próxima.",
+    "The music server connection timed out. Retry it or choose Next.":
+        "A conexão com o servidor expirou. Tente novamente ou escolha Próxima.",
+    "Sign in to this music server from Now Playing or Track details.":
+        "Entre neste servidor de música em Em reprodução ou nos detalhes da faixa.",
+    "The music server could not be reached. Check its address and connection.":
+        "O servidor de música está inacessível. Confira o endereço e a conexão.",
+    "The music server rejected the sign-in or access to this item.":
+        "O servidor de música recusou as credenciais ou o acesso a este item.",
+    "This item is no longer available on the music server.": "Este item não está mais disponível no servidor de música.",
+    "This playlist has no local file entries to export.": "Esta playlist não tem arquivos locais para exportar.",
+    "{count} server track(s) omitted.": "Faixas de servidor omitidas: {count}.",
     "Online lookup": "Consulta online",
     "Look up details…": "Consultar detalhes…",
     "Find cover…": "Buscar capa…",
@@ -213,6 +254,47 @@ def translate(language, text):
 
 
 QT_PORTUGUESE = {
+    "Music server": "Servidor de música",
+    "Music servers": "Servidores de música",
+    "Music servers…": "Servidores de música…",
+    "Connect music server": "Conectar servidor de música",
+    "Connect music server…": "Conectar servidor de música…",
+    "Sign in…": "Entrar…",
+    "Sign in to music server": "Entrar no servidor de música",
+    "Server name": "Nome do servidor",
+    "Server address": "Endereço do servidor",
+    "Username": "Nome de usuário",
+    "Password": "Senha",
+    "Remember in system credential store": "Salvar no gerenciador de credenciais do sistema",
+    "Enter the server password.": "Digite a senha do servidor.",
+    "Enter a name and username for this server.": "Informe um nome e um usuário para o servidor.",
+    "Could not connect. Check the server address and sign-in, then retry.":
+        "Não foi possível conectar. Confira o endereço e as credenciais e tente novamente.",
+    "The password is available for this session. The system store was unavailable.":
+        "A senha está disponível nesta sessão. O gerenciador de credenciais estava indisponível.",
+    "Search songs on this server": "Buscar músicas neste servidor",
+    "Enter a title, artist or album and press Return.": "Digite um título, artista ou álbum e pressione Enter.",
+    "No results on this music server.": "Nenhum resultado neste servidor de música.",
+    "Load cover": "Carregar capa",
+    "Catalog format": "Formato no catálogo",
+    "Music server track": "Faixa do servidor de música",
+    "Original audio requested": "Áudio original solicitado",
+    "Stream": "Transmissão",
+    "Retry server track": "Tentar reproduzir a faixa novamente",
+    "Connecting to the music server…": "Conectando ao servidor de música…",
+    "The music server track could not play. Retry it or choose Next.":
+        "Não foi possível reproduzir a faixa do servidor. Tente novamente ou escolha Próxima.",
+    "The music server connection timed out. Retry it or choose Next.":
+        "A conexão com o servidor expirou. Tente novamente ou escolha Próxima.",
+    "Sign in to this music server from Now Playing or Track details.":
+        "Entre neste servidor de música em Em reprodução ou nos detalhes da faixa.",
+    "The music server could not be reached. Check its address and connection.":
+        "O servidor de música está inacessível. Confira o endereço e a conexão.",
+    "The music server rejected the sign-in or access to this item.":
+        "O servidor de música recusou as credenciais ou o acesso a este item.",
+    "This item is no longer available on the music server.": "Este item não está mais disponível no servidor de música.",
+    "This playlist has no local file entries to export.": "Esta playlist não tem arquivos locais para exportar.",
+    "{count} server track(s) omitted.": "Faixas de servidor omitidas: {count}.",
     "Open": "Abrir", "&Open": "&Abrir", "Save": "Salvar", "&Save": "&Salvar", "Cancel": "Cancelar",
     "Close": "Fechar", "Apply": "Aplicar", "Reset": "Redefinir", "Yes": "Sim", "&Yes": "&Sim", "No": "Não",
     "&No": "&Não", "Help": "Ajuda", "Retry": "Tentar novamente", "Ignore": "Ignorar", "Discard": "Descartar",

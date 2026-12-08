@@ -6,7 +6,15 @@
 - **Find lyrics** on Song previews a LRCLIB candidate with its track, artist, album, and duration. Local lyrics take precedence. Accepted lyrics stay in the library and can sync in the Playing inspector.
 - **Add music → Open stream URL** plays direct HTTP or HTTPS radio. **Saved stations** reopens favorites and can add stations to the same queue as local tracks. **Find Internet radio** searches Radio Browser by name, country, language, or genre. The Playing inspector distinguishes the station from its reported song, offers a retry, and can save the reported title and artist as a bookmark.
 - The seek bar is disabled for radio. Sonora tries at most two reconnects per manual play and keeps the queue intact after a failure. A restored station remains stopped until you choose Play.
-- Sonora contacts providers only from an online action. Metadata candidate and cover response caches are bounded in memory. Saving a manual playlist with a station remains unavailable. Navidrome, server credentials and mixed-source playlists, and Audius remain later milestones.
+- Sonora contacts providers only from an online action. Metadata candidate and cover response caches are bounded in memory. Saving a manual playlist with a station remains unavailable.
+
+### Music servers and mixed playlists
+
+- **Add music → Connect music server** connects a Navidrome server through OpenSubsonic. Enter its final HTTPS address, including any configured reverse-proxy path. HTTP is accepted for a trusted local server. The browser pages through Albums, Artists and song search. Open an album to see its tracks and load its cover on demand.
+- Play server tracks through Sonora’s audio engine or add them to the same queue and manual playlists as local tracks. Ratings, favorites and playlist edits are saved in Sonora. A saved server track retains its title, artist and server label when disconnected. Sonora keeps the queue intact after a failed stream. **Retry server track** and **Sign in** are available from Now Playing and Track details.
+- Starting Sonora with a restored server track leaves it stopped. On Play, Sonora authorizes a fresh request for the original audio. The seek control becomes available when GStreamer reports seek support. The output inspector shows negotiated audio. Server transitions restart decoding and have no gapless guarantee.
+- Passwords stay in memory for the session, with optional Windows Credential Manager or Linux Secret Service storage through `secret-tool`. Backups retain server profiles and playlist references. On a new computer, sign in again. M3U, M3U8 and PLS export includes local files and displays the number of omitted server entries.
+- Audius, server-side favorites and playlist synchronization remain future work.
 
 ## Changes after 0.5.0
 
