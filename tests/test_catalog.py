@@ -190,3 +190,21 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(restored.advance(), first)
         restored.shuffle(False)
         self.assertEqual(restored.upcoming, sorted(set([2, 3, 4]) - {first}))
+
+
+class RadioPlaylistTests(unittest.TestCase):
+    def test_radio_occurrence_and_rating_survive_playlist_undo_and_reopen(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = Catalog(directory)
+            saved = db.station("https://station.example/live", "Groove Radio", saved=True)
+            second = db.station("https://station.example/other", "Second Radio")
+            db.rate(saved, 5)
+            playlist = db.write("INSERT INTO playlists(name) VALUES ('Mixed')")
+            db.playlist_add(playlist, [saved, second, saved])
+            first, middle, duplicate = db.playlist_items(playlist)
+            self.assertTrue(db.playlist_reorder(playlist, [middle[0], duplicate[0]], [first[0]]))
+            self.assertTrue(db.undo_playlist(playlist))
+            reopened = Catalog(directory)
+            self.assertEqual(reopened.tracks(playlist=playlist, ids=True), [saved, second, saved])
+            self.assertEqual(reopened.tracks(playlist=playlist, search="Groove rating:5", ids=True), [saved, saved])
+            self.assertEqual(reopened.query("PRAGMA foreign_key_check"), [])

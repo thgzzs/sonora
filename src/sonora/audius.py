@@ -83,12 +83,3 @@ class Audius:
             raise LookupError("Audius could not open this stream. Retry it or choose Next.") from None
         except OSError:
             raise LookupError("The Audius stream could not be reached. Retry it or choose Next.") from None
-
-
-def discover_audius(host):
-    from .server_browser import ServerBrowser
-
-    host.db.save_music_server(PROFILE)
-    browser = ServerBrowser(host, Audius(), "", discovery=True)
-    browser.exec()
-    browser.deleteLater()

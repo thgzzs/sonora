@@ -294,3 +294,34 @@ class RadioTransportTests(unittest.TestCase):
                     window.quit_player()
                     app.processEvents()
                     server.shutdown()
+
+
+class ProviderCooldownTests(unittest.TestCase):
+    def test_musicbrainz_retries_a_short_retry_after_once(self):
+        from urllib.error import HTTPError
+        from email.message import Message
+
+        headers = Message()
+        headers["Retry-After"] = "1"
+        problem = HTTPError("https://musicbrainz.org/ws/2/recording", 503, "Busy", headers, io.BytesIO())
+        opener = Mock(side_effect=(problem, io.BytesIO(b'{"recordings":[]}')))
+        client = OnlineClient(opener)
+        started = time.monotonic()
+        self.assertEqual(client.data("MusicBrainz", problem.url, Event()), {"recordings": []})
+        self.assertEqual(opener.call_count, 2)
+        self.assertGreaterEqual(time.monotonic() - started, 1)
+
+    def test_musicbrainz_reuses_the_server_cooldown_and_does_not_retry_early(self):
+        from urllib.error import HTTPError
+        from email.message import Message
+
+        headers = Message()
+        headers["Retry-After"] = "120"
+        url = "https://musicbrainz.org/ws/2/recording"
+        opener = Mock(side_effect=HTTPError(url, 429, "Busy", headers, io.BytesIO()))
+        client = OnlineClient(opener)
+        with self.assertRaisesRegex(LookupError, "busy"):
+            client.data("MusicBrainz", url, Event())
+        with self.assertRaisesRegex(LookupError, "asked Sonora to wait"):
+            client.data("MusicBrainz", url, Event())
+        opener.assert_called_once()

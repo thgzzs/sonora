@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication
 from sonora.app import Window
 from sonora.library import Catalog
 from sonora.playback import AudioEngine, Gst
+from sonora.explore import STATION_SAMPLE
 
 
 def until(test):
@@ -50,6 +51,7 @@ def main():
     Gst.init(None)
     with tempfile.TemporaryDirectory() as directory:
         db = Catalog(directory)
+        db.configure("preferences", {"language": "en"})
         sink = Gst.ElementFactory.make("fakesink")
         sink.set_property("sync", True)
         window = Window(db, AudioEngine(sink))
@@ -81,6 +83,13 @@ def main():
         capture(window, destination / "sonora-library.webp")
         window.navigate("Track", window.current.id)
         capture(window, destination / "sonora-track.webp")
+        window.show_inspector("Lyrics")
+        capture(window, destination / "sonora-lyrics.webp")
+        window.toggle_inspector()
+        db.station(STATION_SAMPLE, "SomaFM Groove Salad", saved=True)
+        window.navigate("Explore")
+        window.explore_page.switch("Radio")
+        capture(window, destination / "sonora-explore.webp")
         window.navigate("Playlist", playlist_key)
         capture(window, destination / "sonora-playlist.webp")
         window.navigate("Album", ("After the Rain", "Iona Grey"))

@@ -6,7 +6,7 @@ from sqlite3 import Error as DatabaseError
 from threading import Event, Thread
 from time import monotonic
 
-from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QSize, Qt, QTimer
+from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QObject, QSize, Qt, QTimer
 from PySide6.QtGui import QImageReader, QPixmap
 from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QListWidget, QProgressDialog, QPlainTextEdit
 
@@ -60,6 +60,51 @@ def fetch(host, provider, action, *, timeout=15, message=None):
     timer.stop()
     dialog.deleteLater()
     return result
+
+
+class InlineLookup(QObject):
+    """Run one cancellable request for a page and ignore results from older requests."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.pending = None
+        self.timer = QTimer(self)
+        self.timer.setInterval(50)
+        self.timer.timeout.connect(self.poll)
+        parent.destroyed.connect(self.cancel)
+
+    def start(self, action, finish, timeout=18):
+        self.cancel()
+        canceled, results = Event(), SimpleQueue()
+        self.pending = canceled, results, finish, monotonic() + timeout
+
+        def work():
+            try:
+                results.put((action(canceled), ""))
+            except (OSError, ValueError, DatabaseError) as error:
+                results.put((None, str(error)))
+
+        self.timer.start()
+        Thread(target=work, name="Sonora Explore lookup", daemon=True).start()
+
+    def cancel(self, *_):
+        if self.pending:
+            self.pending[0].set()
+            self.pending = None
+        self.timer.stop()
+
+    def poll(self):
+        if self.pending is None:
+            return
+        _, results, finish, deadline = self.pending
+        try:
+            value, error = results.get_nowait()
+        except Empty:
+            if monotonic() < deadline:
+                return
+            value, error = None, "Online lookup timed out."
+        self.cancel()
+        finish(value, error)
 
 
 def choose(host, title, entries):

@@ -21,8 +21,10 @@ from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLabel, QPushButto
 from sonora import playback
 from sonora.app import Window
 from sonora.library import OFFLINE, Catalog, scan
+from sonora.lyric_view import LyricsView
 from sonora.playback import AudioEngine, Gst
-from sonora.ui import QUEUE_DISPLAY, AlbumGrid, QueueList, THEMES, TransportSlider, WheelScroll, contrast, theme_palette
+from sonora.ui import (QUEUE_DISPLAY, AlbumGrid, QueueList, Spectrum, THEMES, TransportSlider, WheelScroll,
+                       contrast, spectrum_levels, theme_palette)
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg creates integration fixtures")
@@ -45,6 +47,45 @@ class WindowTests(unittest.TestCase):
         window.quit_player()
         self.wait_for(lambda: window.closed)
         self.qt.processEvents()
+
+    def test_lyrics_wrap_and_follow_with_a_fading_active_line(self):
+        line = "A long line fits the reading pane, even when it needs to wrap onto several lines of text."
+        view = LyricsView([(row * 1500, line) for row in range(35)], lambda: True)
+        self.addCleanup(view.close)
+        view.resize(660, 210)
+        view.show()
+        self.qt.processEvents()
+        wide_height = view.visualItemRect(view.item(0)).height()
+        view.resize(210, 210)
+        self.qt.processEvents()
+        self.assertGreater(view.visualItemRect(view.item(0)).height(), wide_height)
+        self.assertFalse(view.horizontalScrollBar().isVisible())
+        view.set_active(12)
+        self.wait_for(lambda: view.intensity(12) == 1 and view.verticalScrollBar().value() > 0)
+        view.set_active(13)
+        self.wait_for(lambda: 0 < view.intensity(13) < 1 and 0 < view.intensity(12) < 1)
+        self.wait_for(lambda: view.intensity(13) == 1)
+        view.hold_follow()
+        view.verticalScrollBar().setValue(0)
+        view.set_active(24)
+        self.wait_for(lambda: view.intensity(24) == 1)
+        self.assertEqual(view.verticalScrollBar().value(), 0)
+
+    def test_spectrum_shares_a_bounded_scale_and_eases_visible_updates(self):
+        self.assertEqual(spectrum_levels((-100, -100)), (0., 0.))
+        peaks = spectrum_levels((-100, -12, -100))
+        self.assertEqual(peaks, (.125, .75, .125))
+        for mirrored in (False, True):
+            widget = Spectrum("#c1adff", "#18182a", mirrored=mirrored)
+            self.addCleanup(widget.close)
+            widget.show()
+            self.qt.processEvents()
+            widget.update_levels((-100, -12, -100))
+            self.wait_for(lambda: 0 < widget.display_levels[1] < peaks[1])
+            self.wait_for(lambda: widget.display_levels == peaks)
+            widget.hide()
+            widget.update_levels((-100, -100))
+            self.assertEqual(widget.display_levels, (0., 0.))
 
     def test_palette_legibility(self):
         for theme in THEMES:

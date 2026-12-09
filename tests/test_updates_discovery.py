@@ -165,3 +165,51 @@ class UpdatesDiscoveryTests(unittest.TestCase):
                 browser.close()
                 window.quit_player()
                 app.processEvents()
+
+    def test_explore_keeps_radio_and_audius_in_the_main_window(self):
+        from time import monotonic, sleep
+        from PySide6.QtWidgets import QApplication
+        from sonora.app import Window
+        from sonora.playback import AudioEngine, Gst
+
+        app = QApplication.instance() or QApplication([])
+        Gst.init(None)
+        with tempfile.TemporaryDirectory() as directory:
+            db = Catalog(directory)
+            station = db.station("https://radio.example/live", "My station", saved=True)
+            window = Window(db, AudioEngine(Gst.ElementFactory.make("fakesink")))
+            try:
+                window.resize(490, 650)
+                window.show()
+                window.navigate("Explore")
+                explore = window.explore_page
+                self.assertTrue(explore.isVisible())
+                audio = explore.pages["Audius"]
+                audio.client.client.open_url = response(json.dumps({"data": [
+                    {"id": "example", "title": "First result", "user": {"name": "Artist"}}
+                ]}).encode())
+                audio.query.setText("first")
+                audio.search_button.click()
+                deadline = monotonic() + 3
+                while audio.loading and monotonic() < deadline:
+                    app.processEvents()
+                    sleep(.015)
+                self.assertFalse(audio.loading)
+                self.assertEqual(audio.tracks[0].title, "First result")
+                self.assertIs(audio.window(), window)
+                explore.tabs["Radio"].click()
+                radio = explore.pages["Radio"]
+                self.assertEqual([track.id for track in radio.tracks], [station])
+                db.rate(station, 4)
+                playlist = db.write("INSERT INTO playlists(name) VALUES ('Mixed')")
+                db.playlist_add(playlist, [audio.tracks[0].id, station, station])
+                self.assertEqual(db.tracks(playlist=playlist, search="rating:4", ids=True), [station, station])
+                window.navigate("Playlist", playlist)
+                self.assertEqual(window.active_table.model().rowCount(), 3)
+                window.navigate("Explore")
+                self.assertIs(window.explore_page, explore)
+                self.assertEqual(explore.deck.currentWidget(), radio)
+                self.assertEqual(radio.tracks[0].rating, 4)
+            finally:
+                window.quit_player()
+                app.processEvents()

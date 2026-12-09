@@ -57,6 +57,9 @@ class AudioEngine:
         self.remote = False
         self.remote_ready = False
         self.remote_seekable = False
+        self.trust_bundle = None
+        self.tls_database = None
+        self.tls_path = None
         self.configure_dsp()
 
     def setup_stream_source(self, pipeline, source):
@@ -70,12 +73,31 @@ class AudioEngine:
                 if source.find_property(name) is not None:
                     source.set_property(name, value)
             if source.find_property("tls-database") is not None:
-                certificates = os.environ.get("SSL_CERT_FILE")
-                if certificates and Path(certificates).is_file():
-                    try:
-                        source.set_property("tls-database", Gio.TlsFileDatabase.new(certificates))
-                    except GLib.Error:
-                        pass
+                self.apply_stream_trust(source)
+
+    def apply_stream_trust(self, source):
+        configured = os.environ.get("SSL_CERT_FILE", "")
+        if self.tls_path != configured:
+            self.tls_database = None
+            self.tls_path = configured
+            if self.trust_bundle:
+                self.trust_bundle.cleanup()
+                self.trust_bundle = None
+            anchors = configured if configured and Path(configured).is_file() else None
+            if sys.platform == "win32":
+                from .stream_trust import windows_bundle
+
+                try:
+                    anchors, self.trust_bundle = windows_bundle(anchors)
+                except (AttributeError, OSError):
+                    pass
+            if anchors:
+                try:
+                    self.tls_database = Gio.TlsFileDatabase.new(str(anchors))
+                except GLib.Error:
+                    pass
+        if self.tls_database is not None:
+            source.set_property("tls-database", self.tls_database)
 
     def setup_output(self, _pipeline, element):
         parent = element.get_parent()
@@ -113,6 +135,11 @@ class AudioEngine:
 
     def close(self):
         self.stop()
+        self.tls_database = None
+        if self.trust_bundle:
+            self.trust_bundle.cleanup()
+            self.trust_bundle = None
+        self.tls_path = None
         if self.monitor:
             self.monitor.stop()
 

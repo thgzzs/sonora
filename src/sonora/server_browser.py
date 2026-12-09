@@ -5,15 +5,15 @@ from uuid import uuid4
 
 from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QSize, Qt, QTimer
 from PySide6.QtGui import QImageReader
-from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QGridLayout, QLineEdit,
+from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QLineEdit,
                                QListWidget, QListWidgetItem, QWidget)
 
 from .library import MusicServer
-from .lookup import choose, fetch
+from .lookup import InlineLookup, fetch
 from .navidrome import SERVER_PAGE, Subsonic, remote_text, server_url
 from .online import LookupError
 from .server_credentials import password_for
-from .ui import TrackModel, WheelScroll, button, chosen, label, stack, table
+from .ui import ActionGrid, TrackModel, WheelScroll, button, chosen, label, stack, table
 
 
 def sign_in(host, profile=None):
@@ -91,40 +91,32 @@ def sign_in(host, profile=None):
     return Subsonic(profile, password)
 
 
-def browse_servers(host, *, connect=False, server_id="", album_id=""):
-    profiles = host.db.music_servers()
-    if connect or not profiles:
-        client = sign_in(host)
-    else:
-        profile = next((profile for profile in profiles if profile.id == server_id), None)
-        if profile is None:
-            names = [f"{item.name} · {item.username} · {item.url}" for item in profiles]
-            index = choose(host, "Music servers", names)
-            if index is None:
-                return
-            profile = profiles[index]
-        password = host.server_passwords.get(profile)
-        if password is None:
-            password = fetch(host, "Music server", lambda _stop: password_for(profile))
-        client = Subsonic(profile, password) if password else sign_in(host, profile)
-        if client:
-            host.server_passwords[client.profile] = client.password
-    if client:
-        browser = ServerBrowser(host, client, album_id)
-        browser.exec()
-        browser.deleteLater()
+def server_session(host, profile):
+    password = host.server_passwords.get(profile)
+    if password is None:
+        password = fetch(host, "Music server", lambda _stop: password_for(profile))
+    if password:
+        host.server_passwords[profile] = password
+        return Subsonic(profile, password)
+    return sign_in(host, profile)
 
 
 class ServerBrowser(QDialog):
-    def __init__(self, host, client, album_id, *, discovery=False):
-        super().__init__(host)
+    def __init__(self, host, client, album_id, *, discovery=False, embedded=False):
+        super().__init__(host, Qt.WindowType.Widget if embedded else Qt.WindowType.Dialog)
         self.host, self.client = host, client
         self.discovery = discovery
+        self.embedded = embedded
+        if embedded:
+            self.setObjectName("embeddedServerBrowser")
+            self.setStyleSheet("QDialog#embeddedServerBrowser { background: transparent; }")
+        self.inline = InlineLookup(self) if embedded else None
+        self.listing = self.model = None
         self.setWindowTitle(host.text("Discover on Audius" if discovery else "Music servers"))
         self.resize(750, 540)
         bounds = host.screen().availableGeometry()
         self.resize(min(self.width(), bounds.width() - 24), min(self.height(), bounds.height() - 64))
-        layout = stack(self, margins=16, spacing=8)
+        layout = stack(self, margins=0 if embedded else 16, spacing=8)
         source = label(client.profile.name, "section")
         source.setTextFormat(Qt.TextFormat.PlainText)
         source.setToolTip(client.profile.url)
@@ -133,7 +125,7 @@ class ServerBrowser(QDialog):
         row = stack(tabs, horizontal=True, spacing=5)
         self.tabs = {}
         for name in (() if discovery else ("Albums", "Artists", "Search")):
-            control = button(host.text(name), lambda page=name: self.change_page(page), style="nav")
+            control = button(host.text(name), lambda _checked=False, page=name: self.change_page(page), style="nav")
             row.addWidget(control)
             self.tabs[name] = control
         row.addStretch()
@@ -169,13 +161,20 @@ class ServerBrowser(QDialog):
         self.forward = button(host.text("Next page"), lambda: self.step(1), style="flat")
         for control in (self.back, self.previous, self.forward):
             row.addWidget(control)
+        if discovery:
+            self.back.hide()
         row.addStretch()
         retry = button(host.text("Retry"), self.refresh, style="flat")
         close = button(host.text("Close"), self.accept, style="flat")
         for control in (self.back, self.previous, self.forward, retry, close, *self.tabs.values()):
             control.setAutoDefault(False)
         row.addWidget(retry)
-        row.addWidget(close)
+        if embedded:
+            self.cancel_search = button(host.text("Cancel"), self.cancel_request, style="flat")
+            self.cancel_search.hide()
+            row.addWidget(self.cancel_search)
+        else:
+            row.addWidget(close)
         layout.addWidget(footer)
         self.history = []
         self.loading = False
@@ -190,6 +189,8 @@ class ServerBrowser(QDialog):
         self.status.setText(self.text(message))
 
     def submit_search(self):
+        if self.inline and self.loading:
+            self.cancel_request()
         phrase = self.query.text().strip()
         if phrase:
             self.change_page("Search", search=phrase)
@@ -200,7 +201,9 @@ class ServerBrowser(QDialog):
 
     def change_page(self, page, item=None, search=""):
         if self.loading:
-            return
+            if not self.inline:
+                return
+            self.cancel_request()
         if page == "Search" and not search and self.page[0] == "Search":
             self.query.setFocus()
             return
@@ -226,47 +229,66 @@ class ServerBrowser(QDialog):
             self.client = client
             self.refresh()
 
+    def cancel_request(self):
+        if self.inline:
+            self.inline.cancel()
+            self.cancel_search.hide()
+        self.loading = False
+        self.notify("")
+
     def refresh(self):
         if self.loading:
             return
-        self.loading = True
         self.notify("")
         self.host.empty(self.results)
+        self.listing = self.model = None
         page, item, search, offset = self.page
         for name, tab in self.tabs.items():
             chosen(tab, page == name)
         self.search_row.setVisible(page == "Search")
-        self.heading.setText(remote_text(item, "name") or self.text(page))
+        self.heading.setText(search if self.discovery and search else remote_text(item, "name") or self.text(page))
         self.back.setEnabled(bool(self.history))
         self.previous.setEnabled(offset > 0)
         self.forward.setEnabled(False)
-        try:
-            if page == "Search" and not search:
-                self.query.setFocus()
-                self.notify("Enter a track title or artist. Try “chill” on Audius." if self.discovery
-                            else "Enter a title, artist or album to search.")
-                return
-            items = fetch(self, "Audius" if self.discovery else "Music server", lambda stop: self.client.browse(
-                stop, page, offset, key=remote_text(item, "id"), query=search))
-            if items is None:
-                return
-            self.forward.setEnabled(len(items) > SERVER_PAGE)
+        if page == "Search" and not search:
+            self.query.setFocus()
+            self.notify("Enter a track title or artist. Try “chill” on Audius." if self.discovery
+                        else "Enter a title, artist or album to search.")
+            return
+        self.loading = True
+        provider = "Audius" if self.discovery else "Music server"
+
+        def request(stop):
+            return self.client.browse(stop, page, offset, key=remote_text(item, "id"), query=search)
+
+        if self.inline:
+            self.cancel_search.show()
+            self.notify(self.text("Looking up on {provider}…").format(provider=self.text(provider)))
+            self.inline.start(request, self.show_results)
+        else:
+            self.show_results(fetch(self, provider, request))
+
+    def show_results(self, items, error=""):
+        self.loading = False
+        if self.inline:
+            self.cancel_search.hide()
+            self.notify(error)
+        if items is None:
+            return
+        page, item, _, _ = self.page
+        self.forward.setEnabled(len(items) > SERVER_PAGE)
+        hidden_matches = any(item is None for item in items[:SERVER_PAGE])
+        items = [item for item in items[:SERVER_PAGE] if item is not None]
+        if not items:
             if self.discovery:
-                self.heading.setText(search)
-            hidden_matches = any(item is None for item in items[:SERVER_PAGE])
-            items = [item for item in items[:SERVER_PAGE] if item is not None]
-            if not items:
-                if self.discovery:
-                    self.notify("These Audius matches are unavailable for public playback." if hidden_matches
-                                else "No tracks matched on Audius. Try a different title or artist.")
-                else:
-                    self.notify("No results on this music server.")
-            elif page in ("Album", "Search"):
-                self.show_tracks(items, item)
+                self.notify("These Audius matches are unavailable for public playback." if hidden_matches
+                            else "No tracks matched on Audius. Try a different title or artist.")
             else:
-                self.show_groups(items, "Artist" if page == "Artists" else "Album")
-        finally:
-            self.loading = False
+                self.notify("No results on this music server.")
+        elif page in ("Album", "Search"):
+            self.show_tracks(items, item)
+        else:
+            self.show_groups(items, "Artist" if page == "Artists" else "Album")
 
     def show_groups(self, results, category):
         listing = QListWidget()
@@ -285,11 +307,13 @@ class ServerBrowser(QDialog):
 
     def show_tracks(self, items, album):
         profile = self.client.profile
-        tracks = self.host.db.server_tracks(profile, items, album)
-        model = TrackModel(lambda offset, limit, count=False: len(tracks) if count else tracks[offset:offset + limit],
+        tracks = self.tracks = self.host.db.server_tracks(profile, items, album)
+        model = TrackModel(lambda offset, limit, count=False: len(self.tracks) if count else self.tracks[offset:offset + limit],
                            self.host.art, self.host.colors(), active=self.host.queue.current, translate=self.text,
                            album_view=self.page[0] == "Album")
-        listing = table(model, self.host.settings.get("density") == "Compact")
+        listing = self.listing = table(model, self.host.settings.get("density") == "Compact")
+        self.model = model
+        self.track_keys = [track.id for track in tracks]
         model.setParent(listing)
         listing.activated.connect(lambda index: self.host.play_track(tracks[index.row()].id))
         listing.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -303,24 +327,36 @@ class ServerBrowser(QDialog):
                 action(keys)
                 model.set_active(self.host.queue.current)
 
-        toolbar = QGridLayout()
         actions = [
             ("Play", lambda: selection(lambda keys: self.host.play_track(keys[0]))),
             ("Play next", lambda: selection(lambda keys: self.host.enqueue(keys, True))),
             ("Add to queue", lambda: selection(self.host.enqueue)),
             ("Track details", lambda: selection(self.open_details)),
+            ("Favorite", lambda: selection(lambda keys: self.host.toggle_favorite(keys[0]))),
+            ("More actions", lambda: self.open_actions(listing, model)),
         ]
         if self.page[0] == "Album" and tracks[0].remote_cover:
             actions.append(("Load cover", lambda: self.fetch_cover(tracks[0].remote_cover, items, album)))
-        for index, (title, action) in enumerate(actions):
-            control = button(self.text(title), action, style="flat")
+        controls = [button(self.text(title), action, style="flat") for title, action in actions]
+        for control in controls:
             control.setAutoDefault(False)
-            toolbar.addWidget(control, index // 3, index % 3)
-        self.results.addLayout(toolbar)
+        self.results.addWidget(ActionGrid(controls))
         listing.selectRow(0)
 
+    def open_actions(self, listing, model):
+        if listing.currentIndex().isValid():
+            self.host.track_menu(listing, model, listing.visualRect(listing.currentIndex()).center())
+
+    def refresh_local(self):
+        if self.model:
+            lookup = self.host.db.track_map(self.track_keys)
+            self.tracks = [lookup[key] for key in self.track_keys]
+            self.model.pages.clear()
+            self.listing.viewport().update()
+
     def open_details(self, keys):
-        self.accept()
+        if not self.embedded:
+            self.accept()
         self.host.navigate("Track", keys[0])
 
     def fetch_cover(self, cover_id, items, album):
