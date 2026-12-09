@@ -5,11 +5,11 @@ import json
 import re
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QKeySequence
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox, QColorDialog, QFileDialog, QFormLayout, QLineEdit, QListWidget,
-    QListWidgetItem, QScrollArea, QSlider, QSystemTrayIcon, QTabWidget, QWidget,
+    QListWidgetItem, QMessageBox, QPlainTextEdit, QScrollArea, QSlider, QSystemTrayIcon, QTabWidget, QWidget,
 )
 
 from .i18n import LANGUAGES
@@ -52,6 +52,7 @@ class SettingsPage(QWidget):
         self.build_audio()
         self.build_desktop()
         self.build_shortcuts()
+        self.build_about()
         self.tabs.currentChanged.connect(self.tab_changed)
 
         self.error = label("", "muted")
@@ -169,6 +170,8 @@ class SettingsPage(QWidget):
         fields.addStretch()
         colors.addWidget(editor)
         self.row(form, "Accent", picker)
+        self.queue_covers = self.check("Show album covers in the queue", self.original.get("queue_covers", True))
+        self.row(form, "Queue", self.queue_covers)
         for signal in (self.theme.currentIndexChanged, self.density.currentIndexChanged, self.scale.valueChanged):
             signal.connect(self.preview)
 
@@ -313,6 +316,112 @@ class SettingsPage(QWidget):
             self.keys[command] = QLineEdit(self.original.get("shortcuts", {}).get(command, default))
             self.row(form, command, self.keys[command])
 
+    def build_about(self):
+        from . import updates
+
+        self.updates = updates
+        content = self.tab("About")
+        self.about_tab = self.tabs.count() - 1
+        current = updates.installed_version()
+        content.addWidget(label(f"Sonora {current}", "heading"))
+        description = label(self.t("An offline-first desktop music player for local files, radio, and music servers."), "muted")
+        description.setWordWrap(True)
+        content.addWidget(description)
+        credits = label(self.t("Sonora by thgzzs and contributors. GPL-3.0-or-later. Built with Qt, GStreamer, "
+                               "Mutagen, and SQLite. Geist and Geist Mono by Vercel."), "muted")
+        credits.setWordWrap(True)
+        content.addWidget(credits)
+        self.auto_update = self.check("Automatically check for updates", self.original.get("auto_update", False))
+        content.addWidget(self.auto_update)
+        self.update_status = label("", "muted")
+        self.update_status.setWordWrap(True)
+        content.addWidget(self.update_status)
+        controls = QWidget()
+        actions = stack(controls, horizontal=True, spacing=5)
+        actions.addWidget(button(self.t("Check for updates"), self.check_releases, style="primary"))
+        self.install = button(self.t("Download and install"), self.install_release)
+        self.install.hide()
+        actions.addWidget(self.install)
+        actions.addStretch()
+        content.addWidget(controls)
+        content.addWidget(label(self.t("Version history"), "section"))
+        self.release_choice = ChoiceBox()
+        self.release_choice.setAccessibleName(self.t("Version history"))
+        self.release_choice.currentIndexChanged.connect(self.show_release)
+        content.addWidget(self.release_choice)
+        self.release_notes = QPlainTextEdit()
+        self.release_notes.setReadOnly(True)
+        self.release_notes.setMinimumHeight(125)
+        self.release_notes.setAccessibleName(self.t("Release notes"))
+        content.addWidget(self.release_notes)
+        content.addWidget(button(self.t("View release on GitHub"), self.open_release, style="flat"))
+        content.addWidget(button(self.t("Source and credits"), lambda: QDesktopServices.openUrl(QUrl(updates.REPOSITORY)),
+                                 style="flat"))
+        self.show_releases(self.host.release_history or updates.OFFLINE_NOTES, checked=bool(self.host.release_history))
+
+    def show_release(self, _index):
+        release = self.release_choice.currentData()
+        if release:
+            self.release_notes.setPlainText(release.notes)
+
+    def open_release(self):
+        if release := self.release_choice.currentData():
+            QDesktopServices.openUrl(QUrl(release.url))
+
+    def show_releases(self, releases, *, checked=True):
+        self.release_choice.clear()
+        for release in releases:
+            self.release_choice.addItem(f"Sonora {release.version}", release)
+        self.show_release(self.release_choice.currentIndex())
+        self.next_release = releases[0]
+        available = self.updates.version_key(self.next_release.version) > self.updates.version_key(self.updates.installed_version())
+        self.install.setVisible(bool(checked and available and self.next_release.asset and self.updates.portable_root()))
+        if checked and available:
+            self.update_status.setText(self.t("Sonora {version} is available.").format(version=self.next_release.version))
+        elif checked:
+            self.update_status.setText(self.t("You’re on the latest stable version."))
+        else:
+            self.update_status.setText("")
+
+    def text(self, message):
+        return self.t(message)
+
+    def notify(self, message):
+        self.update_status.setText(self.t(message))
+
+    def check_releases(self):
+        from .lookup import fetch
+
+        if releases := fetch(self, "GitHub", self.updates.published_releases, message="Checking for Sonora updates…"):
+            self.host.release_history = releases
+            self.show_releases(releases)
+
+    def install_release(self):
+        from shutil import rmtree
+
+        from .lookup import fetch
+
+        root = self.updates.portable_root()
+        if root is None:
+            return
+        if self.host.db.directory.resolve().is_relative_to(root / "runtime"):
+            self.notify("Move your data directory outside the bundled runtime before updating.")
+            return
+        question = self.t("Close Sonora and install version {version}? Sonora will reopen after the update.").format(
+            version=self.next_release.version)
+        if QMessageBox.question(self, "Sonora", question) != QMessageBox.StandardButton.Yes:
+            return
+        stage = fetch(self, "GitHub", lambda stop: self.updates.stage_update(self.next_release, root, stop),
+                      timeout=360, message="Downloading and verifying the Sonora update…")
+        if stage:
+            try:
+                self.updates.install_on_exit(root, stage, self.host.db.directory)
+            except (OSError, ValueError) as error:
+                rmtree(stage, ignore_errors=True)
+                self.notify(self.t("The Windows updater could not start.") + " " + str(error))
+                return
+            self.host.quit_player()
+
     def tab_changed(self, index):
         if index < 0:
             return
@@ -356,6 +465,7 @@ class SettingsPage(QWidget):
                        always_on_top=self.always_on_top.isChecked(), tray=self.tray.isChecked(),
                        close_to_tray=self.close_to_tray.isChecked(), reduce_motion=self.reduce_motion.isChecked(),
                        waveform=self.waveform.isChecked(), transport_spectrum=self.dock_analyzer.isChecked(),
-                       buffer_ms=self.buffer.value(), shortcuts=overrides)
+                       buffer_ms=self.buffer.value(), shortcuts=overrides, queue_covers=self.queue_covers.isChecked(),
+                       auto_update=self.auto_update.isChecked())
         if error := self.host.apply_preferences(updates, dsp, self.device.currentData()):
             self.show_error(error)

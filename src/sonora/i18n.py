@@ -5,6 +5,35 @@ from PySide6.QtCore import QCoreApplication, QTranslator
 LANGUAGES = {"en": "English", "pt-BR": "Português (Brasil)"}
 
 PORTUGUESE = {
+    "About": "Sobre",
+    "Quit Sonora": "Sair do Sonora",
+    "Sonora is still in the tray. Choose Quit Sonora to close it.":
+        "O Sonora continua na área de notificação. Escolha Sair do Sonora para encerrar.",
+    "Show album covers in the queue": "Mostrar capas dos álbuns na fila",
+    "An offline-first desktop music player for local files, radio, and music servers.":
+        "Um player de música para computador com foco no uso offline, rádio e servidores de música.",
+    "Automatically check for updates": "Procurar atualizações automaticamente",
+    "Check for updates": "Procurar atualizações",
+    "Download and install": "Baixar e instalar",
+    "Version history": "Histórico de versões",
+    "Release notes": "Notas da versão",
+    "View release on GitHub": "Ver versão no GitHub",
+    "Source and credits": "Código-fonte e créditos",
+    "Sonora {version} is available.": "O Sonora {version} está disponível.",
+    "You’re on the latest stable version.": "Você está na versão estável mais recente.",
+    "Checking for Sonora updates…": "Procurando atualizações do Sonora…",
+    "Sonora {version} is available in Settings → About.": "O Sonora {version} está disponível em Configurações → Sobre.",
+    "Downloading and verifying the Sonora update…": "Baixando e verificando a atualização do Sonora…",
+    "Close Sonora and install version {version}? Sonora will reopen after the update.":
+        "Fechar o Sonora e instalar a versão {version}? O Sonora reabrirá após a atualização.",
+    "Discover on Audius": "Descobrir no Audius",
+    "Discover on Audius…": "Descobrir no Audius…",
+    "Search Audius": "Buscar no Audius",
+    "Connecting to Audius…": "Conectando ao Audius…",
+    "Audius stream": "Transmissão do Audius",
+    "No playable Audius tracks on this page.": "Nenhuma faixa do Audius pode ser reproduzida nesta página.",
+    "This Audius track could not play. Try again or choose Next.":
+        "Não foi possível reproduzir esta faixa do Audius. Tente novamente ou escolha Próxima.",
     "Music server": "Servidor de música",
     "Music servers": "Servidores de música",
     "Music servers…": "Servidores de música…",
@@ -254,6 +283,35 @@ def translate(language, text):
 
 
 QT_PORTUGUESE = {
+    "About": "Sobre",
+    "Quit Sonora": "Sair do Sonora",
+    "Sonora is still in the tray. Choose Quit Sonora to close it.":
+        "O Sonora continua na área de notificação. Escolha Sair do Sonora para encerrar.",
+    "Show album covers in the queue": "Mostrar capas dos álbuns na fila",
+    "An offline-first desktop music player for local files, radio, and music servers.":
+        "Um player de música para computador com foco no uso offline, rádio e servidores de música.",
+    "Automatically check for updates": "Procurar atualizações automaticamente",
+    "Check for updates": "Procurar atualizações",
+    "Download and install": "Baixar e instalar",
+    "Version history": "Histórico de versões",
+    "Release notes": "Notas da versão",
+    "View release on GitHub": "Ver versão no GitHub",
+    "Source and credits": "Código-fonte e créditos",
+    "Sonora {version} is available.": "O Sonora {version} está disponível.",
+    "You’re on the latest stable version.": "Você está na versão estável mais recente.",
+    "Checking for Sonora updates…": "Procurando atualizações do Sonora…",
+    "Sonora {version} is available in Settings → About.": "O Sonora {version} está disponível em Configurações → Sobre.",
+    "Downloading and verifying the Sonora update…": "Baixando e verificando a atualização do Sonora…",
+    "Close Sonora and install version {version}? Sonora will reopen after the update.":
+        "Fechar o Sonora e instalar a versão {version}? O Sonora reabrirá após a atualização.",
+    "Discover on Audius": "Descobrir no Audius",
+    "Discover on Audius…": "Descobrir no Audius…",
+    "Search Audius": "Buscar no Audius",
+    "Connecting to Audius…": "Conectando ao Audius…",
+    "Audius stream": "Transmissão do Audius",
+    "No playable Audius tracks on this page.": "Nenhuma faixa do Audius pode ser reproduzida nesta página.",
+    "This Audius track could not play. Try again or choose Next.":
+        "Não foi possível reproduzir esta faixa do Audius. Tente novamente ou escolha Próxima.",
     "Music server": "Servidor de música",
     "Music servers": "Servidores de música",
     "Music servers…": "Servidores de música…",

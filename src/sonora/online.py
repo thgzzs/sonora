@@ -12,9 +12,10 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID
 
 APP_AGENT = "Sonora/0.5 (https://github.com/thgzzs/sonora)"
-RADIO_BROWSER = "https://de1.api.radio-browser.info"
-INTERVAL = {"MusicBrainz": 1.1, "Cover Art Archive": 1.1, "LRCLIB": 1.1, "Radio Browser": 1.1}
-HOSTS = {"musicbrainz.org", "coverartarchive.org", "lrclib.net", "archive.org", "de1.api.radio-browser.info"}
+RADIO_BROWSER = "https://all.api.radio-browser.info"
+RADIO_FALLBACK = "https://de1.api.radio-browser.info"
+INTERVAL = {"MusicBrainz": 1.1, "Cover Art Archive": 1.1, "LRCLIB": 1.1, "Radio Browser": 1.1, "Audius": 1.0}
+HOSTS = {"musicbrainz.org", "coverartarchive.org", "lrclib.net", "archive.org", "de1.api.radio-browser.info", "all.api.radio-browser.info", "api.audius.co"}
 
 
 class LookupError(ValueError):
@@ -67,7 +68,8 @@ class OnlineClient:
             accept = "image/*" if provider == "Cover Art Archive" else "application/json"
             request = Request(url, headers={"User-Agent": APP_AGENT, "Accept": accept})
             try:
-                with self.open_url(request, timeout=max(.1, min(4, deadline - monotonic()))) as response:
+                request_timeout = 7 if provider in ("Audius", "Radio Browser") else 4
+                with self.open_url(request, timeout=max(.1, min(request_timeout, deadline - monotonic()))) as response:
                     chunks = bytearray()
                     while not canceled.is_set() and monotonic() < deadline:
                         chunk = response.read1(min(32768, limit + 1 - len(chunks)))
@@ -133,11 +135,19 @@ class OnlineClient:
         url = "https://lrclib.net/api/search?" + urlencode(params)
         return lyric_choices(self.data("LRCLIB", url, canceled, cache=False), track)
 
+    def radio_data(self, path, canceled, *, cache=True):
+        try:
+            return self.data("Radio Browser", RADIO_BROWSER + path, canceled, cache=cache)
+        except LookupError:
+            if canceled.is_set() or self.not_before.get("Radio Browser", 0) - monotonic() > 1.1:
+                raise
+        return self.data("Radio Browser", RADIO_FALLBACK + path, canceled, cache=cache)
+
     def stations(self, criteria, canceled):
         params = {key: text_field(value, 100) for key, value in criteria.items()
                   if key in ("name", "country", "language", "tag") and value.strip()}
         params.update(hidebroken="true", limit=25, order="clickcount", reverse="true")
-        data = self.data("Radio Browser", RADIO_BROWSER + "/json/stations/search?" + urlencode(params), canceled)
+        data = self.radio_data("/json/stations/search?" + urlencode(params), canceled)
         matches = []
         for row in data[:25] if isinstance(data, list) else []:
             if not isinstance(row, dict):
@@ -150,7 +160,9 @@ class OnlineClient:
             if name:
                 caption = " · ".join(filter(None, (name, text_field(row.get("country")), text_field(row.get("language")),
                                                     text_field(row.get("codec")))))
-                matches.append((key, name, caption))
+                direct = row.get("url_resolved") or row.get("url")
+                direct = direct if isinstance(direct, str) and len(direct) <= 2048 else ""
+                matches.append((key, name, caption, direct))
         return matches
 
     def station_stream(self, key, canceled):
@@ -158,7 +170,7 @@ class OnlineClient:
             key = str(UUID(key))
         except (ValueError, TypeError, AttributeError):
             raise LookupError("The station has no valid directory reference.") from None
-        reply = self.data("Radio Browser", RADIO_BROWSER + "/json/url/" + key, canceled, cache=False)
+        reply = self.radio_data("/json/url/" + key, canceled, cache=False)
         if not isinstance(reply, dict) or not reply.get("url") or reply.get("ok") is False:
             raise LookupError("Radio Browser could not resolve this station.")
         return reply["url"]

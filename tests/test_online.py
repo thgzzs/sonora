@@ -19,7 +19,7 @@ from unittest.mock import Mock
 from sonora.library import Catalog
 from sonora.online import LookupError, OnlineClient
 from sonora.playback import AudioEngine, Gst, PlayQueue
-from sonora.radio import station_url
+from sonora.radio import station_url, stream_candidates
 
 RELEASE = "c93e17e6-8e4d-47c1-9b94-0eaaa87e4631"
 
@@ -117,9 +117,10 @@ class OnlineTests(unittest.TestCase):
         opener = Mock(side_effect=(io.BytesIO(json.dumps([station]).encode()),
                                    io.BytesIO(b'{"ok": true, "url": "https://station.example/live"}')))
         client = OnlineClient(opener)
-        [(key, name, caption)] = client.stations({"country": "Brazil", "tag": "Jazz"}, Event())
+        [(key, name, caption, direct)] = client.stations({"country": "Brazil", "tag": "Jazz"}, Event())
         self.assertEqual((key, name), (RELEASE, "Example Station"))
         self.assertIn("Brazil", caption)
+        self.assertEqual(direct, "")
         filters = parse_qs(urlsplit(opener.call_args.args[0].full_url).query)
         self.assertEqual(filters["country"], ["Brazil"])
         self.assertEqual(filters["tag"], ["Jazz"])
@@ -127,6 +128,23 @@ class OnlineTests(unittest.TestCase):
         self.assertEqual(opener.call_count, 1)
         client.not_before.clear()  # Keep this fixture independent of wall-clock throttling.
         self.assertEqual(client.station_stream(key, Event()), "https://station.example/live")
+
+
+    def test_station_playlists_resolve_relative_streams_and_preserve_hls(self):
+        def resolve(url, payload):
+            response = unittest.mock.MagicMock()
+            response.__enter__.return_value = response
+            response.read.return_value = payload
+            response.geturl.return_value = url
+            return stream_candidates(url, Mock(return_value=response))
+
+        self.assertEqual(resolve("https://radio.example/live/relay.pls",
+                                 b"[playlist]\nFile1=../first.aac\nFile2=https://other.example/live\n"),
+                         ["https://radio.example/first.aac", "https://other.example/live"])
+        hls = "https://radio.example/live/index.m3u8"
+        self.assertEqual(resolve(hls, b"#EXTM3U\n#EXT-X-TARGETDURATION:6\nchunk.ts"), [hls])
+        with self.assertRaisesRegex(ValueError, "no playable"):
+            resolve("https://radio.example/list.m3u", b"#EXTM3U\nfile:///private.wav")
 
 
 @unittest.skipUnless(os.environ.get("SONORA_TEST_HTTP") == "1", "requires a runner with localhost sockets")

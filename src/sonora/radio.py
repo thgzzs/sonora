@@ -1,5 +1,7 @@
 """Saved Internet radio stations and song bookmarks."""
-from urllib.parse import urlsplit, urlunsplit
+import re
+from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.request import Request, urlopen
 
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem
 from PySide6.QtCore import Qt
@@ -20,6 +22,40 @@ def station_url(value):
             or port == 0):
         raise ValueError("Enter an HTTP or HTTPS stream URL without credentials.")
     return urlunsplit(parsed._replace(fragment=""))
+
+
+PLAYLIST_SUFFIXES = (".pls", ".m3u", ".m3u8")
+
+
+def stream_candidates(url, open_url=None):
+    """Unwrap station playlists and leave adaptive HLS playlists to GStreamer."""
+    if not urlsplit(url).path.casefold().endswith(PLAYLIST_SUFFIXES):
+        return [url]
+    with (open_url or urlopen)(Request(url, headers={"User-Agent": "Sonora music player"}), timeout=5) as reply:
+        data = reply.read(65537)
+        resolved = station_url(reply.geturl())
+    if len(data) > 65536:
+        raise ValueError("The station playlist is too large.")
+    text = data.decode("utf-8-sig", errors="replace")
+    if any(line.startswith("#EXT-X-") for line in text.splitlines()):
+        return [resolved]
+    if text.lstrip().casefold().startswith("[playlist]"):
+        files = re.findall(r"(?im)^File\d+\s*=\s*(.+)$", text)
+    else:
+        files = [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    candidates = []
+    for item in files:
+        try:
+            candidate = station_url(urljoin(resolved, item.strip()))
+        except ValueError:
+            continue
+        if candidate not in candidates and candidate != resolved:
+            candidates.append(candidate)
+        if len(candidates) == 5:
+            break
+    if not candidates:
+        raise ValueError("This station playlist has no playable URLs.")
+    return candidates
 
 
 def ask_station(host, *, saved=False):
@@ -131,11 +167,11 @@ def discover_radio(host):
     results = fetch(host, "Radio Browser", lambda stop: host.online_client.stations(criteria, stop))
     if results is None:
         return
-    selected = choose(host, "Choose a station to play", [caption for _, _, caption in results])
+    selected = choose(host, "Choose a station to play", [row[2] for row in results])
     if selected is None:
         return
-    key, name, _ = results[selected]
-    value = fetch(host, "Radio Browser", lambda stop: host.online_client.station_stream(key, stop))
+    key, name, _, direct = results[selected]
+    value = direct or fetch(host, "Radio Browser", lambda stop: host.online_client.station_stream(key, stop))
     if not isinstance(value, str):
         return
     try:

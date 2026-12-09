@@ -50,6 +50,8 @@ Use the system Python when creating the environment so it can see the distributi
 - Press **Ctrl+Shift+F** for Focus mode with blurred album art behind the player, or press **F11** for full screen. The live spectrum behind the track title can be disabled under **Settings → Audio**.
 - Double-click a track or use its **Play** action to play it while preserving the upcoming queue. Use **Play all** to start a folder, album, or playlist in order.
 - The Song and Album pages offer **Online lookup** when you want to preview new details, artwork, or lyrics. Use **Add music → Open stream URL** for a known radio stream, or **Find Internet radio** to search Radio Browser. Every lookup or stream starts from an explicit action.
+- Open **Settings → About** for release notes and update checks. On Windows, the portable updater verifies the published ZIP and installs after Sonora closes. Automatic checking is opt-in.
+- Use **Add music → Discover on Audius** to search and queue public tracks. Saved tracks keep an Audius reference and resolve their audio when played.
 - Use **Add music → Connect music server** to browse a Navidrome collection. Queue its tracks beside local files, or save both in the same Sonora playlist. Sonora starts offline and keeps saved track references when the server is unavailable.
 
 ## Test and build

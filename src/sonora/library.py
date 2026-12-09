@@ -433,7 +433,7 @@ class Catalog:
 
     def music_servers(self):
         return [MusicServer(*row) for row in self.query(
-            "SELECT id,name,url,username FROM music_servers ORDER BY name COLLATE NOCASE,id")]
+            "SELECT id,name,url,username FROM music_servers WHERE id<>'audius' ORDER BY name COLLATE NOCASE,id")]
 
     def save_music_server(self, profile):
         with closing(self.connect()) as db, db:

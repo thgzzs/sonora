@@ -5,6 +5,7 @@
 - **Online lookup** on Song and Album requests edition matches from MusicBrainz and previews each changed library field. Album lookup applies common release fields to the selected album. **Find cover** previews Cover Art Archive artwork before replacing the displayed cover. You can still restore the embedded artwork from the track menu. **Write library details to file** uses the separate tag review and save flow.
 - **Find lyrics** on Song previews a LRCLIB candidate with its track, artist, album, and duration. Local lyrics take precedence. Accepted lyrics stay in the library and can sync in the Playing inspector.
 - **Add music → Open stream URL** plays direct HTTP or HTTPS radio. **Saved stations** reopens favorites and can add stations to the same queue as local tracks. **Find Internet radio** searches Radio Browser by name, country, language, or genre. The Playing inspector distinguishes the station from its reported song, offers a retry, and can save the reported title and artist as a bookmark.
+- Radio Browser search uses the directory’s resolved stream when available. Sonora resolves PLS and M3U station playlists and tries their alternate links on reconnect. Windows also packages the GStreamer HLS demuxer and MPEG transport stream parser.
 - The seek bar is disabled for radio. Sonora tries at most two reconnects per manual play and keeps the queue intact after a failure. A restored station remains stopped until you choose Play.
 - Sonora contacts providers only from an online action. Metadata candidate and cover response caches are bounded in memory. Saving a manual playlist with a station remains unavailable.
 
@@ -14,11 +15,12 @@
 - Play server tracks through Sonora’s audio engine or add them to the same queue and manual playlists as local tracks. Ratings, favorites and playlist edits are saved in Sonora. A saved server track retains its title, artist and server label when disconnected. Sonora keeps the queue intact after a failed stream. **Retry server track** and **Sign in** are available from Now Playing and Track details.
 - Starting Sonora with a restored server track leaves it stopped. On Play, Sonora authorizes a fresh request for the original audio. The seek control becomes available when GStreamer reports seek support. The output inspector shows negotiated audio. Server transitions restart decoding and have no gapless guarantee.
 - Passwords stay in memory for the session, with optional Windows Credential Manager or Linux Secret Service storage through `secret-tool`. Backups retain server profiles and playlist references. On a new computer, sign in again. M3U, M3U8 and PLS export includes local files and displays the number of omitted server entries.
-- Audius, server-side favorites and playlist synchronization remain future work.
+- **Add music → Discover on Audius** searches public tracks by name without asking the listener for an account. Choose tracks to play, queue, favorite or add to a Sonora playlist. Each saved item keeps its title, artist and Audius ID. Playback resolves the stream on demand. Gated, unlisted and unavailable search results stay out of the playable list.
+- Server-side favorites and playlist synchronization remain future work.
 
 ## Changes after 0.5.0
 
-- Album art casts a soft, color-matched glow on album cards and in the Playing pane. Current and upcoming queue tracks show covers, titles, and artists. Mouse-wheel scrolling eases between positions and follows the reduced-motion setting. Trackpad scrolling keeps the platform’s own gestures.
+- Album cards, Now Playing and Focus fade the artwork’s edge colors to transparency within each cover’s padding. **Settings → Appearance → Show album covers in the queue** also controls the artwork beside current and upcoming entries. Current and upcoming queue tracks show covers, titles, and artists. Mouse-wheel scrolling eases between positions and follows the reduced-motion setting. Trackpad scrolling keeps the platform’s own gestures.
 - Undo the last committed reorder or removal of a manual playlist from **Manage playlist**. Undo persists between launches and preserves track order and duplicate occurrences. Adding tracks clears the saved undo for that playlist.
 - The Search page has an optional **Include similar matches** toggle. Sonora tries the normal indexed query first and searches a bounded set of candidates for common accent differences and typos when it finds no exact track matches. Use `path:"Live Demos"` to match a filename or directory.
 - An unavailable queue selection or track detail shows the affected directory and offers retry or relinking actions. Backup restore previews the track and playlist counts and lists watched folders before replacement.
@@ -26,6 +28,11 @@
 - The analyzer pauses spectrum messages when Sonora is hidden or minimized. Waveforms reuse up to 512 saved peak envelopes across sessions. The waveform worker keys them by file revision and CUE range.
 
 ## Desktop interface
+
+- **Settings → About** includes credits, release notes, version history and **Check for updates**. Optional automatic checks run at most once a day and can be enabled in About. The Windows portable ZIP updater checks the published archive digest, stages a replacement, closes Sonora, then replaces its launcher and runtime and reopens the app. Linux packages can be updated through their usual installation method.
+- An explicit Windows quit closes the launcher’s process group. The launcher allows up to 12 seconds for workers and playback to shut down, then ends the group if it is still running. If **Keep playing when the window is closed** is enabled, choose **Quit Sonora** from the tray icon or the player menu before replacing the files.
+- The playback timeline uses a thinner line and keeps the existing hover waveform and pointer target.
+
 
 - The transport is translucent. Repeat has distinct off, queue, and one-track states, with an accented outline for both active states. Play and pause use a lit gradient. A live, muted spectrum sits behind the track title and can be turned off in Audio settings.
 - Focus and full-screen views fill the background with a cached, blurred album cover. **Ctrl+Shift+F** opens or exits Focus. The equalizer has shaded slider handles with a visible zero line. Menus and library tables have rounded, theme-aware edges and more labels are available in Brazilian Portuguese.

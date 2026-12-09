@@ -17,7 +17,7 @@ from .tags import FIELDS, MULTIPLE, prepare_tags, validate_tags
 from .ui import button, label, stack
 
 
-def fetch(host, provider, action):
+def fetch(host, provider, action, *, timeout=15, message=None):
     """Run an on-demand request while the modal progress dialog pumps the event loop."""
     canceled = Event()
     results = SimpleQueue()
@@ -28,7 +28,7 @@ def fetch(host, provider, action):
         except (LookupError, OSError, ValueError) as exc:
             results.put((None, str(exc)))
 
-    dialog = QProgressDialog(host.text("Looking up on {provider}…").format(provider=provider),
+    dialog = QProgressDialog(host.text(message or "Looking up on {provider}…").format(provider=provider),
                              host.text("Cancel"), 0, 0, host)
     dialog.setWindowTitle(provider)
     dialog.setWindowModality(Qt.WindowModality.WindowModal)
@@ -36,7 +36,7 @@ def fetch(host, provider, action):
     dialog.canceled.connect(canceled.set)
     timer = QTimer(dialog)
     result = None
-    deadline = monotonic() + 15
+    deadline = monotonic() + timeout
 
     def finish():
         nonlocal result

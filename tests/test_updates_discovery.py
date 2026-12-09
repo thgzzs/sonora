@@ -1,0 +1,124 @@
+"""Check verified update staging and local persistence of public catalog references."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from threading import Event
+from unittest.mock import Mock
+from urllib.parse import parse_qs, urlsplit
+from zipfile import ZipFile
+
+from sonora.audius import Audius, PROFILE
+from sonora.library import Catalog
+from sonora.online import LookupError, OnlineClient
+from sonora.updates import INSTALL_SCRIPT, Release, published_releases, stage_update, version_key
+
+
+ASSET = "https://github.com/thgzzs/sonora/releases/download/v0.7.0/Sonora-0.7.0-Windows-x64.zip"
+
+
+def response(data):
+    return Mock(side_effect=lambda *_a, **_kw: io.BytesIO(data))
+
+
+class UpdatesDiscoveryTests(unittest.TestCase):
+    def test_github_release_check_ignores_prereleases_and_validates_asset(self):
+        listing = [
+            {"tag_name": "v10.0.0", "prerelease": True},
+            {"tag_name": "v0.11.0", "draft": True},
+            {"tag_name": "v0.7.0", "body": "Details", "assets": [
+                {"name": "Sonora-0.7.0-Windows-x64.zip", "browser_download_url": ASSET, "digest": "sha256:" + "a" * 64},
+            ]},
+            {"tag_name": "v0.5.0", "body": "Initial release"},
+        ]
+        latest, older = published_releases(Event(), response(json.dumps(listing).encode()))
+        self.assertEqual((latest.version, latest.asset, latest.digest), ("0.7.0", ASSET, "a" * 64))
+        self.assertEqual(older.asset, "")
+        self.assertGreater(version_key("0.11.0"), version_key("0.7.0"))
+
+    def test_update_verifies_digest_and_rejects_archive_traversal(self):
+        def archive(extra=None):
+            data = io.BytesIO()
+            with ZipFile(data, "w") as bundle:
+                bundle.writestr("Sonora/Sonora.exe", b"fixture executable")
+                bundle.writestr("Sonora/runtime/bin/pythonw.exe", b"fixture runtime")
+                if extra:
+                    bundle.writestr(extra, "invalid file")
+            return data.getvalue()
+
+        with tempfile.TemporaryDirectory() as temp:
+            parent = Path(temp)
+            root = parent / "Sonora"
+            root.mkdir()
+            existing = root / "Sonora.exe"
+            existing.write_bytes(b"installed")
+            valid = archive()
+            invalid = archive("Sonora/../outside.txt")
+            for payload, expected_error, digest in (
+                    (invalid, "unsafe file path", hashlib.sha256(invalid).hexdigest()),
+                    (valid, "SHA-256", "a" * 64)):
+                with self.assertRaisesRegex(LookupError, expected_error):
+                    stage_update(Release("0.7.0", "", ASSET, digest), root, Event(), response(payload))
+                self.assertEqual(list(parent.iterdir()), [root])
+            staged = stage_update(Release("0.7.0", "", ASSET, hashlib.sha256(valid).hexdigest()),
+                                  root, Event(), response(valid))
+            self.assertEqual(existing.read_bytes(), b"installed")
+            self.assertTrue((staged / "Sonora/runtime/bin/pythonw.exe").exists())
+
+    @unittest.skipUnless(sys.platform == "win32", "requires Windows PowerShell")
+    def test_windows_installer_replaces_only_runtime_and_launcher(self):
+        system = Path(os.environ["SystemRoot"]) / "System32"
+        shell = system / "WindowsPowerShell/v1.0/powershell.exe"
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            root, stage, data = (parent / "current", parent / "staging", parent / "profile")
+            (root / "runtime").mkdir(parents=True)
+            (stage / "Sonora" / "runtime").mkdir(parents=True)
+            data.mkdir()
+            (root / "Sonora.exe").write_bytes(b"old launcher")
+            (root / "runtime" / "old.txt").touch()
+            (root / "custom.txt").write_bytes(b"user file")
+            (stage / "Sonora" / "runtime" / "new.txt").touch()
+            shutil.copyfile(system / "where.exe", stage / "Sonora" / "Sonora.exe")
+            command = base64.b64encode(INSTALL_SCRIPT.encode("utf-16le")).decode("ascii")
+            environment = os.environ | {
+                "SONORA_UPDATE_ROOT": str(root), "SONORA_UPDATE_STAGE": str(stage),
+                "SONORA_UPDATE_DATA": str(data), "SONORA_LAUNCHER_PID": "2147483647",
+            }
+            subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-EncodedCommand", command],
+                           check=True, capture_output=True, env=environment, timeout=20)
+            self.assertTrue((root / "runtime" / "new.txt").exists())
+            self.assertFalse((root / "runtime" / "old.txt").exists())
+            self.assertEqual((root / "custom.txt").read_bytes(), b"user file")
+            self.assertIn("update installed", (data / "update-result.txt").read_text(encoding="utf-8-sig"))
+
+    def test_audius_pagination_skips_gated_tracks_and_keeps_local_references(self):
+        song = {"id": "abcd1", "title": "Far Shore", "duration": 130, "is_streamable": True,
+                "user": {"name": "Abvale"}}
+        opener = response(json.dumps({"data": [song, song | {"is_stream_gated": True}]}).encode())
+        audius = Audius(OnlineClient(opener))
+        eligible, gated = audius.browse(Event(), "Search", 40, query="Far shore")
+        self.assertIsNone(gated)
+        query = parse_qs(urlsplit(opener.call_args.args[0].full_url).query)
+        self.assertEqual((query["query"], query["offset"]), (["Far shore"], ["40"]))
+        with tempfile.TemporaryDirectory() as temp:
+            db = Catalog(temp)
+            db.save_music_server(PROFILE)
+            first = db.server_tracks(PROFILE, [eligible])[0]
+            playlist = db.write("INSERT INTO playlists(name) VALUES ('Discovery')")
+            db.playlist_add(playlist, [first.id, first.id])
+            reopened = Catalog(temp)
+            self.assertEqual(reopened.music_servers(), [])
+            tracks = reopened.tracks(playlist=playlist)
+            self.assertEqual([track.remote_id for track in tracks], ["abcd1", "abcd1"])
+            self.assertEqual(tracks[0].server_name, "Audius")
+            self.assertEqual((tracks[0].title, tracks[0].artist), ("Far Shore", "Abvale"))

@@ -60,7 +60,9 @@ class AudioEngine:
 
     def setup_stream_source(self, pipeline, source):
         if self.live or self.remote:
-            settings = [("timeout", 7), ("retries", 0)]
+            settings = [("timeout", 8), ("retries", 0), ("user-agent", "Sonora music player")]
+            if self.live:
+                settings.append(("iradio-mode", True))
             if self.remote:
                 settings.append(("automatic-redirect", False))
             for name, value in settings:

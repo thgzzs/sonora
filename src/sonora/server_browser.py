@@ -116,10 +116,11 @@ def browse_servers(host, *, connect=False, server_id="", album_id=""):
 
 
 class ServerBrowser(QDialog):
-    def __init__(self, host, client, album_id):
+    def __init__(self, host, client, album_id, *, discovery=False):
         super().__init__(host)
         self.host, self.client = host, client
-        self.setWindowTitle(host.text("Music servers"))
+        self.discovery = discovery
+        self.setWindowTitle(host.text("Discover on Audius" if discovery else "Music servers"))
         self.resize(750, 540)
         bounds = host.screen().availableGeometry()
         self.resize(min(self.width(), bounds.width() - 24), min(self.height(), bounds.height() - 64))
@@ -131,15 +132,16 @@ class ServerBrowser(QDialog):
         tabs = QWidget()
         row = stack(tabs, horizontal=True, spacing=5)
         self.tabs = {}
-        for name in ("Albums", "Artists", "Search"):
+        for name in (("Search",) if discovery else ("Albums", "Artists", "Search")):
             control = button(host.text(name), lambda page=name: self.change_page(page), style="nav")
             row.addWidget(control)
             self.tabs[name] = control
         row.addStretch()
-        row.addWidget(button(host.text("Sign in…"), self.sign_in_again, style="flat"))
+        if not discovery:
+            row.addWidget(button(host.text("Sign in…"), self.sign_in_again, style="flat"))
         layout.addWidget(tabs)
         self.query = QLineEdit()
-        self.query.setPlaceholderText(host.text("Search songs on this server"))
+        self.query.setPlaceholderText(host.text("Search Audius" if discovery else "Search songs on this server"))
         self.query.setMaxLength(250)
         self.query.returnPressed.connect(lambda: self.change_page("Search", search=self.query.text().strip()))
         layout.addWidget(self.query)
@@ -166,7 +168,7 @@ class ServerBrowser(QDialog):
         layout.addWidget(footer)
         self.history = []
         self.loading = False
-        self.page = ("Album", {"id": album_id}, "", 0) if album_id else ("Albums", {}, "", 0)
+        self.page = ("Album", {"id": album_id}, "", 0) if album_id else ("Search" if discovery else "Albums", {}, "", 0)
         # Schedule the initial request after the browser is visible.
         QTimer.singleShot(0, self, self.refresh)
 
@@ -217,14 +219,14 @@ class ServerBrowser(QDialog):
                 self.query.setFocus()
                 self.notify("Enter a title, artist or album and press Return.")
                 return
-            items = fetch(self, "Music server", lambda stop: self.client.browse(
+            items = fetch(self, "Audius" if self.discovery else "Music server", lambda stop: self.client.browse(
                 stop, page, offset, key=remote_text(item, "id"), query=search))
             if items is None:
                 return
             self.forward.setEnabled(len(items) > SERVER_PAGE)
-            items = items[:SERVER_PAGE]
+            items = [item for item in items[:SERVER_PAGE] if item is not None]
             if not items:
-                self.notify("No results on this music server.")
+                self.notify("No playable Audius tracks on this page." if self.discovery else "No results on this music server.")
             elif page in ("Album", "Search"):
                 self.show_tracks(items, item)
             else:

@@ -114,6 +114,11 @@ class Window(QMainWindow):
         self.waveforms = WaveformLoader(self, self.db.directory)
         self.waveforms.updated.connect(self.update_waveform)
         self.is_playing = False
+        self.radio_pending = None
+        self.radio_urls = []
+        self.release_history = ()
+        self.update_pending = None
+        self.update_last_check = self.db.setting("update_last_check", 0)
         self.radio_now = ("", "")
         self.radio_retries = 0
         self.radio_retry_at = self.radio_start_by = None
@@ -159,6 +164,7 @@ class Window(QMainWindow):
         self.equalizer_popup = None
         self.settings_tab = 0
         self.close_waiters = set()
+        self.tray_tip_sent = False
         self.notice = ""
         self.lyrics = []
         self.server_passwords = {}
@@ -201,6 +207,18 @@ class Window(QMainWindow):
             self.mpris = Mpris(self)
         if self.db.query("SELECT 1 FROM roots LIMIT 1"):
             QTimer.singleShot(1000, self.rescan)
+        self.update_timer = QTimer(self)
+        self.update_timer.timeout.connect(self.check_updates_background)
+        self.update_timer.start(30 * 60_000)
+        if self.settings.get("auto_update", False):
+            QTimer.singleShot(10000, self, self.check_updates_background)
+        result = self.db.directory / "update-result.txt"
+        try:
+            if result.is_file():
+                self.notify(result.read_text(encoding="utf-8-sig").strip()[:800])
+                result.unlink()
+        except OSError:
+            pass
 
     def colors(self):
         key = self.settings.get("theme"), self.settings.get("accent", "")
@@ -1320,6 +1338,8 @@ class Window(QMainWindow):
         menu.addAction(self.text("Queue"), lambda: self.show_inspector("Queue"))
         menu.addAction(self.text("Lyrics"), lambda: self.show_inspector("Lyrics"))
         menu.addAction(self.text("Focus view"), lambda: self.set_mode("Focus"))
+        menu.addSeparator()
+        menu.addAction(self.text("Quit Sonora"), self.quit_player)
         menu.exec(self.player_more.mapToGlobal(self.player_more.rect().bottomLeft()))
 
     def open_current_details(self):
@@ -1518,7 +1538,8 @@ class Window(QMainWindow):
                 f"{track.depth}-bit" if track.depth else "", f"{track.channels} ch" if track.channels else "",
             ) if part)
             if track.server_id:
-                inside.addWidget(label(self.text("Original audio requested"), "muted"))
+                inside.addWidget(label(self.text("Audius stream" if track.server_id == "audius" else "Original audio requested"),
+                                       "muted"))
             elif source and not self.companion_inspector:
                 source_line = label(source, "strong")
                 source_line.setWordWrap(True)
@@ -1550,7 +1571,8 @@ class Window(QMainWindow):
         widget = QWidget()
         widget.setAccessibleName(f"{track.title} · {track.credit}")
         row = stack(widget, horizontal=True, spacing=8)
-        row.addWidget(self.art.widget(track.artwork, track.album or track.title, self.ui_size(43), ambient=True))
+        if self.settings.get("queue_covers", True):
+            row.addWidget(self.art.widget(track.artwork, track.album or track.title, self.ui_size(43), ambient=True))
         names = QWidget()
         lines = stack(names, spacing=2)
         lines.addWidget(ElidedLabel(track.title, "strong"))
@@ -1574,7 +1596,8 @@ class Window(QMainWindow):
         start = self.queue_page * count
         keys = self.queue.upcoming[start:start + count]
         lookup = self.db.track_map(keys)
-        listing = QueueList(self.art, min(54, self.ui_size(36)))
+        cover_size = min(54, self.ui_size(36)) if self.settings.get("queue_covers", True) else 0
+        listing = QueueList(self.art, cover_size)
         WheelScroll(listing, self.motion_enabled)
         listing.setAccessibleName(self.text("Up next"))
         listing.setAccessibleDescription(self.text("Drag tracks here. Alt+Up and Alt+Down move the selection. Delete removes it."))
@@ -1714,6 +1737,8 @@ class Window(QMainWindow):
         self.queue_dirty = True
         track = self.db.track(key)
         self.radio_retry_at = self.radio_start_by = None
+        self.radio_pending = None
+        self.radio_urls = []
         self.radio_now = ("", "")
         self.server_pending = self.server_connect_by = None
         if track and track.server_id:
@@ -1824,11 +1849,54 @@ class Window(QMainWindow):
             return fallback_gain(self.db.replaygain(track.id), self.dsp.get("album_gain", False), self.dsp.get("preamp", 0))
         return 0.0
 
+    def check_updates_background(self):
+        if not self.settings.get("auto_update", False) or self.closing or self.update_pending is not None:
+            return
+        now = time.time()
+        if now - self.update_last_check < 86_400:
+            return
+        self.update_last_check = now
+        self.db.configure("update_last_check", now)
+        from threading import Event
+
+        from .updates import published_releases
+
+        result = SimpleQueue()
+        self.update_pending = result
+
+        def check():
+            try:
+                result.put(published_releases(Event()))
+            except (ValueError, OSError):
+                result.put(None)
+
+        Thread(target=check, name="Sonora release check", daemon=True).start()
+
+    def poll_updates(self):
+        if self.update_pending is None:
+            return
+        try:
+            releases = self.update_pending.get_nowait()
+        except Empty:
+            return
+        self.update_pending = None
+        if releases:
+            from .updates import installed_version, version_key
+
+            self.release_history = releases
+            if self.settings_view:
+                self.settings_view.show_releases(releases)
+            if version_key(releases[0].version) > version_key(installed_version()):
+                self.notify(self.text("Sonora {version} is available in Settings → About.").format(
+                    version=releases[0].version))
+
     def poll_audio(self):
+        self.poll_updates()
         live = self.current and self.current.live
         now = time.monotonic()
         self.poll_server(now)
         if live and self.is_playing:
+            self.poll_radio()
             if self.radio_retry_at is not None and now >= self.radio_retry_at:
                 self.start_radio()
             elif self.radio_start_by is not None and now >= self.radio_start_by:
@@ -2060,6 +2128,7 @@ class Window(QMainWindow):
             if self.is_playing:
                 self.is_playing = False
                 self.radio_retry_at = self.radio_start_by = None
+                self.radio_pending = None
                 self.engine.stop()
                 self.notify("")
                 self.update_transport()
@@ -2371,7 +2440,7 @@ class Window(QMainWindow):
         inside.addStretch()
         if self.mode != "Mini player":
             self.mode_art = self.art.widget(track.artwork if track else "", (track.album or track.title) if track else "",
-                                            self.mode_cover_size())
+                                            self.mode_cover_size(), ambient=True)
             inside.addWidget(self.mode_art, 0, Qt.AlignmentFlag.AlignHCenter)
         title = label(track.title if track else self.text("Nothing playing"), "heading")
         title.setWordWrap(True)
@@ -2391,6 +2460,7 @@ class Window(QMainWindow):
         self.set_mode("" if self.mode == "Focus" else "Focus")
 
     def import_menu(self):
+        from .audius import discover_audius
         from .radio import discover_radio, radio_bookmarks, saved_stations
 
         menu = PlayerMenu(self)
@@ -2403,6 +2473,7 @@ class Window(QMainWindow):
         menu.addAction(self.text("Add a music folder…"), self.pick_folder)
         menu.addAction(self.text("Connect music server…"), lambda: self.open_music_servers(connect=True))
         menu.addAction(self.text("Music servers…"), self.open_music_servers)
+        menu.addAction(self.text("Discover on Audius…"), lambda: discover_audius(self))
         menu.addAction(self.text("Import playlist…"), self.import_playlist)
         menu.addSeparator()
         menu.addAction(self.text("Rescan music folders"), self.rescan)
@@ -2434,7 +2505,8 @@ class Window(QMainWindow):
         name.setWordWrap(True)
         layout.addWidget(name)
         layout.addWidget(button(self.text("Retry server track"), lambda: self.retry_server_track(track), style="flat"))
-        layout.addWidget(button(self.text("Sign in…"), lambda: self.retry_server_track(track, sign_in=True), style="flat"))
+        if track.server_id != "audius":
+            layout.addWidget(button(self.text("Sign in…"), lambda: self.retry_server_track(track, sign_in=True), style="flat"))
 
     def retry_server_track(self, track, *, sign_in=False):
         if sign_in:
@@ -2452,6 +2524,9 @@ class Window(QMainWindow):
         if not self.engine.supports("souphttpsrc"):
             self.server_failed("Music servers require the GStreamer HTTP plug-in.")
             return
+        if track.server_id == "audius":
+            self.start_audius_track(track, offset)
+            return
         profile = self.server_profile(track)
         if profile is None:
             self.server_failed("The profile for this music server is unavailable.")
@@ -2466,6 +2541,22 @@ class Window(QMainWindow):
         result = SimpleQueue()
         self.server_pending = result, track, profile, offset
         Thread(target=lambda: result.put(password_for(profile)), name="Sonora credential store", daemon=True).start()
+
+    def start_audius_track(self, track, offset):
+        from .audius import Audius
+
+        self.server_connect_by = time.monotonic() + 18
+        self.notify("Connecting to Audius…")
+        result = SimpleQueue()
+        self.server_pending = result, track, None, offset
+
+        def resolve():
+            try:
+                result.put(Audius.resolve(track.remote_id))
+            except (OSError, ValueError):
+                result.put(None)
+
+        Thread(target=resolve, name="Sonora Audius stream", daemon=True).start()
 
     def open_server_stream(self, track, profile, password, offset):
         from .navidrome import Subsonic
@@ -2488,7 +2579,10 @@ class Window(QMainWindow):
                 pass
             else:
                 self.server_pending = None
-                if password:
+                if profile is None:
+                    if not password or not self.engine.load_network(password, offset=offset):
+                        self.server_failed("This Audius track could not play. Try again or choose Next.")
+                elif password:
                     self.server_passwords[profile] = password
                     self.open_server_stream(track, profile, password, offset)
                 else:
@@ -2514,13 +2608,52 @@ class Window(QMainWindow):
             self.play_track(key)
 
     def start_radio(self):
+        from urllib.parse import urlsplit
+
+        from .radio import PLAYLIST_SUFFIXES, stream_candidates
+
         self.radio_retry_at = None
-        self.radio_start_by = time.monotonic() + 14
+        self.radio_start_by = time.monotonic() + 15
         self.notify("Connecting to the station…")
-        if not self.engine.load_stream(self.current.path):
+        if self.radio_urls:
+            self.play_radio_url()
+            return
+        url = self.current.path
+        if not urlsplit(url).path.casefold().endswith(PLAYLIST_SUFFIXES):
+            self.radio_urls = [url]
+            self.play_radio_url()
+            return
+
+        result = SimpleQueue()
+        self.radio_pending = result
+
+        def resolve():
+            try:
+                result.put(stream_candidates(url))
+            except (OSError, ValueError):
+                result.put([])
+
+        Thread(target=resolve, name="Sonora station playlist", daemon=True).start()
+
+    def poll_radio(self):
+        if self.radio_pending is not None:
+            try:
+                self.radio_urls = self.radio_pending.get_nowait()
+            except Empty:
+                return
+            self.radio_pending = None
+            if self.radio_urls:
+                self.play_radio_url()
+            else:
+                self.radio_failed()
+
+    def play_radio_url(self):
+        url = self.radio_urls[self.radio_retries % len(self.radio_urls)]
+        if not self.engine.load_stream(url):
             self.radio_failed()
 
     def radio_failed(self):
+        self.radio_pending = None
         self.engine.stop()
         self.radio_start_by = None
         if self.radio_retries < 2:
@@ -3520,8 +3653,11 @@ class Window(QMainWindow):
             "hidden_nav": [], "waveform": True,
         }.items())
         self.leave_preferences()
+        auto_update_changed = updates.get("auto_update", False) and not self.settings.get("auto_update", False)
         self.dsp = dsp
         self.settings.update(updates, dsp=dsp, device=device)
+        if auto_update_changed:
+            QTimer.singleShot(1000, self, self.check_updates_background)
         if appearance_changed:
             self.build()
             self.render()
@@ -3549,7 +3685,7 @@ class Window(QMainWindow):
             menu.addAction(self.text("Previous track"), self.previous)
             menu.addAction(self.text("Next track"), self.next)
             menu.addSeparator()
-            menu.addAction(self.text("Quit"), self.quit_player)
+            menu.addAction(self.text("Quit Sonora"), self.quit_player)
             previous = self.tray.contextMenu()
             self.tray.setContextMenu(menu)
             if previous:
@@ -3692,10 +3828,17 @@ class Window(QMainWindow):
                 and self.can_close_to_tray()):
             self.save_state()
             self.hide()
+            if not self.tray_tip_sent:
+                self.tray_tip_sent = True
+                self.tray.showMessage("Sonora", self.text("Sonora is still in the tray. Choose Quit Sonora to close it."),
+                                      QSystemTrayIcon.MessageIcon.Information, 4500)
             event.ignore()
             return
+        if not self.closing:
+            signal_portable_shutdown()
+            self.save_state()
         self.closing = True
-        self.server_pending = self.server_connect_by = None
+        self.server_pending = self.server_connect_by = self.radio_pending = None
         self.server_passwords.clear()
         if self.mpris:
             self.mpris.close()
@@ -3705,6 +3848,7 @@ class Window(QMainWindow):
         self.audio_timer.stop()
         self.save_timer.stop()
         self.rescan_timer.stop()
+        self.update_timer.stop()
         self.pending_imports.clear()
         self.scan_callbacks.clear()
         waiting = False
@@ -3731,6 +3875,23 @@ class Window(QMainWindow):
         self.engine.close()
         super().closeEvent(event)
 
+
+
+def signal_portable_shutdown():
+    if sys.platform != "win32":
+        return
+    handle = os.environ.pop("SONORA_SHUTDOWN_HANDLE", "")
+    if handle.isdecimal():
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.SetEvent.argtypes = (wintypes.HANDLE,)
+        kernel.SetEvent.restype = wintypes.BOOL
+        kernel.SetEvent(int(handle))
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel.CloseHandle.restype = wintypes.BOOL
+        kernel.CloseHandle(int(handle))
 
 
 def smoke_test(app, file):

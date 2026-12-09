@@ -826,28 +826,43 @@ class Artwork:
             self.cache_bytes -= evicted.width() * evicted.height() * 4
         return pixmap
 
-    def ambient(self, key):
+    def edge_colors(self, key):
         if key not in self.ambient_colors:
-            reader = QImageReader(str(self.directory / key)) if key else None
-            color = ""
-            if reader and reader.canRead():
-                reader.setScaledSize(QSize(7, 7))
-                image = reader.read()
-                samples = []
-                for y in range(image.height()):
-                    for x in range(image.width()):
-                        pixel = image.pixelColor(x, y)
-                        if pixel.alpha() > 180 and 40 < pixel.value() < 242:
-                            samples.append(pixel)
-                if samples:
-                    saturated = sorted(samples, key=QColor.saturation, reverse=True)[:12]
-                    color = QColor(*(sum(pixel.getRgb()[channel] for pixel in saturated) // len(saturated)
-                                     for channel in range(3))).name()
-            self.ambient_colors[key] = color
+            colors = ()
+            if key:
+                reader = QImageReader(str(self.directory / key))
+                if reader.canRead():
+                    reader.setScaledSize(QSize(16, 16))
+                    image = reader.read()
+                    if not image.isNull():
+                        width, height = image.width(), image.height()
+                        edges = (
+                            [(x, y) for x in range(width) for y in range(min(3, height))],
+                            [(width - x - 1, y) for y in range(height) for x in range(min(3, width))],
+                            [(x, height - y - 1) for x in range(width) for y in range(min(3, height))],
+                            [(x, y) for y in range(height) for x in range(min(3, width))],
+                        )
+                        values = []
+                        for edge in edges:
+                            pixels = [image.pixelColor(x, y) for x, y in edge]
+                            pixels = [pixel for pixel in pixels if pixel.alpha() >= 160]
+                            if pixels:
+                                values.append(QColor(*(round(sum(pixel.getRgb()[channel] for pixel in pixels) / len(pixels))
+                                                      for channel in range(3))))
+                            else:
+                                values.append(QColor())
+                        colors = tuple(values)
+            self.ambient_colors[key] = colors
             if len(self.ambient_colors) > 128:
                 self.ambient_colors.popitem(last=False)
         self.ambient_colors.move_to_end(key)
-        return blend(self.tint, self.ambient_colors[key], .72) if self.ambient_colors[key] else QColor(self.tint)
+        return tuple(color if color.isValid() else QColor(self.tint) for color in self.ambient_colors[key])
+
+    def ambient(self, key):
+        colors = self.edge_colors(key)
+        if not colors:
+            return QColor(self.tint)
+        return blend(self.tint, blend(blend(colors[0], colors[1], .5), blend(colors[2], colors[3], .5), .5), .72)
 
     def _render(self, key, title, size, ratio):
         pixmap = QPixmap(size, size)
@@ -917,7 +932,8 @@ class CoverLabel(QLabel):
         self.title = title
         self.rendered = None
         self.ambient = ambient
-        self.glow = QColor()
+        self.glow = ()
+        self.glow_padding = 0
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setFixedSize(size, size)
 
@@ -932,23 +948,45 @@ class CoverLabel(QLabel):
         state = self.key, self.title, min(self.width(), self.height()), self.devicePixelRatioF()
         if state != self.rendered and state[2] > 0:
             self.rendered = state
-            pad = max(3, min(12, state[2] // 16)) if self.ambient else 0
-            self.glow = self.artwork.ambient(self.key) if pad else QColor()
-            self.setPixmap(self.artwork.get(state[0], state[1], max(1, state[2] - 2 * pad), state[3]))
+            self.glow = self.artwork.edge_colors(self.key) if self.ambient else ()
+            self.glow_padding = max(4, min(56, round(state[2] * .115))) if self.glow else 0
+            self.setPixmap(self.artwork.get(state[0], state[1], max(1, state[2] - 2 * self.glow_padding), state[3]))
 
     def paintEvent(self, event):
-        if self.glow.isValid():
-            painter = QPainter(self)
-            bounds = QRectF(self.rect())
-            light = QRadialGradient(bounds.center(), bounds.width() * .70)
-            color = QColor(self.glow)
-            color.setAlpha(185)
-            light.setColorAt(.43, color)
-            color.setAlpha(0)
-            light.setColorAt(1, color)
-            painter.fillRect(bounds, light)
-            painter.end()
+        if self.glow:
+            self.paint_glow()
         super().paintEvent(event)
+
+    def paint_glow(self):
+        painter = QPainter(self)
+        pad = self.glow_padding
+        reach = max(1, pad - 1)
+        x, y = self.width() - pad, self.height() - pad
+        outer_x, outer_y = x + reach, y + reach
+        inset = pad - reach
+        strips = (
+            (QRectF(pad, inset, x - pad, reach), (pad, pad, pad, inset)),
+            (QRectF(x, pad, reach, y - pad), (x, pad, outer_x, pad)),
+            (QRectF(pad, y, x - pad, reach), (pad, y, pad, outer_y)),
+            (QRectF(inset, pad, reach, y - pad), (pad, pad, inset, pad)),
+        )
+
+        def fade(gradient, color):
+            for position, alpha in ((0., 151), (.32, 76), (.66, 20), (1., 0)):
+                color.setAlpha(alpha)
+                gradient.setColorAt(position, color)
+            return gradient
+
+        for (rect, coords), color in zip(strips, self.glow):
+            painter.fillRect(rect, fade(QLinearGradient(*coords), QColor(color)))
+        corners = (
+            (inset, inset, pad, pad, 3, 0), (x, inset, x, pad, 0, 1),
+            (x, y, x, y, 1, 2), (inset, y, pad, y, 2, 3),
+        )
+        for left, top, cx, cy, first, second in corners:
+            gradient = QRadialGradient(QPointF(cx, cy), reach)
+            painter.fillRect(QRectF(left, top, reach, reach), fade(gradient, blend(self.glow[first], self.glow[second], .5)))
+        painter.end()
 
     def event(self, event):
         result = super().event(event)
@@ -1171,7 +1209,7 @@ class TransportSlider(QSlider):
                 painter.setClipRect(QRectF(left, 0, width, self.height()))
                 painter.fillPath(shape, active)
             painter.restore()
-        height = 4 if self.timeline else 5
+        height = 2.5 if self.timeline else 5
         painter.setBrush(inactive)
         painter.drawRoundedRect(QRectF(track.left(), y - height / 2, span, height), height / 2, height / 2)
         if width:
@@ -1263,9 +1301,10 @@ class QueueArtwork(QStyledItemDelegate):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(shade)
             painter.drawRoundedRect(QRectF(rect), 7, 7)
-        cover = self.art.get(artwork, title, self.size, painter.device().devicePixelRatioF())
-        painter.drawPixmap(rect.x() + 4, rect.center().y() - self.size // 2, cover)
-        text = rect.adjusted(self.size + 12, 0, -5, 0)
+        if self.size:
+            cover = self.art.get(artwork, title, self.size, painter.device().devicePixelRatioF())
+            painter.drawPixmap(rect.x() + 4, rect.center().y() - self.size // 2, cover)
+        text = rect.adjusted(self.size + 12 if self.size else 5, 0, -5, 0)
         metrics = option.fontMetrics
         for value, role, baseline in ((title, QPalette.ColorRole.Text, rect.center().y() - 2),
                                       (credit, QPalette.ColorRole.PlaceholderText, rect.center().y() + metrics.height() - 2)):

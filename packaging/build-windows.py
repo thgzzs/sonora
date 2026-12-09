@@ -6,13 +6,14 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 # GStreamer selects these components by name at runtime.
 PLUGINS = """
-aiff apetag app asf audiobuffersplit audioconvert audiofx audiomixer audioparsers audiorate audioresample
+adaptivedemux2 aiff apetag app asf audiobuffersplit audioconvert audiofx audiomixer audioparsers audiorate audioresample
 autodetect coreelements equalizer faad flac gio id3demux isomp4 libav matroska
-level mpg123 ogg opus opusparse playback replaygain soup spectrum taglib typefindfunctions volume
+level mpegtsdemux mpg123 ogg opus opusparse playback replaygain soup spectrum taglib typefindfunctions volume
 vorbis wavpack wavparse wasapi wasapi2
 """.split()
 REQUIRED = {"aiff", "apetag", "app", "asf", "audiobuffersplit", "audioconvert", "audioresample", "coreelements", "flac", "level", "playback",
@@ -90,6 +91,8 @@ def package(prefix, out, repo, audio_ffmpeg=None):
         raise RuntimeError(f"Required GStreamer components missing: {REQUIRED - available}; available: {sorted(available)}")
     scanner = next(path for path in prefix.rglob("gst-plugin-scanner.exe") if path.is_file())
     install(scanner, Path("libexec/gstreamer-1.0") / scanner.name)
+    version = tomllib.loads((repo / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    (runtime / target_lib / "site-packages" / "sonora" / "version.txt").write_text(version + "\n", encoding="ascii")
 
     platforms = next(item.parent for item in prefix.rglob("qwindows.dll"))
     for group, names in {"platforms": ("qwindows.dll",), "imageformats": ("qjpeg.dll", "qwebp.dll", "qico.dll")}.items():
