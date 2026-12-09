@@ -177,3 +177,23 @@ The same Debian host ran the before and after revisions with a clocked software 
 | Play/pause handler median across three 80-toggle runs | 0.21–0.24 ms | 0.13–0.15 ms |
 
 With the dock analyzer enabled, the paired playback sample used an additional 85 ms of process CPU over 28 seconds. The analyzer can be disabled in Audio settings. The one sample per revision estimates cost under this workload.
+
+## Browsing and recovery follow-up
+
+On the same offscreen Debian host, compare 0.5.0 with the library update using 100,000 generated catalog rows, 300 copies of two FLAC and Opus fixtures, and 24 seconds of clocked software playback.
+
+| Metric | 0.5.0 | Library update |
+| --- | ---: | ---: |
+| Indexed search p95 | 0.71 ms | 0.74 ms |
+| Scroll redraw p95 | 14.45 ms | 14.51 ms |
+| Playback median memory | 115.0 MiB | 114.9 MiB |
+| Playback process CPU | 618 ms | 687 ms |
+| Longest sampled gap in playback progress | 55 ms | 55 ms |
+
+The scroll benchmark moves the scrollbar directly and measures redraw cost. The wheel test separately verifies eased mouse-wheel steps and native trackpad handling. In two eight-second hidden-window runs per revision, Sonora stopped posting spectrum messages and continued advancing. CPU samples overlapped at 102–106 ms before and 97–129 ms after. They do not establish a CPU saving.
+
+A five-minute, 96 kHz FLAC took 309–324 ms to decode and store as a peak envelope. Reading the same 320 peaks from the disk cache took 0.15–0.18 ms across three trials. These results cover warm-cache software runs. Native cold startup, large real collections, and external Windows drives and audio devices still need measurement.
+
+## Offline startup with online sources available
+
+On the same offscreen Debian host, the median first-paint time across each set of seven warm launches ranged from 186–235 ms on PR #4 and 198–214 ms with optional lookups and radio available. Reversing run order changed the direction of the timing difference. Median startup memory was 85.7 MiB before and 87.0–87.1 MiB after. A saved-radio test verifies that launching the app with a station selected does not start a connection.

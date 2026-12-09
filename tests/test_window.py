@@ -14,15 +14,15 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
-from PySide6.QtGui import QEnterEvent, QFocusEvent, QFont, QFontInfo, QImage
+from PySide6.QtGui import QEnterEvent, QFocusEvent, QFont, QFontInfo, QImage, QWheelEvent
 from PySide6.QtTest import QSignalSpy, QTest
-from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLabel, QPushButton, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLabel, QPushButton, QScrollArea, QSystemTrayIcon
 
 from sonora import playback
 from sonora.app import Window
 from sonora.library import OFFLINE, Catalog, scan
 from sonora.playback import AudioEngine, Gst
-from sonora.ui import AlbumGrid, QueueList, THEMES, TransportSlider, contrast, theme_palette
+from sonora.ui import QUEUE_DISPLAY, AlbumGrid, QueueList, THEMES, TransportSlider, WheelScroll, contrast, theme_palette
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg creates integration fixtures")
@@ -214,6 +214,14 @@ class WindowTests(unittest.TestCase):
                     self.wait_for(lambda: window.transport_spectrum.levels
                                   and max(window.transport_spectrum.levels) > -60)
                     self.assertFalse(window.transport_spectrum.grab().isNull())
+                    window.hide()
+                    window.poll_audio()
+                    self.assertFalse(window.engine.filters["spectrum"].get_property("post-messages"))
+                    self.assertTrue(window.is_playing)
+                    window.show()
+                    window.activateWindow()
+                    window.poll_audio()
+                    self.assertTrue(window.engine.filters["spectrum"].get_property("post-messages"))
                     window.toggle_play()
                     self.assertFalse(window.transport_spectrum.levels)
                 QTest.keyClick(window, Qt.Key.Key_Escape)
@@ -221,6 +229,26 @@ class WindowTests(unittest.TestCase):
                 self.assertTrue(window.canvas.backdrop.isNull())
             finally:
                 self.close_window(window)
+
+    def test_wheel_steps_ease_and_pixel_scrolling_stays_native(self):
+        scroll = QScrollArea()
+        content = QLabel("Scroll")
+        content.resize(200, 1000)
+        scroll.setWidget(content)
+        scroll.resize(220, 180)
+        scroll.show()
+        self.qt.processEvents()
+        wheel = WheelScroll(scroll, lambda: True)
+        view = scroll.viewport()
+
+        def event(pixel, angle):
+            return QWheelEvent(QPointF(12, 12), QPointF(12, 12), QPoint(0, pixel), QPoint(0, angle),
+                               Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+
+        self.assertFalse(wheel.eventFilter(view, event(-15, -120)))
+        self.assertTrue(wheel.eventFilter(view, event(0, -120)))
+        self.wait_for(lambda: scroll.verticalScrollBar().value() == 70)
+        scroll.close()
 
     def test_pinned_library_targets_and_companion_inspector(self):
         Gst.init(None)
@@ -269,6 +297,44 @@ class WindowTests(unittest.TestCase):
                 self.assertIsNotNone(window.inspector_cover)
             finally:
                 self.close_window(window)
+
+    def test_saved_radio_restores_offline_and_failure_leaves_local_queue_playable(self):
+        Gst.init(None)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            recording = root / "local.flac"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=440:duration=3",
+                            str(recording)], check=True)
+            db = Catalog(root / "profile")
+            scan(db, [str(recording)], playback, lambda *_: None, lambda: False)
+            track = db.tracks(limit=1)[0]
+            station = db.station("https://example.invalid/live", "Test radio", saved=True)
+            db.configure("session", {"current": station, "upcoming": [track.id]})
+            sink = Gst.ElementFactory.make("fakesink")
+            sink.set_property("sync", True)
+            engine = AudioEngine(sink)
+            with patch.object(engine, "load_stream", return_value=False) as request:
+                window = Window(db, engine)
+                try:
+                    window.show()
+                    self.assertTrue(window.current.live)
+                    self.assertFalse(window.is_playing)
+                    self.assertFalse(window.seekbar.isEnabled())
+                    self.assertFalse(hasattr(window, "online_client"))
+                    request.assert_not_called()
+                    window.toggle_play()
+                    self.assertEqual(window.radio_retries, 1)
+                    for _ in range(2):
+                        window.radio_retry_at = 0
+                        window.poll_audio()
+                    self.assertEqual(request.call_count, 3)
+                    self.assertFalse(window.is_playing)
+                    self.assertEqual(window.queue.upcoming, [track.id])
+                    window.next()
+                    self.wait_for(lambda: window.current.id == track.id and window.position > 100)
+                    self.assertTrue(window.seekbar.isEnabled())
+                finally:
+                    self.close_window(window)
 
     def test_selecting_a_song_preserves_existing_queue_without_adding_its_folder(self):
         Gst.init(None)
@@ -448,6 +514,12 @@ class WindowTests(unittest.TestCase):
                 return first.inspector.findChildren(QueueList)[-1]
 
             self.assertIn("Location unavailable", view().item(0).text())
+            _cover, title, credit = view().item(0).data(QUEUE_DISPLAY)
+            self.assertTrue(title)
+            self.assertIn("Location unavailable", credit)
+            view().setCurrentRow(0)
+            self.wait_for(lambda: any(child.isVisible() and child.text() == "Retry availability"
+                                      for child in first.inspector.findChildren(QPushButton)))
             view().clearSelection()
             for row in (1, 3):
                 view().item(row).setSelected(True)
@@ -506,7 +578,12 @@ class WindowTests(unittest.TestCase):
                 self.assertIs(window.display_stack.currentWidget(), settings)
                 self.assertFalse(window.player_view.isVisible())
                 self.assertEqual([settings.tabs.tabText(i) for i in range(settings.tabs.count())],
-                                 ["Appearance", "Audio", "Desktop", "Shortcuts"])
+                                 ["Appearance", "Audio", "Desktop", "Shortcuts", "About"])
+                settings.tabs.setCurrentIndex(settings.about_tab)
+                self.assertGreaterEqual(settings.release_choice.count(), 4)
+                self.assertTrue(settings.release_notes.toPlainText())
+                self.assertFalse(settings.auto_update.isChecked())
+                settings.tabs.setCurrentIndex(0)
                 settings.theme.showPopup()
                 options = settings.theme.view()
                 self.qt.processEvents()
@@ -528,10 +605,12 @@ class WindowTests(unittest.TestCase):
                 settings.theme.setCurrentIndex(settings.theme.findData("Light"))
                 settings.choose_accent("#ad493e")
                 settings.language.setCurrentIndex(settings.language.findData("pt-BR"))
+                settings.queue_covers.setChecked(False)
                 with patch.object(window.engine, "configure_dsp", wraps=window.engine.configure_dsp) as dsp:
                     settings.apply()
                     dsp.assert_not_called()
                 self.assertEqual(window.colors()["tint"], "#ad493e")
+                self.assertFalse(window.settings["queue_covers"])
                 self.assertNotEqual(window.windowIcon().cacheKey(), old_icon)
                 self.assertEqual(window.search.placeholderText(), "Buscar na biblioteca")
                 buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)

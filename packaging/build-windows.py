@@ -6,17 +6,18 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 # GStreamer selects these components by name at runtime.
 PLUGINS = """
-aiff apetag app asf audiobuffersplit audioconvert audiofx audiomixer audioparsers audiorate audioresample
+adaptivedemux2 aiff apetag app asf audiobuffersplit audioconvert audiofx audiomixer audioparsers audiorate audioresample
 autodetect coreelements equalizer faad flac gio id3demux isomp4 libav matroska
-level mpg123 ogg opus opusparse playback replaygain spectrum taglib typefindfunctions volume
+level mpegtsdemux mpg123 ogg opus opusparse playback replaygain soup spectrum taglib typefindfunctions volume
 vorbis wavpack wavparse wasapi wasapi2
 """.split()
 REQUIRED = {"aiff", "apetag", "app", "asf", "audiobuffersplit", "audioconvert", "audioresample", "coreelements", "flac", "level", "playback",
-            "spectrum", "typefindfunctions", "volume", "wasapi2", "wavpack"}
+            "soup", "spectrum", "typefindfunctions", "volume", "wasapi2", "wavpack"}
 PYTHON_DEV = {"site-packages", "test", "idlelib", "tkinter", "turtledemo", "ensurepip", "distutils", "venv", "pydoc_data"}
 COPY_IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "*.a", "*.lib", "*.h", "_test*.pyd",
                                      "_ctypes_test*.pyd", "_tkinter*.pyd", "xxlimited*.pyd")
@@ -90,6 +91,8 @@ def package(prefix, out, repo, audio_ffmpeg=None):
         raise RuntimeError(f"Required GStreamer components missing: {REQUIRED - available}; available: {sorted(available)}")
     scanner = next(path for path in prefix.rglob("gst-plugin-scanner.exe") if path.is_file())
     install(scanner, Path("libexec/gstreamer-1.0") / scanner.name)
+    version = tomllib.loads((repo / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    (runtime / target_lib / "site-packages" / "sonora" / "version.txt").write_text(version + "\n", encoding="ascii")
 
     platforms = next(item.parent for item in prefix.rglob("qwindows.dll"))
     for group, names in {"platforms": ("qwindows.dll",), "imageformats": ("qjpeg.dll", "qwebp.dll", "qico.dll")}.items():
@@ -104,6 +107,8 @@ def package(prefix, out, repo, audio_ffmpeg=None):
         if not replacements or not {"libav"} <= available:
             raise RuntimeError("The audio-only FFmpeg build and GStreamer libav plug-in are required.")
         lookup = {name: source for name, source in lookup.items() if not FFMPEG_DLL.fullmatch(name)} | replacements
+    install(prefix / "lib/gio/modules/libgiognutls.dll")
+    install(prefix / "etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", Path("etc/sonora-ca.pem"))
     linked = set()
     objdump = shutil.which("objdump")
     if not objdump:

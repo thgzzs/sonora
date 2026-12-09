@@ -41,14 +41,18 @@ Use the system Python when creating the environment so it can see the distributi
 ## Use Sonora
 
 - Choose **Add music** to import files, watch a folder, or import an M3U, M3U8, or PLS playlist. Watched folders are rescanned at startup and every three minutes. The **Music locations and backup** dialog manages folders, missing files, and database and artwork backups.
-- From a track’s context menu, play it, queue it, favorite it, add it to a playlist, or explicitly edit its file tags. Double-click a track or press Enter to play it. Ctrl+F opens local search.
-- Use the plus button beside **Playlists** to create a manual or rules-based collection. **Manage playlist** lets you rename, duplicate, export, or reorder a manual playlist.
+- From a track’s context menu, play it, queue it, favorite it, add it to a playlist, or explicitly edit its file tags. Double-click a track or press Enter to play it. Ctrl+F opens local search. Use `path:"Live Demos"` to match a filename or folder, or enable **Include similar matches** to look for a near match when the exact search is empty.
+- Use the plus button beside **Playlists** to create a manual or rules-based collection. **Manage playlist** lets you rename, duplicate, export, or reorder a manual playlist. **Undo last saved playlist edit** restores the previous order and removed occurrences until you save another edit or add tracks.
 - The right pane switches between **Playing**, **Queue**, and **Lyrics**. Sonora reads matching local `.lrc` and `.txt` files or supported embedded plain-text lyrics.
 - **Settings** manages themes, density, accent, keyboard shortcuts, devices, ReplayGain, EQ, spectrum, balance, and preamp. The displayed source properties describe the indexed file. When available, sink caps describe what GStreamer negotiated at its sink input. They do not establish what the audio server or hardware delivers.
 - The floating transport has an output menu and a full-screen view. Click its track title to open the full song page, including local lyrics and file details. The compact transport groups additional controls in the overflow menu. Settings also opens a mini player. Playback session, position, queue, and the volume are restored on restart. Playback waits for the listener to press Play.
 - Drag the seek line to preview a time and release to seek. Hover or tab to the line to reveal its waveform. The **Equalizer** button to the left of **Audio output** opens ten vertical bands and presets. Volume and mute control Sonora's playback independently of the equalizer. The default volume shortcuts are Ctrl+Up and Ctrl+Down. The waveform can be disabled in Settings.
 - Press **Ctrl+Shift+F** for Focus mode with blurred album art behind the player, or press **F11** for full screen. The live spectrum behind the track title can be disabled under **Settings → Audio**.
 - Double-click a track or use its **Play** action to play it while preserving the upcoming queue. Use **Play all** to start a folder, album, or playlist in order.
+- The Song and Album pages offer **Online lookup** when you want to preview new details, artwork, or lyrics. Use **Add music → Open stream URL** for a known radio stream, or **Find Internet radio** to search Radio Browser. Every lookup or stream starts from an explicit action.
+- Open **Settings → About** for release notes and update checks. On Windows, the portable updater verifies the published ZIP and installs after Sonora closes. Automatic checking is opt-in.
+- Use **Add music → Discover on Audius** to search and queue public tracks. Saved tracks keep an Audius reference and resolve their audio when played.
+- Use **Add music → Connect music server** to browse a Navidrome collection. Queue its tracks beside local files, or save both in the same Sonora playlist. Sonora starts offline and keeps saved track references when the server is unavailable.
 
 ## Test and build
 

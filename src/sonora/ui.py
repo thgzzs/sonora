@@ -8,13 +8,51 @@ from collections import OrderedDict
 from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractTableModel, QEvent, QEasingCurve, QMimeData, QModelIndex, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QBrush, QColor, QDrag, QFont, QFontDatabase, QGuiApplication, QIcon, QImageReader, QKeySequence, QLinearGradient, QPalette, QRadialGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRegion
+from PySide6.QtCore import QAbstractTableModel, QEvent, QEasingCurve, QMimeData, QModelIndex, QObject, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QVariantAnimation, Signal
+from PySide6.QtGui import QBrush, QColor, QDrag, QFont, QFontDatabase, QGuiApplication, QIcon, QImage, QImageReader, QKeySequence, QLinearGradient, QPalette, QRadialGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRegion
 from PySide6.QtWidgets import QAbstractItemView, QApplication, QComboBox, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QListView, QListWidget, QMenu, QPushButton, QSizePolicy, QSlider, QSpinBox, QStyle, QStyledItemDelegate, QStyleOptionButton, QStyleOptionComboBox, QStyleOptionSpinBox, QStyleOptionViewItem, QStylePainter, QTableView, QToolTip, QVBoxLayout, QWidget
 
 from .library import PAGE, clock
 
 TRACK_DRAG = "application/x-sonora-track-ids"
+QUEUE_DISPLAY = Qt.ItemDataRole.UserRole + 1
+
+
+class WheelScroll(QObject):
+    """Ease classic wheel steps. Leave trackpad gestures and ScrollBar input to Qt."""
+
+    def __init__(self, view, motion_enabled):
+        super().__init__(view)
+        self.bar = view.verticalScrollBar()
+        self.motion_enabled = motion_enabled
+        self.animation = QVariantAnimation(self)
+        self.animation.setDuration(115)
+        self.animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.animation.valueChanged.connect(lambda value: self.bar.setValue(int(value)))
+        self.bar.sliderPressed.connect(self.animation.stop)
+        view.viewport().installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        if event.type() != QEvent.Type.Wheel:
+            return False
+        delta = event.angleDelta()
+        if (not self.motion_enabled() or event.modifiers() != Qt.KeyboardModifier.NoModifier
+                or event.phase() != Qt.ScrollPhase.NoScrollPhase or not event.pixelDelta().isNull()
+                or delta.x() or not delta.y()):
+            self.animation.stop()
+            return False
+        current = self.bar.value()
+        target = self.animation.endValue() if self.animation.state() == QVariantAnimation.State.Running else current
+        if (target - current) * delta.y() > 0:
+            target = current
+        target = max(self.bar.minimum(), min(self.bar.maximum(), target - round(delta.y() * 0.58)))
+        if target == current:
+            return False
+        self.animation.stop()
+        self.animation.setStartValue(current)
+        self.animation.setEndValue(target)
+        self.animation.start()
+        return True
 
 THEMES = {
     "Dark": dict(bg="#101112", rail="#151718", panel="#1b1d1e", raised="#242728", hover="#303334",
@@ -761,6 +799,7 @@ class Artwork:
         self.directory = directory
         self.cache = OrderedDict()
         self.cache_bytes = 0
+        self.ambient_art = OrderedDict()
         self.tint = "#65d9bc"
         self.base = "#101112"
 
@@ -786,6 +825,86 @@ class Artwork:
             _, evicted = self.cache.popitem(last=False)
             self.cache_bytes -= evicted.width() * evicted.height() * 4
         return pixmap
+
+    def ambient_assets(self, key):
+        if not key:
+            return None, None
+        if key not in self.ambient_art:
+            self.ambient_art[key] = self.render_ambilight(key)
+            if len(self.ambient_art) > 96:
+                self.ambient_art.popitem(last=False)
+        self.ambient_art.move_to_end(key)
+        return self.ambient_art[key]
+
+    def render_ambilight(self, key):
+        reader = QImageReader(str(self.directory / key))
+        size = reader.size()
+        if not size.isValid():
+            return None, None
+        scale = 14 / min(size.width(), size.height())
+        if max(size.width(), size.height()) * scale > 100:
+            return None, None
+        reader.setScaledSize(QSize(round(size.width() * scale), round(size.height() * scale)))
+        image = reader.read()
+        if image.isNull():
+            return None, None
+        edge = min(image.width(), image.height())
+        image = image.copy((image.width() - edge) // 2, (image.height() - edge) // 2, edge, edge)
+        tiny = QRectF(image.rect())
+        color = image.scaled(1, 1, Qt.AspectRatioMode.IgnoreAspectRatio,
+                             Qt.TransformationMode.SmoothTransformation).pixelColor(0, 0)
+
+        # Extend the artwork pixels themselves across the padding. The corner pixels
+        # match both adjacent strips, so the color stays continuous around the cover.
+        boundary, pad = 80, 9
+        right = boundary - pad
+        inside = right - pad
+        pixels = QImage(boundary, boundary, QImage.Format.Format_ARGB32_Premultiplied)
+        pixels.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixels)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.drawImage(QRectF(pad, pad, inside, inside), image, tiny)
+        sides = (
+            (QRectF(pad, 0, inside, pad), QRectF(0, 0, edge, 1), (pad, pad, pad, 1)),
+            (QRectF(right, pad, pad, inside), QRectF(edge - 1, 0, 1, edge), (right, pad, boundary - 1, pad)),
+            (QRectF(pad, right, inside, pad), QRectF(0, edge - 1, edge, 1), (pad, right, pad, boundary - 1)),
+            (QRectF(0, pad, pad, inside), QRectF(0, 0, 1, edge), (pad, pad, 1, pad)),
+        )
+        corners = (
+            (0, 0, pad, pad, 0, 0), (right, 0, right, pad, edge - 1, 0),
+            (right, right, right, right, edge - 1, edge - 1), (0, right, pad, right, 0, edge - 1),
+        )
+        for rect, source, _ in sides:
+            painter.drawImage(rect, image, source)
+        for left, top, _, _, sx, sy in corners:
+            painter.fillRect(QRectF(left, top, pad, pad), image.pixelColor(sx, sy))
+        painter.end()
+
+        mask = QImage(boundary, boundary, QImage.Format.Format_ARGB32_Premultiplied)
+        mask.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(mask)
+        painter.fillRect(QRectF(pad, pad, inside, inside), QColor(255, 255, 255, 145))
+
+        def fade(gradient):
+            for position, alpha in ((0., 145), (.33, 73), (.66, 19), (1., 0)):
+                gradient.setColorAt(position, QColor(255, 255, 255, alpha))
+            return gradient
+
+        for rect, _, coords in sides:
+            painter.fillRect(rect, fade(QLinearGradient(*coords)))
+        for left, top, cx, cy, _, _ in corners:
+            painter.fillRect(QRectF(left, top, pad, pad), fade(QRadialGradient(QPointF(cx, cy), pad - 1)))
+        painter.end()
+
+        painter = QPainter(pixels)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+        painter.drawImage(0, 0, mask)
+        painter.end()
+        return color, QPixmap.fromImage(pixels)
+
+    def ambient(self, key):
+        color, _ = self.ambient_assets(key)
+        return blend(self.tint, color, .72) if color else QColor(self.tint)
 
     def _render(self, key, title, size, ratio):
         pixmap = QPixmap(size, size)
@@ -843,17 +962,20 @@ class Artwork:
         picture.setFixedSize(size, size)
         return picture
 
-    def widget(self, key="", title="", size=40):
-        return CoverLabel(self, key, title, size)
+    def widget(self, key="", title="", size=40, *, ambient=False):
+        return CoverLabel(self, key, title, size, ambient)
 
 
 class CoverLabel(QLabel):
-    def __init__(self, artwork, key, title, size):
+    def __init__(self, artwork, key, title, size, ambient=False):
         super().__init__()
         self.artwork = artwork
         self.key = key
         self.title = title
         self.rendered = None
+        self.ambient = ambient
+        self.glow = None
+        self.glow_padding = 0
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setFixedSize(size, size)
 
@@ -868,7 +990,17 @@ class CoverLabel(QLabel):
         state = self.key, self.title, min(self.width(), self.height()), self.devicePixelRatioF()
         if state != self.rendered and state[2] > 0:
             self.rendered = state
-            self.setPixmap(self.artwork.get(*state))
+            self.glow = self.artwork.ambient_assets(self.key)[1] if self.ambient else None
+            self.glow_padding = max(4, min(56, round(state[2] * .115))) if self.glow else 0
+            self.setPixmap(self.artwork.get(state[0], state[1], max(1, state[2] - 2 * self.glow_padding), state[3]))
+
+    def paintEvent(self, event):
+        if self.glow:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            painter.drawPixmap(QRectF(self.rect()), self.glow, QRectF(self.glow.rect()))
+            painter.end()
+        super().paintEvent(event)
 
     def event(self, event):
         result = super().event(event)
@@ -1091,7 +1223,7 @@ class TransportSlider(QSlider):
                 painter.setClipRect(QRectF(left, 0, width, self.height()))
                 painter.fillPath(shape, active)
             painter.restore()
-        height = 4 if self.timeline else 5
+        height = 2.5 if self.timeline else 5
         painter.setBrush(inactive)
         painter.drawRoundedRect(QRectF(track.left(), y - height / 2, span, height), height / 2, height / 2)
         if width:
@@ -1155,6 +1287,46 @@ class Spectrum(QWidget):
         painter.end()
 
 
+class QueueArtwork(QStyledItemDelegate):
+    def __init__(self, parent, art, size):
+        super().__init__(parent)
+        self.art, self.size = art, size
+
+    def sizeHint(self, option, index):
+        return QSize(0, max(self.size + 12, option.fontMetrics.height() * 2 + 13))
+
+    def paint(self, painter, option, index):
+        display = index.data(QUEUE_DISPLAY)
+        if not display:
+            super().paint(painter, option, index)
+            return
+        artwork, title, credit = display
+        rect = option.rect.adjusted(6, 3, -6, -3)
+        if rect.isEmpty():
+            return
+        painter.save()
+        painter.setClipRect(rect)
+        palette = option.palette
+        highlighted = bool(option.state & QStyle.StateFlag.State_Selected)
+        if highlighted or option.state & QStyle.StateFlag.State_MouseOver:
+            shade = blend(palette.color(QPalette.ColorRole.Base),
+                          palette.color(QPalette.ColorRole.Highlight), .19 if highlighted else .10)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(shade)
+            painter.drawRoundedRect(QRectF(rect), 7, 7)
+        if self.size:
+            cover = self.art.get(artwork, title, self.size, painter.device().devicePixelRatioF())
+            painter.drawPixmap(rect.x() + 4, rect.center().y() - self.size // 2, cover)
+        text = rect.adjusted(self.size + 12 if self.size else 5, 0, -5, 0)
+        metrics = option.fontMetrics
+        for value, role, baseline in ((title, QPalette.ColorRole.Text, rect.center().y() - 2),
+                                      (credit, QPalette.ColorRole.PlaceholderText, rect.center().y() + metrics.height() - 2)):
+            painter.setPen(palette.color(role))
+            painter.drawText(text.x(), baseline, metrics.elidedText(value, Qt.TextElideMode.ElideRight, text.width()))
+        painter.restore()
+
+
 class QueueList(QListWidget):
     tracks_dropped = Signal(list, int)
     rows_dropped = Signal(int)
@@ -1162,12 +1334,16 @@ class QueueList(QListWidget):
     remove_selected = Signal()
     undo = Signal()
 
-    def __init__(self):
+    def __init__(self, art=None, cover_size=34):
         super().__init__()
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.drop_row = None
+        if art is not None:
+            self.setItemDelegate(QueueArtwork(self, art, cover_size))
+            self.setUniformItemSizes(True)
+            self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
 
     def selection_rows(self):
         return sorted(self.row(item) for item in self.selectedItems())
@@ -1332,7 +1508,8 @@ class TrackModel(QAbstractTableModel):
                         return f"{track.title} · {status}"
                     return track.title
                 case 2:
-                    return track.artist or self.translate("Unknown artist")
+                    artist = track.artist or self.translate("Unknown artist")
+                    return f"{artist} · {track.server_name}" if track.server_name else artist
                 case 3:
                     return track.album or self.translate("Unknown album")
                 case 4:
@@ -1349,7 +1526,7 @@ class TrackModel(QAbstractTableModel):
             if track.missing:
                 status = self.translate("File missing" if track.missing == 1 else "Location unavailable")
                 return f"{status}\n{track.path}"
-            return track.path
+            return track.server_name if track.server_id else track.path
         return None
 
     def set_active(self, key):

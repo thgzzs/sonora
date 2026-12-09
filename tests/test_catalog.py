@@ -63,6 +63,35 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(self.db.verify_files(lambda: False), 1)
         self.assertTrue(self.db.track(self.second).missing)
 
+    def test_opt_in_nearby_selection_preserves_exact_and_supports_path_scope(self):
+        accented = self.add("São Serenade", "Beyoncé", 3, 0)
+        exact = self.add("Sao", "Junior", 4, 0)
+        self.assertEqual(self.db.tracks(search="Sao", ids=True), [exact])
+        self.assertEqual(self.db.tracks(search='path:"track-3.flac"', ids=True), [accented])
+        if self.db.fts:
+            self.assertIn(accented, self.db.nearby_tracks("Sao"))
+            self.assertIn(accented, self.db.nearby_tracks("Beyonce"))
+            self.assertIn(self.second, self.db.nearby_tracks("Passge"))
+            self.assertEqual(self.db.nearby_tracks('path:"track-3.flac"'), [])
+
+    def test_committed_undo_survives_reopening_and_does_not_overwrite_later_additions(self):
+        key = self.db.write("INSERT INTO playlists(name) VALUES('Order')")
+        self.db.playlist_add(key, [self.first, self.second, self.first])
+        a, b, c = (row[0] for row in self.db.playlist_items(key))
+        self.assertFalse(self.db.playlist_reorder(key, [b, a], remove=[c], expected=[a, c, b]))
+        self.assertTrue(self.db.playlist_reorder(key, [b, a], remove=[c], expected=[a, b, c]))
+        reopened = Catalog(self.tmp.name)
+        self.assertTrue(reopened.undo_playlist(key))
+        rows = reopened.playlist_items(key)
+        self.assertEqual([row[1] for row in rows], [self.first, self.second, self.first])
+        self.assertEqual([row[0] for row in rows[:2]], [a, b])
+        self.assertFalse(reopened.undo_playlist(key))
+        third = rows[-1][0]
+        self.assertTrue(reopened.playlist_reorder(key, [a, third], remove=[b]))
+        reopened.playlist_add(key, [self.second])
+        self.assertFalse(reopened.undo_playlist(key))
+        self.assertEqual(reopened.tracks(playlist=key, ids=True), [self.first, self.first, self.second])
+
     def test_playlist_duplicates_reorder_remove_and_smart(self):
         pid = self.db.write("INSERT INTO playlists(name) VALUES ('Collected')")
         self.db.playlist_add(pid, [self.first, self.second, self.first])

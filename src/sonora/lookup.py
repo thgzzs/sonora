@@ -1,0 +1,265 @@
+"""Explicit previews for online metadata, cover art and lyrics."""
+from __future__ import annotations
+
+from queue import Empty, SimpleQueue
+from sqlite3 import Error as DatabaseError
+from threading import Event, Thread
+from time import monotonic
+
+from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QSize, Qt, QTimer
+from PySide6.QtGui import QImageReader, QPixmap
+from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QListWidget, QProgressDialog, QPlainTextEdit
+
+from .library import PAGE
+from .lyrics import load_lyrics, parse_lyrics
+from .online import LookupError, OnlineClient
+from .tags import FIELDS, MULTIPLE, prepare_tags, validate_tags
+from .ui import button, label, stack
+
+
+def fetch(host, provider, action, *, timeout=15, message=None):
+    """Run an on-demand request while the modal progress dialog pumps the event loop."""
+    canceled = Event()
+    results = SimpleQueue()
+
+    def work():
+        try:
+            results.put((action(canceled), None))
+        except (LookupError, OSError, ValueError) as exc:
+            results.put((None, str(exc)))
+
+    dialog = QProgressDialog(host.text(message or "Looking up on {provider}…").format(provider=provider),
+                             host.text("Cancel"), 0, 0, host)
+    dialog.setWindowTitle(provider)
+    dialog.setWindowModality(Qt.WindowModality.WindowModal)
+    dialog.setMinimumDuration(0)
+    dialog.canceled.connect(canceled.set)
+    timer = QTimer(dialog)
+    result = None
+    deadline = monotonic() + timeout
+
+    def finish():
+        nonlocal result
+        try:
+            result, error = results.get_nowait()
+        except Empty:
+            if monotonic() >= deadline:
+                canceled.set()
+                dialog.reject()
+                host.notify("Online lookup timed out.")
+            return
+        dialog.accept()
+        if error:
+            host.notify(error)
+
+    timer.timeout.connect(finish)
+    timer.start(45)
+    Thread(target=work, name=f"Sonora {provider}", daemon=True).start()
+    dialog.exec()
+    canceled.set()
+    timer.stop()
+    dialog.deleteLater()
+    return result
+
+
+def choose(host, title, entries):
+    if not entries:
+        host.notify("No matching online results.")
+        return None
+    dialog = QDialog(host)
+    dialog.setWindowTitle(host.text(title))
+    dialog.resize(580, 285)
+    layout = stack(dialog, margins=14, spacing=7)
+    choices = QListWidget()
+    choices.setWordWrap(True)
+    choices.addItems(entries)
+    choices.setCurrentRow(0)
+    choices.itemActivated.connect(dialog.accept)
+    layout.addWidget(choices, 1)
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+    return choices.currentRow() if dialog.exec() == QDialog.DialogCode.Accepted else None
+
+
+def online_menu(host, anchor, track, album=None):
+    from .ui import PlayerMenu
+
+    menu = PlayerMenu(host)
+    menu.addAction(host.text("Look up details…"), lambda: lookup(host, track, album, "details"))
+    menu.addAction(host.text("Find cover…"), lambda: lookup(host, track, album, "cover"))
+    if album is None:
+        menu.addAction(host.text("Find lyrics…"), lambda: lookup(host, track, None, "lyrics"))
+        menu.addAction(host.text("Write library details to file…"), lambda: write_details(host, track))
+    menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
+
+
+def lookup(host, track, album, kind):
+    if not hasattr(host, "online_client"):
+        host.online_client = OnlineClient()
+    client = host.online_client
+    if kind == "lyrics":
+        lookup_lyrics(host, client, track)
+        return
+    release = host.db.online_details(track.id)[0]
+    pick = None
+    if kind != "cover" or not release:
+        matches = fetch(host, "MusicBrainz", lambda stop: client.recordings(track, stop))
+        if matches is None:
+            return
+        selected = choose(host, "Choose a MusicBrainz release", [caption for _, caption, _ in matches])
+        if selected is None:
+            return
+        release, _, pick = matches[selected]
+    tracks = [track]
+    if album is not None:
+        tracks = []
+        for offset in range(0, 501, PAGE):
+            tracks.extend(host.db.tracks(group=("album", album), sort="album", offset=offset, limit=PAGE))
+            if len(tracks) < offset + PAGE:
+                break
+        if not any(item.id == track.id for item in tracks) or len(tracks) > 500:
+            host.notify("The album changed or exceeds 500 tracks. Open it again or look up individual songs.")
+            return
+    if kind == "cover":
+        data = fetch(host, "Cover Art Archive", lambda stop: client.cover(release, stop))
+        if data is None:
+            return
+        if not preview_cover(host, data, len(tracks)):
+            return
+        try:
+            cover = host.db.store_artwork(data)
+        except (OSError, ValueError) as exc:
+            host.notify(str(exc))
+            return
+        apply(host, tracks, album, release=release, cover=cover)
+    else:
+        fields = preview_details(host, track, pick, len(tracks), album is not None)
+        if fields is not None:
+            apply(host, tracks, album, fields=fields, release=release)
+
+
+def preview_details(host, track, proposed, count, album):
+    dialog = QDialog(host)
+    dialog.setWindowTitle(host.text("Preview library details"))
+    dialog.resize(530, 250)
+    layout = stack(dialog, margins=15, spacing=8)
+    layout.addWidget(label(host.text("Apply selected fields to {count} library track(s).").format(count=count), "muted"))
+    boxes = {}
+    for _, title, field in FIELDS:
+        if album and field not in ("album", "album_artist", "year"):
+            continue
+        value = proposed.get(field)
+        if not value or value == getattr(track, field):
+            continue
+        row = label(f"{host.text(title)}  ·  {getattr(track, field) or '—'}  →  {value}")
+        row.setWordWrap(True)
+        check = QCheckBox(host.text("Apply {field}").format(field=host.text(title)))
+        check.setChecked(True)
+        layout.addWidget(row)
+        layout.addWidget(check)
+        boxes[field] = check
+    if not boxes:
+        layout.addWidget(label(host.text("The details already match. Apply to remember the release for artwork."), "muted"))
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Apply | QDialogButtonBox.StandardButton.Cancel)
+    buttons.button(QDialogButtonBox.StandardButton.Apply).clicked.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+    if dialog.exec() == QDialog.DialogCode.Accepted:
+        return {field: proposed[field] for field, check in boxes.items() if check.isChecked()}
+    return None
+
+
+def preview_cover(host, data, count):
+    buffer = QBuffer()
+    buffer.setData(QByteArray(data))
+    buffer.open(QIODevice.OpenModeFlag.ReadOnly)
+    reader = QImageReader(buffer)
+    size = reader.size()
+    if not size.isValid() or size.width() * size.height() > 10_000_000:
+        host.notify("The provider returned an invalid cover image.")
+        return False
+    reader.setScaledSize(size.scaled(QSize(300, 300), Qt.AspectRatioMode.KeepAspectRatio))
+    image = reader.read()
+    if image.isNull():
+        host.notify("The provider returned an invalid cover image.")
+        return False
+    dialog = QDialog(host)
+    dialog.setWindowTitle(host.text("Preview cover from Cover Art Archive"))
+    layout = stack(dialog, margins=15, spacing=10)
+    artwork = label()
+    artwork.setPixmap(QPixmap.fromImage(image))
+    layout.addWidget(artwork, 0, Qt.AlignmentFlag.AlignHCenter)
+    layout.addWidget(label(host.text("Set this cover for {count} library track(s).").format(count=count), "muted"))
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Apply | QDialogButtonBox.StandardButton.Cancel)
+    buttons.button(QDialogButtonBox.StandardButton.Apply).clicked.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+    return dialog.exec() == QDialog.DialogCode.Accepted
+
+
+def lookup_lyrics(host, client, track):
+    if load_lyrics(track):
+        host.notify("This track already has local lyrics.")
+        return
+    results = fetch(host, "LRCLIB", lambda stop: client.lyrics(track, stop))
+    if results is None:
+        return
+    selected = choose(host, "Choose lyrics from LRCLIB", [caption for caption, _ in results])
+    if selected is None:
+        return
+    caption, words = results[selected]
+    dialog = QDialog(host)
+    dialog.resize(480, 400)
+    dialog.setWindowTitle(host.text("Preview lyrics"))
+    layout = stack(dialog, margins=15, spacing=8)
+    heading = label(caption, "muted")
+    heading.setWordWrap(True)
+    layout.addWidget(heading)
+    preview = QPlainTextEdit()
+    preview.setReadOnly(True)
+    preview.setPlainText("\n".join(line for _, line in parse_lyrics(words)))
+    layout.addWidget(preview, 1)
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Apply | QDialogButtonBox.StandardButton.Cancel)
+    buttons.button(QDialogButtonBox.StandardButton.Apply).clicked.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+    if dialog.exec() == QDialog.DialogCode.Accepted:
+        apply(host, [track], None, lyrics=words)
+
+
+def write_details(host, track):
+    if track.cue_path:
+        host.notify("Edit the CUE sheet for logical track metadata, or select the source file to edit its tags.")
+        return
+    allowed = {"title", "artist", "album", "album_artist", "year"}
+    try:
+        values = {key: str(getattr(track, field)) for key, _, field in FIELDS if field in allowed}
+        fields = validate_tags({key: value.replace(" · ", "; ") if key in MULTIPLE else value
+                                for key, value in values.items()})
+    except ValueError as exc:
+        host.notify(str(exc))
+        return
+    host.run_library_job(lambda stop, progress: prepare_tags([track.path], fields, stop, progress),
+                         "Reading current tags…", host.preview_tags)
+
+
+def apply(host, tracks, album, **changes):
+    try:
+        host.db.apply_online_details(tracks, **changes)
+    except (OSError, ValueError, DatabaseError) as exc:
+        host.notify(str(exc))
+        return
+    host.reload_current()
+    if host.current and changes.get("lyrics") is not None and host.current.id == tracks[0].id:
+        host.lyrics = host.track_lyrics(host.current)
+        host.update_inspector()
+    host.refresh_mode()
+    if album is not None and changes.get("fields"):
+        fresh = host.db.track(tracks[0].id)
+        host.navigate("Album", (fresh.album, fresh.album_artist or fresh.artist))
+    else:
+        host.capture_page()
+        host.render()
+    host.notify("Online selection saved to the library.")

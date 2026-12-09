@@ -34,6 +34,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
     SetEnvironmentVariableW(L"QT_PLUGIN_PATH", config);
     swprintf(config, ARRAYSIZE(config), L"%ls\\runtime\\lib\\girepository-1.0", root);
     SetEnvironmentVariableW(L"GI_TYPELIB_PATH", config);
+    swprintf(config, ARRAYSIZE(config), L"%ls\\runtime\\lib\\gio\\modules", root);
+    SetEnvironmentVariableW(L"GIO_EXTRA_MODULES", config);
+    swprintf(config, ARRAYSIZE(config), L"%ls\\runtime\\etc\\sonora-ca.pem", root);
+    SetEnvironmentVariableW(L"SSL_CERT_FILE", config);
     swprintf(config, ARRAYSIZE(config), L"%ls\\runtime\\lib\\gstreamer-1.0", root);
     SetEnvironmentVariableW(L"GST_PLUGIN_SYSTEM_PATH_1_0", config);
     SetEnvironmentVariableW(L"GST_PLUGIN_PATH_1_0", NULL);
@@ -55,17 +59,31 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
     /* Keep the bundled interpreter and its helpers in an unnamed, per-launch job. */
     HANDLE job = CreateJobObjectW(NULL, NULL);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
     if (!job || !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
         if (job) CloseHandle(job);
         free(command);
         return fail(L"Windows could not set up Sonora's process cleanup.");
     }
+    SECURITY_ATTRIBUTES inherit = {sizeof(inherit), NULL, TRUE};
+    HANDLE shutdown = CreateEventW(&inherit, TRUE, FALSE, NULL);
+    if (!shutdown) {
+        CloseHandle(job);
+        free(command);
+        return fail(L"Windows could not set up Sonora's shutdown event.");
+    }
+    wchar_t value[32];
+    swprintf(value, ARRAYSIZE(value), L"%llu", (unsigned long long)(ULONG_PTR)shutdown);
+    SetEnvironmentVariableW(L"SONORA_SHUTDOWN_HANDLE", value);
+    swprintf(value, ARRAYSIZE(value), L"%lu", (unsigned long)GetCurrentProcessId());
+    SetEnvironmentVariableW(L"SONORA_LAUNCHER_PID", value);
+    SetEnvironmentVariableW(L"SONORA_PORTABLE_ROOT", root);
     STARTUPINFOW startup = {.cb = sizeof(startup)};
     PROCESS_INFORMATION process;
-    BOOL launched = CreateProcessW(target, command, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &startup, &process);
+    BOOL launched = CreateProcessW(target, command, NULL, NULL, TRUE, CREATE_SUSPENDED, NULL, NULL, &startup, &process);
     free(command);
     if (!launched) {
+        CloseHandle(shutdown);
         CloseHandle(job);
         return fail(L"Sonora could not start. Extract the entire archive before opening Sonora.exe.");
     }
@@ -73,13 +91,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
         TerminateProcess(process.hProcess, 1);
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
+        CloseHandle(shutdown);
         CloseHandle(job);
         return fail(L"Windows could not start Sonora in its process group.");
     }
     CloseHandle(process.hThread);
-    WaitForSingleObject(process.hProcess, INFINITE);
+    HANDLE signals[] = {process.hProcess, shutdown};
+    DWORD waited = WaitForMultipleObjects(ARRAYSIZE(signals), signals, FALSE, INFINITE);
     DWORD result = 1;
-    GetExitCodeProcess(process.hProcess, &result);
+    if (waited == WAIT_OBJECT_0 ||
+            (waited == WAIT_OBJECT_0 + 1 && WaitForSingleObject(process.hProcess, 12000) == WAIT_OBJECT_0)) {
+        GetExitCodeProcess(process.hProcess, &result);
+    } else {
+        TerminateJobObject(job, 1);
+        WaitForSingleObject(process.hProcess, 3000);
+    }
+    CloseHandle(shutdown);
     CloseHandle(job);
     CloseHandle(process.hProcess);
     return (int)result;

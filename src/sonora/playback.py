@@ -1,6 +1,7 @@
 """GStreamer playback adapter and the application's ordered play queue."""
 from __future__ import annotations
 
+import os
 import random
 import sys
 import threading
@@ -11,7 +12,7 @@ import gi
 gi.require_version("Gst", "1.0")
 gi.require_version("GstAudio", "1.0")
 gi.require_version("GstPbutils", "1.0")
-from gi.repository import GLib, Gst, GstAudio, GstPbutils
+from gi.repository import Gio, GLib, Gst, GstAudio, GstPbutils
 
 
 AUDIO_QUEUE_MS = 30
@@ -50,7 +51,31 @@ class AudioEngine:
         self.master_volume = (1.0, False)
         self.pipeline.connect("about-to-finish", self._about_to_finish)
         self.pipeline.connect("element-setup", self.setup_output)
+        self.pipeline.connect("source-setup", self.setup_stream_source)
+        self.live = False
+        self.radio_http = 0
+        self.remote = False
+        self.remote_ready = False
+        self.remote_seekable = False
         self.configure_dsp()
+
+    def setup_stream_source(self, pipeline, source):
+        if self.live or self.remote:
+            settings = [("timeout", 8), ("retries", 0), ("user-agent", "Sonora music player")]
+            if self.live:
+                settings.append(("iradio-mode", True))
+            if self.remote:
+                settings.append(("automatic-redirect", False))
+            for name, value in settings:
+                if source.find_property(name) is not None:
+                    source.set_property(name, value)
+            if source.find_property("tls-database") is not None:
+                certificates = os.environ.get("SSL_CERT_FILE")
+                if certificates and Path(certificates).is_file():
+                    try:
+                        source.set_property("tls-database", Gio.TlsFileDatabase.new(certificates))
+                    except GLib.Error:
+                        pass
 
     def setup_output(self, _pipeline, element):
         parent = element.get_parent()
@@ -102,8 +127,29 @@ class AudioEngine:
         self.segment_start = self.segment_end = 0
         self.wanted = Gst.State.NULL
         self.pipeline.set_state(Gst.State.NULL)
+        self.live = self.remote = self.remote_ready = self.remote_seekable = False
+        self.radio_http = 0
         while self.bus.pop():
             pass
+
+    def load_stream(self, uri):
+        return self.load_network(uri, live=True)
+
+    def load_network(self, uri, *, live=False, offset=0):
+        self.stop()
+        self.live = live
+        self.remote = not live
+        self.pipeline.set_property("uri", uri)
+        if "rgvolume" in self.filters:
+            self.filters["rgvolume"].set_property("fallback-gain", 0.0)
+        self.pending_seek = offset if offset and self.remote else None
+        self.wanted = Gst.State.PLAYING
+        requested = Gst.State.PAUSED if self.pending_seek is not None else self.wanted
+        return self.pipeline.set_state(requested) != Gst.StateChangeReturn.FAILURE
+
+    def query_remote_seek(self):
+        query = Gst.Query.new_seeking(Gst.Format.TIME)
+        return self.pipeline.query(query) and query.parse_seeking()[1]
 
     def load(self, path, *, playing=True, offset=0, following=None, gain=0.0, following_gain=0.0,
              segment=(0, 0)):
@@ -199,13 +245,28 @@ class AudioEngine:
                 selected_output_failed = (self.device and self.sink and message.src
                                           and (message.src == self.sink or message.src.has_as_ancestor(self.sink))
                                           and GLib.quark_from_string(error.domain) == Gst.ResourceError.quark())
-                events.append(("output-error" if selected_output_failed else "error", error.message))
+                if self.live and not selected_output_failed:
+                    events.append(("radio-error", self.radio_error(error)))
+                else:
+                    reason = ("The music server track could not play. Retry it or choose Next."
+                              if self.remote else error.message)
+                    events.append(("output-error" if selected_output_failed else "error", reason))
             elif kind == Gst.MessageType.STREAM_START:
                 with self.lock:
                     if self.started and self.handoff:
                         events.append(("advance", self.handoff))
                         self.handoff = None
                     self.started = True
+            elif kind == Gst.MessageType.ASYNC_DONE and self.remote and not self.remote_ready:
+                self.remote_ready = True
+                self.remote_seekable = bool(self.query_remote_seek())
+                offset = self.pending_seek
+                self.pending_seek = None
+                if offset and self.remote_seekable:
+                    self.seek(offset)
+                if offset is not None:
+                    self.pipeline.set_state(self.wanted)
+                events.append(("server-ready", None))
             elif kind == Gst.MessageType.ASYNC_DONE and self.pending_seek is not None:
                 offset = self.pending_seek
                 self.pending_seek = None
@@ -213,8 +274,20 @@ class AudioEngine:
                     events.append(("error", "The decoder could not seek to the CUE track boundary."))
                     break
                 self.pipeline.set_state(self.wanted)
+            elif kind == Gst.MessageType.ASYNC_DONE and self.live:
+                events.append(("radio-ready", None))
+            elif kind == Gst.MessageType.TAG and self.live:
+                tags = message.parse_tag()
+                found_title, title = tags.get_string("title")
+                found_artist, artist = tags.get_string("artist")
+                if found_title or found_artist:
+                    events.append(("radio-tags", (title if found_title else "", artist if found_artist else "")))
             elif kind == Gst.MessageType.ELEMENT:
                 structure = message.get_structure()
+                if self.live and structure and structure.get_name() == "http-headers":
+                    code = structure.get_value("http-status-code")
+                    if type(code) is int:
+                        self.radio_http = code
                 if structure and structure.get_name() == "spectrum":
                     # get_value cannot marshal GstValueList without the optional gst-python overrides.
                     ok, values = structure.get_list("magnitude")
@@ -223,6 +296,22 @@ class AudioEngine:
             elif kind == Gst.MessageType.EOS:
                 events.append(("ended", None))
         return events
+
+    def radio_error(self, error):
+        status = self.radio_http
+        if status >= 400:
+            return f"The station returned HTTP {status}.", status < 500 and status not in (408, 429), False
+        domain = GLib.quark_from_string(error.domain)
+        if domain == Gst.ResourceError.quark() and error.code == Gst.ResourceError.NOT_FOUND:
+            return "The station address is unavailable.", True, False
+        if domain == Gst.StreamError.quark():
+            if error.code in (Gst.StreamError.TYPE_NOT_FOUND, Gst.StreamError.WRONG_TYPE):
+                return "The station address did not return a supported audio stream.", True, True
+            if error.code == Gst.StreamError.CODEC_NOT_FOUND:
+                return "The station uses an audio codec that is unavailable.", True, False
+        if "certificate" in error.message.casefold():
+            return "The station’s HTTPS certificate could not be verified.", True, False
+        return "Could not connect to the station. Check the address and connection.", False, False
 
     def devices(self):
         if self.monitor is None:
@@ -259,6 +348,11 @@ class AudioEngine:
     @staticmethod
     def supports(name):
         return bool(Gst.ElementFactory.find(name))
+
+    def spectrum_messages(self, enabled):
+        spectrum = self.filters.get("spectrum")
+        if spectrum is not None and spectrum.get_property("post-messages") != enabled:
+            spectrum.set_property("post-messages", enabled)
 
     def configure_dsp(self, *, replaygain=False, album_gain=False, bands=(), preamp=0, balance=0,
                       spectrum=False, spectrum_bands=32):

@@ -1,7 +1,11 @@
 """Decode a bounded peak envelope independently of the playback pipeline."""
 from __future__ import annotations
 
+import sqlite3
+import struct
 from collections import OrderedDict
+from contextlib import closing
+from hashlib import blake2b
 from pathlib import Path
 from time import monotonic
 
@@ -10,6 +14,37 @@ from PySide6.QtCore import QObject, QThread, Signal
 from .playback import GLib, Gst
 
 PEAKS = 320
+DISK_ENTRIES = 512
+
+
+def read_or_decode(store, key, decode, canceled):
+    if canceled():
+        return ()
+    if store is None:
+        return decode()
+    # Include the cache format version and the file revision/CUE range in the key.
+    token = blake2b(repr((1, key)).encode(errors="surrogatepass"), digest_size=20).digest()
+    try:
+        with closing(sqlite3.connect(store, timeout=.1)) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS peaks (token BLOB UNIQUE NOT NULL, envelope BLOB NOT NULL)")
+            cached = db.execute("SELECT envelope FROM peaks WHERE token=?", (token,)).fetchone()
+            data = cached[0] if cached else None
+            if isinstance(data, bytes) and 0 < len(data) <= PEAKS * 4 and len(data) % 4 == 0:
+                values = tuple(value for value, in struct.iter_unpack("<f", data))
+                if all(0 <= value <= 1 for value in values):
+                    return values
+    except (OSError, sqlite3.Error, struct.error):
+        return decode()
+    peaks = decode()
+    if peaks and not canceled():
+        try:
+            with closing(sqlite3.connect(store, timeout=.1)) as db, db:
+                db.execute("INSERT OR REPLACE INTO peaks VALUES(?,?)", (token, struct.pack(f"<{len(peaks)}f", *peaks)))
+                db.execute("DELETE FROM peaks WHERE rowid IN (SELECT rowid FROM peaks ORDER BY rowid DESC LIMIT -1 OFFSET ?)",
+                           (DISK_ENTRIES,))
+        except (OSError, sqlite3.Error):
+            pass
+    return peaks
 
 
 def select_audio_stream(_source, collection, stream):
@@ -111,12 +146,15 @@ class PeakJob(QThread):
     def __init__(self, key, parent):
         super().__init__(parent)
         self.key = key
+        self.store = parent.store
         self.peaks = None
 
     def run(self):
         path, duration, _, _, start, end = self.key
         try:
-            peaks = decode_peaks(path, duration, self.isInterruptionRequested, start, end)
+            canceled = self.isInterruptionRequested
+            peaks = read_or_decode(self.store, self.key,
+                                   lambda: decode_peaks(path, duration, canceled, start, end), canceled)
         except (ValueError, TypeError, OSError, GLib.Error):
             peaks = ()
         if not self.isInterruptionRequested():
@@ -124,11 +162,12 @@ class PeakJob(QThread):
 
 
 class WaveformLoader(QObject):
-    """Load the current track with one low-priority worker and an in-memory LRU."""
+    """Load the current track with one low-priority worker and bounded caches."""
     updated = Signal(object)
 
-    def __init__(self, parent):
+    def __init__(self, parent, directory=None):
         super().__init__(parent)
+        self.store = Path(directory) / "waveforms.sqlite3" if directory is not None else None
         self.track = None
         self.key = None
         self.job = None
