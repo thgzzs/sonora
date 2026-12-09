@@ -132,19 +132,26 @@ class ServerBrowser(QDialog):
         tabs = QWidget()
         row = stack(tabs, horizontal=True, spacing=5)
         self.tabs = {}
-        for name in (("Search",) if discovery else ("Albums", "Artists", "Search")):
+        for name in (() if discovery else ("Albums", "Artists", "Search")):
             control = button(host.text(name), lambda page=name: self.change_page(page), style="nav")
             row.addWidget(control)
             self.tabs[name] = control
         row.addStretch()
         if not discovery:
             row.addWidget(button(host.text("Sign in…"), self.sign_in_again, style="flat"))
-        layout.addWidget(tabs)
+        if not discovery:
+            layout.addWidget(tabs)
+        self.search_row = QWidget()
+        query_tools = stack(self.search_row, horizontal=True, spacing=6)
         self.query = QLineEdit()
         self.query.setPlaceholderText(host.text("Search Audius" if discovery else "Search songs on this server"))
         self.query.setMaxLength(250)
-        self.query.returnPressed.connect(lambda: self.change_page("Search", search=self.query.text().strip()))
-        layout.addWidget(self.query)
+        self.query.returnPressed.connect(self.submit_search)
+        self.search_button = button(host.text("Search Audius" if discovery else "Search"), self.submit_search, style="primary")
+        self.search_button.setAutoDefault(False)
+        query_tools.addWidget(self.query, 1)
+        query_tools.addWidget(self.search_button)
+        layout.addWidget(self.search_row)
         self.heading = label("", "caption")
         self.heading.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.heading)
@@ -163,8 +170,12 @@ class ServerBrowser(QDialog):
         for control in (self.back, self.previous, self.forward):
             row.addWidget(control)
         row.addStretch()
-        row.addWidget(button(host.text("Retry"), self.refresh, style="flat"))
-        row.addWidget(button(host.text("Close"), self.accept, style="primary"))
+        retry = button(host.text("Retry"), self.refresh, style="flat")
+        close = button(host.text("Close"), self.accept, style="flat")
+        for control in (self.back, self.previous, self.forward, retry, close, *self.tabs.values()):
+            control.setAutoDefault(False)
+        row.addWidget(retry)
+        row.addWidget(close)
         layout.addWidget(footer)
         self.history = []
         self.loading = False
@@ -178,10 +189,25 @@ class ServerBrowser(QDialog):
     def notify(self, message):
         self.status.setText(self.text(message))
 
+    def submit_search(self):
+        phrase = self.query.text().strip()
+        if phrase:
+            self.change_page("Search", search=phrase)
+        else:
+            self.notify("Enter a track title or artist. Try “chill” on Audius." if self.discovery
+                        else "Enter a title, artist or album to search.")
+            self.query.setFocus()
+
     def change_page(self, page, item=None, search=""):
         if self.loading:
             return
-        self.history.append(self.page)
+        if page == "Search" and not search and self.page[0] == "Search":
+            self.query.setFocus()
+            return
+        if page != "Search" or self.page[0] != "Search":
+            self.history.append(self.page)
+        if page == "Search" and not search and self.page[0] != "Search":
+            search = self.query.text().strip()
         self.page = page, item or {}, search, 0
         self.refresh()
 
@@ -209,7 +235,7 @@ class ServerBrowser(QDialog):
         page, item, search, offset = self.page
         for name, tab in self.tabs.items():
             chosen(tab, page == name)
-        self.query.setVisible(page == "Search")
+        self.search_row.setVisible(page == "Search")
         self.heading.setText(remote_text(item, "name") or self.text(page))
         self.back.setEnabled(bool(self.history))
         self.previous.setEnabled(offset > 0)
@@ -217,16 +243,24 @@ class ServerBrowser(QDialog):
         try:
             if page == "Search" and not search:
                 self.query.setFocus()
-                self.notify("Enter a title, artist or album and press Return.")
+                self.notify("Enter a track title or artist. Try “chill” on Audius." if self.discovery
+                            else "Enter a title, artist or album to search.")
                 return
             items = fetch(self, "Audius" if self.discovery else "Music server", lambda stop: self.client.browse(
                 stop, page, offset, key=remote_text(item, "id"), query=search))
             if items is None:
                 return
             self.forward.setEnabled(len(items) > SERVER_PAGE)
+            if self.discovery:
+                self.heading.setText(search)
+            hidden_matches = any(item is None for item in items[:SERVER_PAGE])
             items = [item for item in items[:SERVER_PAGE] if item is not None]
             if not items:
-                self.notify("No playable Audius tracks on this page." if self.discovery else "No results on this music server.")
+                if self.discovery:
+                    self.notify("These Audius matches are unavailable for public playback." if hidden_matches
+                                else "No tracks matched on Audius. Try a different title or artist.")
+                else:
+                    self.notify("No results on this music server.")
             elif page in ("Album", "Search"):
                 self.show_tracks(items, item)
             else:
@@ -279,7 +313,9 @@ class ServerBrowser(QDialog):
         if self.page[0] == "Album" and tracks[0].remote_cover:
             actions.append(("Load cover", lambda: self.fetch_cover(tracks[0].remote_cover, items, album)))
         for index, (title, action) in enumerate(actions):
-            toolbar.addWidget(button(self.text(title), action, style="flat"), index // 3, index % 3)
+            control = button(self.text(title), action, style="flat")
+            control.setAutoDefault(False)
+            toolbar.addWidget(control, index // 3, index % 3)
         self.results.addLayout(toolbar)
         listing.selectRow(0)
 

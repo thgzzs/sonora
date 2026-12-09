@@ -5,8 +5,9 @@ import json
 import re
 from collections import OrderedDict
 from threading import Lock
+from ssl import SSLCertVerificationError
 from time import monotonic
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID
@@ -90,7 +91,9 @@ class OnlineClient:
                     if exc.code == 404:
                         raise LookupError(f"{provider} has no result for this selection.") from None
                     raise LookupError(f"{provider} returned HTTP {exc.code}.") from None
-            except (OSError, URLError):
+            except OSError as error:
+                if isinstance(getattr(error, "reason", error), SSLCertVerificationError):
+                    raise LookupError(f"The HTTPS certificate for {provider} could not be verified.") from None
                 raise LookupError(f"Could not reach {provider}. Check the connection and try again.") from None
             if cache:
                 self.cache[url] = monotonic() + 600, payload
@@ -160,9 +163,9 @@ class OnlineClient:
             if name:
                 caption = " · ".join(filter(None, (name, text_field(row.get("country")), text_field(row.get("language")),
                                                     text_field(row.get("codec")))))
-                direct = row.get("url_resolved") or row.get("url")
-                direct = direct if isinstance(direct, str) and len(direct) <= 2048 else ""
-                matches.append((key, name, caption, direct))
+                urls = tuple(dict.fromkeys(url for field in ("url_resolved", "url")
+                                           if isinstance(url := row.get(field), str) and 0 < len(url) <= 2048))
+                matches.append((key, name, caption, urls))
         return matches
 
     def station_stream(self, key, canceled):

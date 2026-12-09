@@ -53,6 +53,7 @@ class AudioEngine:
         self.pipeline.connect("element-setup", self.setup_output)
         self.pipeline.connect("source-setup", self.setup_stream_source)
         self.live = False
+        self.radio_http = 0
         self.remote = False
         self.remote_ready = False
         self.remote_seekable = False
@@ -68,7 +69,7 @@ class AudioEngine:
             for name, value in settings:
                 if source.find_property(name) is not None:
                     source.set_property(name, value)
-            if sys.platform == "win32" and source.find_property("tls-database") is not None:
+            if source.find_property("tls-database") is not None:
                 certificates = os.environ.get("SSL_CERT_FILE")
                 if certificates and Path(certificates).is_file():
                     try:
@@ -127,6 +128,7 @@ class AudioEngine:
         self.wanted = Gst.State.NULL
         self.pipeline.set_state(Gst.State.NULL)
         self.live = self.remote = self.remote_ready = self.remote_seekable = False
+        self.radio_http = 0
         while self.bus.pop():
             pass
 
@@ -243,9 +245,12 @@ class AudioEngine:
                 selected_output_failed = (self.device and self.sink and message.src
                                           and (message.src == self.sink or message.src.has_as_ancestor(self.sink))
                                           and GLib.quark_from_string(error.domain) == Gst.ResourceError.quark())
-                reason = ("The music server track could not play. Retry it or choose Next."
-                          if self.remote else error.message)
-                events.append(("output-error" if selected_output_failed else "error", reason))
+                if self.live and not selected_output_failed:
+                    events.append(("radio-error", self.radio_error(error)))
+                else:
+                    reason = ("The music server track could not play. Retry it or choose Next."
+                              if self.remote else error.message)
+                    events.append(("output-error" if selected_output_failed else "error", reason))
             elif kind == Gst.MessageType.STREAM_START:
                 with self.lock:
                     if self.started and self.handoff:
@@ -279,6 +284,10 @@ class AudioEngine:
                     events.append(("radio-tags", (title if found_title else "", artist if found_artist else "")))
             elif kind == Gst.MessageType.ELEMENT:
                 structure = message.get_structure()
+                if self.live and structure and structure.get_name() == "http-headers":
+                    code = structure.get_value("http-status-code")
+                    if type(code) is int:
+                        self.radio_http = code
                 if structure and structure.get_name() == "spectrum":
                     # get_value cannot marshal GstValueList without the optional gst-python overrides.
                     ok, values = structure.get_list("magnitude")
@@ -287,6 +296,22 @@ class AudioEngine:
             elif kind == Gst.MessageType.EOS:
                 events.append(("ended", None))
         return events
+
+    def radio_error(self, error):
+        status = self.radio_http
+        if status >= 400:
+            return f"The station returned HTTP {status}.", status < 500 and status not in (408, 429), False
+        domain = GLib.quark_from_string(error.domain)
+        if domain == Gst.ResourceError.quark() and error.code == Gst.ResourceError.NOT_FOUND:
+            return "The station address is unavailable.", True, False
+        if domain == Gst.StreamError.quark():
+            if error.code in (Gst.StreamError.TYPE_NOT_FOUND, Gst.StreamError.WRONG_TYPE):
+                return "The station address did not return a supported audio stream.", True, True
+            if error.code == Gst.StreamError.CODEC_NOT_FOUND:
+                return "The station uses an audio codec that is unavailable.", True, False
+        if "certificate" in error.message.casefold():
+            return "The station’s HTTPS certificate could not be verified.", True, False
+        return "Could not connect to the station. Check the address and connection.", False, False
 
     def devices(self):
         if self.monitor is None:

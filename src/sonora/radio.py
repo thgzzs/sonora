@@ -1,7 +1,8 @@
 """Saved Internet radio stations and song bookmarks."""
 import re
 from urllib.parse import urljoin, urlsplit, urlunsplit
-from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem
 from PySide6.QtCore import Qt
@@ -10,7 +11,7 @@ from .ui import button, label, stack
 
 
 def station_url(value):
-    value = value.strip()
+    value = value.strip() if isinstance(value, str) else ""
     try:
         parsed = urlsplit(value)
         port = parsed.port
@@ -27,26 +28,54 @@ def station_url(value):
 PLAYLIST_SUFFIXES = (".pls", ".m3u", ".m3u8")
 
 
-def stream_candidates(url, open_url=None):
-    """Unwrap station playlists and leave adaptive HLS playlists to GStreamer."""
-    if not urlsplit(url).path.casefold().endswith(PLAYLIST_SUFFIXES):
+class StationRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return super().redirect_request(req, fp, code, msg, headers, station_url(newurl))
+
+
+def stream_candidates(url, open_url=None, *, inspect=False):
+    """Resolve a station playlist, including links without a file extension."""
+    is_playlist = urlsplit(url).path.casefold().endswith(PLAYLIST_SUFFIXES)
+    if not is_playlist and not inspect:
         return [url]
-    with (open_url or urlopen)(Request(url, headers={"User-Agent": "Sonora music player"}), timeout=5) as reply:
-        data = reply.read(65537)
-        resolved = station_url(reply.geturl())
+    opener = open_url or build_opener(StationRedirect()).open
+    try:
+        with opener(Request(url, headers={"User-Agent": "Sonora music player"}), timeout=5) as reply:
+            resolved = station_url(reply.geturl())
+            content = reply.headers.get_content_type()
+            if content == "text/html":
+                raise ValueError("This address opens a web page. Enter the station’s audio or playlist URL.")
+            playlist_type = content in ("audio/x-scpls", "audio/x-mpegurl", "audio/mpegurl",
+                                        "application/vnd.apple.mpegurl", "application/x-mpegurl",
+                                        "application/pls+xml")
+            if not (is_playlist or playlist_type or content == "text/plain"):
+                return [resolved]
+            data = reply.read(65537)
+    except HTTPError as error:
+        with error:
+            raise ValueError(f"The station returned HTTP {error.code}.") from None
+    except URLError as error:
+        from ssl import SSLCertVerificationError
+
+        if isinstance(error.reason, SSLCertVerificationError):
+            raise ValueError("The station’s HTTPS certificate could not be verified.") from None
+        raise ValueError("The station server could not be reached.") from None
     if len(data) > 65536:
         raise ValueError("The station playlist is too large.")
-    text = data.decode("utf-8-sig", errors="replace")
-    if any(line.startswith("#EXT-X-") for line in text.splitlines()):
+    lines = data.decode("utf-8-sig", errors="replace").splitlines()
+    if any(line.lstrip().startswith("#EXT-X-") for line in lines):
         return [resolved]
-    if text.lstrip().casefold().startswith("[playlist]"):
-        files = re.findall(r"(?im)^File\d+\s*=\s*(.+)$", text)
+    if lines and lines[0].strip().casefold() == "[playlist]":
+        files = [match[1] for line in lines if (match := re.match(r"(?i)File[0-9]+\s*=\s*(.+)", line.strip()))]
     else:
-        files = [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+        files = [line for line in lines if line.strip() and not line.lstrip().startswith("#")]
     candidates = []
     for item in files:
+        item = item.strip()
+        if any(char in item for char in "<>"):
+            continue
         try:
-            candidate = station_url(urljoin(resolved, item.strip()))
+            candidate = station_url(urljoin(resolved, item))
         except ValueError:
             continue
         if candidate not in candidates and candidate != resolved:
@@ -59,7 +88,8 @@ def stream_candidates(url, open_url=None):
 
 
 def ask_station(host, *, saved=False):
-    value, accepted = QInputDialog.getText(host, host.text("Open stream URL"), host.text("HTTP or HTTPS audio stream"))
+    caption = host.text("Enter a direct audio stream or station playlist URL (HTTP or HTTPS).")
+    value, accepted = QInputDialog.getText(host, host.text("Open stream URL"), caption)
     if not accepted:
         return None
     try:
@@ -170,13 +200,20 @@ def discover_radio(host):
     selected = choose(host, "Choose a station to play", [row[2] for row in results])
     if selected is None:
         return
-    key, name, _, direct = results[selected]
-    value = direct or fetch(host, "Radio Browser", lambda stop: host.online_client.station_stream(key, stop))
-    if not isinstance(value, str):
-        return
-    try:
-        url = station_url(value)
-    except ValueError as exc:
-        host.notify(str(exc))
-        return
-    host.play_track(host.db.station(url, name))
+    key, name, _, links = results[selected]
+    valid = []
+    for link in links:
+        try:
+            valid.append(station_url(link))
+        except ValueError:
+            continue
+    if not valid:
+        value = fetch(host, "Radio Browser", lambda stop: host.online_client.station_stream(key, stop))
+        if not value:
+            return
+        try:
+            valid = [station_url(value)]
+        except ValueError as exc:
+            host.notify(str(exc))
+            return
+    host.play_track(host.db.station(valid[0], name, directory_id=key, alternate=valid[1] if len(valid) > 1 else ""))

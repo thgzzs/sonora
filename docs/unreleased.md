@@ -1,5 +1,11 @@
 # Unreleased
 
+## Consolidation
+
+- **Add music → Find Internet radio** searches station names, countries, languages and genres. Try `SomaFM` or `Groove Salad`. **Open stream URL** accepts the broadcaster’s direct audio or station playlist link, such as `https://ice2.somafm.com/groovesalad-128-mp3`. Sonora keeps alternate directory URLs, refreshes an obsolete directory address, and reports HTTP errors, web pages and certificate failures separately. A station plays live until you stop it or choose Next.
+- **Add music → Discover on Audius** has a dedicated submit button. Enter a track title or artist and select **Search Audius** or press Enter. Use `chill` as a quick catalog check. An empty search, results with playback restrictions, and provider connection errors have separate messages. Audius searches its own public catalog. Local search stays offline under the main search bar.
+- Opening a profile uses one indexed read for startup settings, and the update timer runs only when automatic update checks are enabled.
+
 ## Optional online sources
 
 - **Online lookup** on Song and Album requests edition matches from MusicBrainz and previews each changed library field. Album lookup applies common release fields to the selected album. **Find cover** previews Cover Art Archive artwork before replacing the displayed cover. You can still restore the embedded artwork from the track menu. **Write library details to file** uses the separate tag review and save flow.

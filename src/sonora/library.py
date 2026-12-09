@@ -311,7 +311,8 @@ CREATE TABLE IF NOT EXISTS server_covers (
 );
 CREATE TABLE IF NOT EXISTS radio_stations (
     id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
-    saved INTEGER NOT NULL DEFAULT 0, favorite INTEGER NOT NULL DEFAULT 0
+    saved INTEGER NOT NULL DEFAULT 0, favorite INTEGER NOT NULL DEFAULT 0,
+    directory_id TEXT NOT NULL DEFAULT '', alternate TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS radio_bookmarks (
     id INTEGER PRIMARY KEY, station INTEGER NOT NULL REFERENCES radio_stations(id),
@@ -380,6 +381,7 @@ class Catalog:
                                "server_id": "TEXT NOT NULL DEFAULT ''", "remote_id": "TEXT NOT NULL DEFAULT ''",
                                "remote_album": "TEXT NOT NULL DEFAULT ''", "remote_cover": "TEXT NOT NULL DEFAULT ''"},
                     "playlists": {"folder": "TEXT NOT NULL DEFAULT ''", "cover": "TEXT NOT NULL DEFAULT ''"},
+                    "radio_stations": {"directory_id": "TEXT NOT NULL DEFAULT ''", "alternate": "TEXT NOT NULL DEFAULT ''"},
                 }.items():
                     available = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
                     for column, declaration in columns.items():
@@ -509,13 +511,31 @@ class Catalog:
         return Track(-key, url, name, "", "", "", "", "", 0, 0, 0, "", 0, 0, 0, 0, "",
                      favorite, 0, 0, 0, AVAILABLE)
 
-    def station(self, url, name, *, saved=False):
+    def station(self, url, name, *, saved=False, directory_id="", alternate=""):
         with closing(self.connect()) as db, db:
-            db.execute("""INSERT INTO radio_stations(url,name,saved) VALUES(?,?,?)
+            existing = db.execute("SELECT id FROM radio_stations WHERE directory_id=? AND directory_id<>'' LIMIT 1",
+                                  (directory_id,)).fetchone() if directory_id else None
+            if existing:
+                key = existing[0]
+                # Preserve existing queue IDs and bookmarks when the broadcaster changes address.
+                taken = db.execute("SELECT id FROM radio_stations WHERE url=? AND id<>?", (url, key)).fetchone()
+                if taken:
+                    db.execute("UPDATE radio_stations SET alternate=? WHERE id=?", (url, key))
+                else:
+                    db.execute("UPDATE radio_stations SET url=?,alternate=? WHERE id=?", (url, alternate, key))
+                return -key
+            db.execute("""INSERT INTO radio_stations(url,name,saved,directory_id,alternate) VALUES(?,?,?,?,?)
                 ON CONFLICT(url) DO UPDATE SET saved=max(saved,excluded.saved),
-                    name=case when excluded.saved then excluded.name else name end""", (url, name, int(saved)))
+                    name=case when excluded.saved then excluded.name else name end,
+                    directory_id=COALESCE(NULLIF(excluded.directory_id,''),radio_stations.directory_id),
+                    alternate=COALESCE(NULLIF(excluded.alternate,''),radio_stations.alternate)""",
+                (url, name, int(saved), directory_id, alternate))
             key = db.execute("SELECT id FROM radio_stations WHERE url=?", (url,)).fetchone()[0]
         return -key
+
+    def station_links(self, key):
+        rows = self.query("SELECT directory_id,alternate FROM radio_stations WHERE id=?", (-key,))
+        return rows[0] if rows else ("", "")
 
     def stations(self):
         return [self.station_track(*row) for row in self.query("""SELECT id,url,name,favorite FROM radio_stations
@@ -1070,6 +1090,10 @@ class Catalog:
     def setting(self, key, default=None):
         values = self.query("SELECT value FROM settings WHERE key=?", (key,))
         return json.loads(values[0][0]) if values else default
+
+    def session_settings(self):
+        return {key: json.loads(value) for key, value in self.query(
+            "SELECT key,value FROM settings WHERE key IN ('session','preferences','pins','play_offset','update_last_check')")}
 
     def export(self, destination):
         with closing(self.connect()) as db, closing(sqlite3.connect(destination)) as backup:

@@ -124,3 +124,43 @@ class UpdatesDiscoveryTests(unittest.TestCase):
             self.assertEqual([track.remote_id for track in tracks], ["abcd1", "abcd1"])
             self.assertEqual(tracks[0].server_name, "Audius")
             self.assertEqual((tracks[0].title, tracks[0].artist), ("Far Shore", "Abvale"))
+
+
+    def test_search_button_and_return_submit_audius_queries(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication
+        from sonora.app import Window
+        from sonora.playback import AudioEngine, Gst
+        from sonora.server_browser import ServerBrowser
+
+        app = QApplication.instance() or QApplication([])
+        opener = response(json.dumps({"data": [
+            {"id": "test123", "title": "Chill skies", "user": {"name": "Test Artist"}},
+        ]}).encode())
+        Gst.init(None)
+        with tempfile.TemporaryDirectory() as directory:
+            window = Window(Catalog(directory), AudioEngine(Gst.ElementFactory.make("fakesink")))
+            window.db.save_music_server(PROFILE)
+            client = Audius(OnlineClient(opener))
+            browser = ServerBrowser(window, client, "", discovery=True)
+            try:
+                browser.show()
+                app.processEvents()
+                opener.assert_not_called()
+                browser.query.setText("chill")
+                browser.search_button.click()
+                self.assertIn("query=chill", opener.call_args.args[0].full_url)
+                self.assertTrue(browser.isVisible())
+                browser.query.setFocus()
+                browser.query.setText("test artist")
+                client.client.not_before.clear()
+                QTest.keyClick(browser.query, Qt.Key.Key_Return)
+                self.assertIn("query=test+artist", opener.call_args.args[0].full_url)
+                self.assertTrue(browser.isVisible())
+                found = window.db.query("SELECT title FROM tracks WHERE server_id=?", (PROFILE.id,))
+                self.assertEqual(found, [("Chill skies",)])
+            finally:
+                browser.close()
+                window.quit_player()
+                app.processEvents()

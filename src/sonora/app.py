@@ -101,14 +101,15 @@ class Window(QMainWindow):
         self.db = catalog
         self.engine = engine
         self.art = Artwork(catalog.artwork)
-        self.state = catalog.setting("session", {})
-        self.settings = catalog.setting("preferences", {})
-        self.pins = catalog.setting("pins", [])
+        stored = catalog.session_settings()
+        self.state = stored.get("session", {})
+        self.settings = stored.get("preferences", {})
+        self.pins = stored.get("pins", [])
         self.dsp = DEFAULT_DSP | self.settings.get("dsp", {})
         self.queue = PlayQueue(self.state)
         self.queue_dirty = False
         self.saved_preferences = dict(self.settings)
-        self.saved_position = self.db.setting("play_offset", self.state.get("offset", 0))
+        self.saved_position = stored.get("play_offset", self.state.get("offset", 0))
         self.current = None
         self.seek_track = None
         self.waveforms = WaveformLoader(self, self.db.directory)
@@ -118,9 +119,14 @@ class Window(QMainWindow):
         self.radio_urls = []
         self.release_history = ()
         self.update_pending = None
-        self.update_last_check = self.db.setting("update_last_check", 0)
+        self.update_last_check = stored.get("update_last_check", 0)
         self.radio_now = ("", "")
         self.radio_retries = 0
+        self.radio_index = 0
+        self.radio_discovery_id = ""
+        self.radio_rechecked = False
+        self.radio_probe = False
+        self.radio_tried = set()
         self.radio_retry_at = self.radio_start_by = None
         self.counted = False
         self.position = self.saved_position
@@ -209,9 +215,13 @@ class Window(QMainWindow):
             QTimer.singleShot(1000, self.rescan)
         self.update_timer = QTimer(self)
         self.update_timer.timeout.connect(self.check_updates_background)
-        self.update_timer.start(30 * 60_000)
         if self.settings.get("auto_update", False):
+            self.update_timer.start(30 * 60_000)
             QTimer.singleShot(10000, self, self.check_updates_background)
+        if sys.platform == "win32":
+            QTimer.singleShot(0, self, self.report_update_result)
+
+    def report_update_result(self):
         result = self.db.directory / "update-result.txt"
         try:
             if result.is_file():
@@ -1767,7 +1777,11 @@ class Window(QMainWindow):
             self.is_playing = playing
             self.counted = True
             self.lyrics = self.levels = ()
-            self.radio_retries = 0
+            self.radio_retries = self.radio_index = 0
+            self.radio_rechecked = self.radio_probe = False
+            self.radio_tried.clear()
+            self.radio_discovery_id, alternate = self.db.station_links(key)
+            self.radio_urls = list(dict.fromkeys(url for url in (track.path, alternate) if url))
             self.notify("")
             if playing:
                 self.start_radio()
@@ -1900,7 +1914,7 @@ class Window(QMainWindow):
             if self.radio_retry_at is not None and now >= self.radio_retry_at:
                 self.start_radio()
             elif self.radio_start_by is not None and now >= self.radio_start_by:
-                self.radio_failed()
+                self.radio_failed("The station did not start sending audio in time.")
         dock = self.settings.get("transport_spectrum", True) and self.transport_spectrum.isVisible()
         analyzer = dock or (self.spectrum is not None and self.spectrum.isVisible())
         measuring = bool(self.is_playing and self.isVisible() and not self.isMinimized() and analyzer)
@@ -1914,8 +1928,11 @@ class Window(QMainWindow):
                 break
             elif event == "device-added" and not self.engine.device and message == self.settings.get("device"):
                 self.notify("Your preferred output is available again. Select it in the audio output menu.")
-            elif live and event in ("ended", "error"):
-                self.radio_failed()
+            elif live and event in ("ended", "error", "radio-error"):
+                if event == "radio-error":
+                    self.radio_failed(*message)
+                else:
+                    self.radio_failed("The station stopped sending audio.")
                 break
             elif live and event == "radio-ready":
                 self.radio_start_by = None
@@ -2610,61 +2627,88 @@ class Window(QMainWindow):
     def start_radio(self):
         from urllib.parse import urlsplit
 
-        from .radio import PLAYLIST_SUFFIXES, stream_candidates
+        from .radio import PLAYLIST_SUFFIXES
 
         self.radio_retry_at = None
-        self.radio_start_by = time.monotonic() + 15
+        self.radio_start_by = time.monotonic() + 14
         self.notify("Connecting to the station…")
-        if self.radio_urls:
-            self.play_radio_url()
+        if self.radio_index >= len(self.radio_urls):
+            self.resolve_radio(refresh=True)
             return
-        url = self.current.path
-        if not urlsplit(url).path.casefold().endswith(PLAYLIST_SUFFIXES):
-            self.radio_urls = [url]
-            self.play_radio_url()
-            return
+        url = self.radio_urls[self.radio_index]
+        if urlsplit(url).path.casefold().endswith(PLAYLIST_SUFFIXES) or self.radio_probe:
+            self.resolve_radio(url)
+        else:
+            self.play_radio_url(url)
+
+    def resolve_radio(self, url="", *, refresh=False):
+        from threading import Event
+
+        from .online import OnlineClient
+        from .radio import station_url, stream_candidates
 
         result = SimpleQueue()
         self.radio_pending = result
+        directory_id = self.radio_discovery_id
+        inspect = self.radio_probe
+        self.radio_probe = False
+        tried = self.radio_tried.copy()
+        if refresh:
+            self.radio_rechecked = True
 
         def resolve():
             try:
-                result.put(stream_candidates(url))
-            except (OSError, ValueError):
-                result.put([])
+                if refresh:
+                    url_value = station_url(OnlineClient().station_stream(directory_id, Event()))
+                else:
+                    url_value = url
+                remaining = [address for address in stream_candidates(url_value, inspect=inspect) if address not in tried]
+                result.put((remaining, "No alternative stream is available for this station."))
+            except (OSError, ValueError) as error:
+                reason = str(error) if isinstance(error, ValueError) else "The station server could not be reached."
+                result.put(([], reason))
 
-        Thread(target=resolve, name="Sonora station playlist", daemon=True).start()
+        Thread(target=resolve, name="Sonora station URL", daemon=True).start()
 
     def poll_radio(self):
-        if self.radio_pending is not None:
-            try:
-                self.radio_urls = self.radio_pending.get_nowait()
-            except Empty:
-                return
-            self.radio_pending = None
-            if self.radio_urls:
-                self.play_radio_url()
-            else:
-                self.radio_failed()
+        if self.radio_pending is None:
+            return
+        try:
+            urls, reason = self.radio_pending.get_nowait()
+        except Empty:
+            return
+        self.radio_pending = None
+        if urls:
+            self.radio_urls[self.radio_index:self.radio_index + 1] = urls
+            self.play_radio_url(urls[0])
+        else:
+            self.radio_failed(reason, True)
 
-    def play_radio_url(self):
-        url = self.radio_urls[self.radio_retries % len(self.radio_urls)]
+    def play_radio_url(self, url):
+        self.radio_tried.add(url)
         if not self.engine.load_stream(url):
-            self.radio_failed()
+            self.radio_failed("The station could not start.")
 
-    def radio_failed(self):
+    def radio_failed(self, reason, permanent=False, probe=False):
         self.radio_pending = None
         self.engine.stop()
         self.radio_start_by = None
-        if self.radio_retries < 2:
+        has_alternate = self.radio_index + 1 < len(self.radio_urls)
+        refresh = permanent and not probe and not has_alternate and self.radio_discovery_id and not self.radio_rechecked
+        if self.radio_retries < 2 and (has_alternate or refresh or not permanent or probe):
+            if has_alternate or refresh:
+                self.radio_index += 1
+            elif probe:
+                self.radio_probe = True
             self.radio_retry_at = time.monotonic() + (1, 3)[self.radio_retries]
             self.radio_retries += 1
-            self.notify("Station interrupted. Reconnecting…")
+            self.notify("Trying another stream address…" if has_alternate or refresh or probe
+                        else "Station interrupted. Reconnecting…")
         else:
             self.radio_retry_at = None
             self.is_playing = False
             self.update_transport()
-            self.notify("The station could not play. Retry it or choose Next.")
+            self.notify(self.text(reason) + " " + self.text("Retry it or choose Next."))
         self.save_state()
 
     def save_radio_station(self, key):
@@ -3657,7 +3701,10 @@ class Window(QMainWindow):
         self.dsp = dsp
         self.settings.update(updates, dsp=dsp, device=device)
         if auto_update_changed:
+            self.update_timer.start(30 * 60_000)
             QTimer.singleShot(1000, self, self.check_updates_background)
+        elif not self.settings.get("auto_update", False):
+            self.update_timer.stop()
         if appearance_changed:
             self.build()
             self.render()

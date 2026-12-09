@@ -5,6 +5,22 @@ from PySide6.QtCore import QCoreApplication, QTranslator
 LANGUAGES = {"en": "English", "pt-BR": "Português (Brasil)"}
 
 PORTUGUESE = {
+    "Enter a track title or artist. Try “chill” on Audius.":
+        "Digite o título ou artista. Experimente “chill” no Audius.",
+    "Enter a title, artist or album to search.": "Digite um título, artista ou álbum para buscar.",
+    "These Audius matches are unavailable for public playback.":
+        "Esses resultados do Audius não estão disponíveis para reprodução pública.",
+    "No tracks matched on Audius. Try a different title or artist.":
+        "Nenhuma faixa encontrada no Audius. Tente outro título ou artista.",
+    "Enter a direct audio stream or station playlist URL (HTTP or HTTPS).":
+        "Digite o endereço direto da transmissão ou da playlist da rádio (HTTP ou HTTPS).",
+    "Trying another stream address…": "Tentando outro endereço de transmissão…",
+    "The station address is unavailable.": "O endereço da estação está indisponível.",
+    "The station’s HTTPS certificate could not be verified.":
+        "Não foi possível verificar o certificado HTTPS da estação.",
+    "This address opens a web page. Enter the station’s audio or playlist URL.":
+        "Esse endereço abre uma página web. Informe o endereço do áudio ou da playlist da estação.",
+    "Retry it or choose Next.": "Tente novamente ou escolha Próxima.",
     "About": "Sobre",
     "Quit Sonora": "Sair do Sonora",
     "Sonora is still in the tray. Choose Quit Sonora to close it.":

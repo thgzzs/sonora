@@ -38,10 +38,9 @@ class Audius:
         params = urlencode({"query": query[:250], "offset": offset, "limit": SERVER_PAGE + 1,
                             "includePurchaseable": "false"})
         page = self.client.data("Audius", f"{PROFILE.url}/tracks/search?{params}", stopped)
-        items = page.get("data") if isinstance(page, dict) else []
+        if not isinstance(page, dict) or not isinstance(items := page.get("data"), list):
+            raise LookupError("Audius returned an unexpected search response. Try again.")
         # Keep non-playable results in the page count so pagination still reaches later matches.
-        if not isinstance(items, list):
-            return []
         return [self.track(item) for item in items[:SERVER_PAGE + 1]]
 
     @staticmethod
@@ -49,7 +48,7 @@ class Audius:
         if not isinstance(value, dict):
             return None
         key = value.get("id")
-        if (not isinstance(key, str) or not TRACK_ID.fullmatch(key) or value.get("is_streamable") is not True
+        if (not isinstance(key, str) or not TRACK_ID.fullmatch(key) or value.get("is_streamable") is False
                 or value.get("is_stream_gated") or value.get("is_unlisted") or value.get("is_available") is False
                 or value.get("stream_conditions")):
             return None

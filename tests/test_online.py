@@ -12,6 +12,8 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Thread
+from email.message import Message
+from ssl import SSLContext, PROTOCOL_TLS_SERVER
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import Mock
@@ -120,7 +122,7 @@ class OnlineTests(unittest.TestCase):
         [(key, name, caption, direct)] = client.stations({"country": "Brazil", "tag": "Jazz"}, Event())
         self.assertEqual((key, name), (RELEASE, "Example Station"))
         self.assertIn("Brazil", caption)
-        self.assertEqual(direct, "")
+        self.assertEqual(direct, ())
         filters = parse_qs(urlsplit(opener.call_args.args[0].full_url).query)
         self.assertEqual(filters["country"], ["Brazil"])
         self.assertEqual(filters["tag"], ["Jazz"])
@@ -131,20 +133,43 @@ class OnlineTests(unittest.TestCase):
 
 
     def test_station_playlists_resolve_relative_streams_and_preserve_hls(self):
-        def resolve(url, payload):
+        def resolve(url, payload, content="audio/x-scpls", *, inspect=False):
             response = unittest.mock.MagicMock()
             response.__enter__.return_value = response
             response.read.return_value = payload
             response.geturl.return_value = url
-            return stream_candidates(url, Mock(return_value=response))
+            response.headers = Message()
+            response.headers["Content-Type"] = content
+            return stream_candidates(url, Mock(return_value=response), inspect=inspect)
 
         self.assertEqual(resolve("https://radio.example/live/relay.pls",
                                  b"[playlist]\nFile1=../first.aac\nFile2=https://other.example/live\n"),
                          ["https://radio.example/first.aac", "https://other.example/live"])
         hls = "https://radio.example/live/index.m3u8"
         self.assertEqual(resolve(hls, b"#EXTM3U\n#EXT-X-TARGETDURATION:6\nchunk.ts"), [hls])
+        self.assertEqual(resolve("https://radio.example/entry", b"#EXTM3U\n/live\n", "audio/x-mpegurl", inspect=True),
+                         ["https://radio.example/live"])
+        with self.assertRaisesRegex(ValueError, "web page"):
+            resolve("https://radio.example/entry", b"<p>Player</p>", "text/html", inspect=True)
         with self.assertRaisesRegex(ValueError, "no playable"):
             resolve("https://radio.example/list.m3u", b"#EXTM3U\nfile:///private.wav")
+
+    def test_directory_address_change_preserves_station_and_bookmarks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = Catalog(directory)
+            key = db.station("https://radio.example/original", "Saved", saved=True, directory_id=RELEASE)
+            db.write("UPDATE radio_stations SET favorite=1 WHERE id=?", (-key,))
+            db.write("INSERT INTO radio_bookmarks(station,title,artist,heard_at) VALUES(?,?,?,?)",
+                     (-key, "Title", "Artist", 12))
+            reopened = Catalog(directory)
+            new_key = reopened.station("https://radio.example/current", "Different", directory_id=RELEASE,
+                                       alternate="https://relay.example/current")
+            self.assertEqual(new_key, key)
+            self.assertEqual(reopened.station_links(key), (RELEASE, "https://relay.example/current"))
+            self.assertEqual((reopened.track(key).favorite, reopened.track(key).title), (1, "Saved"))
+            self.assertEqual(reopened.track(key).path, "https://radio.example/current")
+            self.assertEqual(reopened.query("SELECT station,title FROM radio_bookmarks"), [(-key, "Title")])
+
 
 
 @unittest.skipUnless(os.environ.get("SONORA_TEST_HTTP") == "1", "requires a runner with localhost sockets")
@@ -198,10 +223,74 @@ class RadioTransportTests(unittest.TestCase):
                                 events.extend(engine.poll())
                                 time.sleep(.025)
                             self.assertTrue(frames, events)
-                            self.assertFalse([event for event in events if event[0] == "error"])
+                            self.assertFalse([event for event in events if event[0] in ("error", "radio-error")])
                             self.assertTrue(engine.live)
                         finally:
                             engine.close()
                         self.assertFalse(engine.live)
             finally:
                 server.shutdown()
+
+
+    def test_player_falls_back_after_station_returns_404(self):
+        from PySide6.QtWidgets import QApplication
+        from sonora.app import Window
+
+        app = QApplication.instance() or QApplication([])
+        Gst.init(None)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "relay.mp3"
+            ffmpeg = os.environ.get("SONORA_TEST_FFMPEG") or shutil.which("ffmpeg")
+            subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=duration=4",
+                            "-c:a", "libmp3lame", str(path)], check=True)
+            payload = path.read_bytes()
+            requests = []
+
+            class Handler(BaseHTTPRequestHandler):
+                def log_message(self, *_):
+                    pass
+
+                def do_GET(self):
+                    requests.append(self.path)
+                    if self.path != "/fallback":
+                        self.send_error(404)
+                        return
+                    self.send_response(200)
+                    self.send_header("Content-Type", "audio/mpeg")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+
+            with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+                proto = "http"
+                if cert := os.environ.get("SONORA_TEST_TLS_CERT"):
+                    context = SSLContext(PROTOCOL_TLS_SERVER)
+                    context.load_cert_chain(cert, os.environ["SONORA_TEST_TLS_KEY"])
+                    server.socket = context.wrap_socket(server.socket, server_side=True)
+                    proto = "https"
+                base = f"{proto}://127.0.0.1:{server.server_port}"
+                db = Catalog(directory)
+                station = db.station(base + "/old", "Test radio", saved=True, directory_id=RELEASE,
+                                     alternate=base + "/fallback")
+                Thread(target=server.serve_forever, daemon=True).start()
+                sink = Gst.ElementFactory.make("fakesink")
+                sink.set_property("sync", True)
+                window = Window(db, AudioEngine(sink))
+                try:
+                    window.play_track(station)
+                    deadline = time.monotonic() + 9
+                    while time.monotonic() < deadline:
+                        app.processEvents()
+                        if window.engine.position() > 250:
+                            break
+                        time.sleep(.02)
+                    else:
+                        self.fail(f"Fallback produced no playback. Notices: {window.notice}. Requests: {requests}")
+                    self.assertEqual(requests.count("/old"), 1)
+                    self.assertIn("/fallback", requests)
+                    self.assertTrue(window.current.live)
+                    self.assertFalse(window.seekbar.isEnabled())
+                finally:
+                    window.quit_player()
+                    app.processEvents()
+                    server.shutdown()

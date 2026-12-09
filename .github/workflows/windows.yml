@@ -79,6 +79,9 @@ jobs:
           windres -i packaging/windows-icon.rc -o dist/sonora-icon.o
           gcc -municode -mwindows -Wall -Wextra -O2 packaging/windows-launcher.c dist/sonora-icon.o -o dist/Sonora/Sonora.exe
           mkdir dist/audio-tests
+          MSYS2_ARG_CONV_EXCL='*' openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+            -keyout dist/loopback-key.pem -out dist/loopback-cert.pem -subj '/CN=localhost' \
+            -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1'
           printf 'SONORA_TEST_FFMPEG=%s\n' "$(cygpath -w "$(command -v ffmpeg)")" >> "$GITHUB_ENV"
           for spec in flac:flac:48000 mp3:libmp3lame:44100 m4a:aac:44100 ogg:libvorbis:44100 opus:libopus:48000 wav:pcm_s16le:48000 aiff:pcm_s24be:96000; do
             IFS=: read -r extension encoder rate <<< "$spec"
@@ -174,6 +177,14 @@ jobs:
           $env:SONORA_TEST_HTTP = '1'
           & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_online.py -v
           if ($LASTEXITCODE -ne 0) { throw "Portable online source tests failed" }
+          $publicTrust = $env:SSL_CERT_FILE
+          $env:SONORA_TEST_TLS_KEY = (Resolve-Path 'dist/loopback-key.pem').Path
+          $env:SONORA_TEST_TLS_CERT = (Resolve-Path 'dist/loopback-cert.pem').Path
+          $env:SSL_CERT_FILE = $env:SONORA_TEST_TLS_CERT
+          & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_online.py -k test_player_falls_back -v
+          if ($LASTEXITCODE -ne 0) { throw "Portable HTTPS radio fallback failed" }
+          $env:SSL_CERT_FILE = $publicTrust
+          Remove-Item Env:SONORA_TEST_TLS_CERT, Env:SONORA_TEST_TLS_KEY
           & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_navidrome.py -v
           if ($LASTEXITCODE -ne 0) { throw "Portable music server tests failed" }
           Remove-Item Env:SONORA_TEST_HTTP
