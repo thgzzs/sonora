@@ -68,7 +68,7 @@ class UpdatesDiscoveryTests(unittest.TestCase):
                     (valid, "SHA-256", "a" * 64)):
                 with self.assertRaisesRegex(LookupError, expected_error):
                     stage_update(Release("0.7.0", "", ASSET, digest), root, Event(), response(payload))
-                self.assertEqual(list(parent.iterdir()), [root])
+                self.assertEqual([path.name for path in parent.iterdir()], [root.name])
             staged = stage_update(Release("0.7.0", "", ASSET, hashlib.sha256(valid).hexdigest()),
                                   root, Event(), response(valid))
             self.assertEqual(existing.read_bytes(), b"installed")
@@ -89,7 +89,9 @@ class UpdatesDiscoveryTests(unittest.TestCase):
             (root / "custom.txt").write_bytes(b"user file")
             (stage / "Sonora" / "runtime" / "new.txt").touch()
             shutil.copyfile(system / "where.exe", stage / "Sonora" / "Sonora.exe")
-            command = base64.b64encode(INSTALL_SCRIPT.encode("utf-16le")).decode("ascii")
+            # Wait for the relaunched fixture before the Windows temporary directory is removed.
+            script = INSTALL_SCRIPT.replace("Start-Process -FilePath", "Start-Process -Wait -FilePath")
+            command = base64.b64encode(script.encode("utf-16le")).decode("ascii")
             environment = os.environ | {
                 "SONORA_UPDATE_ROOT": str(root), "SONORA_UPDATE_STAGE": str(stage),
                 "SONORA_UPDATE_DATA": str(data), "SONORA_LAUNCHER_PID": "2147483647",
