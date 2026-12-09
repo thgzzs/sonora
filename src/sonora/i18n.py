@@ -5,6 +5,11 @@ from PySide6.QtCore import QCoreApplication, QTranslator
 LANGUAGES = {"en": "English", "pt-BR": "Português (Brasil)"}
 
 PORTUGUESE = {
+    "This Audius track is unavailable for public playback.":
+        "Esta faixa do Audius não está disponível para reprodução pública.",
+    "Audius is busy. Try again later or choose Next.": "O Audius está ocupado. Tente mais tarde ou escolha Próxima.",
+    "The Audius stream timed out. Retry it or choose Next.": "A transmissão do Audius expirou. Tente novamente ou escolha Próxima.",
+    "Opening audio from Audius…": "Abrindo o áudio do Audius…",
     "Enter a track title or artist. Try “chill” on Audius.":
         "Digite o título ou artista. Experimente “chill” no Audius.",
     "Enter a title, artist or album to search.": "Digite um título, artista ou álbum para buscar.",

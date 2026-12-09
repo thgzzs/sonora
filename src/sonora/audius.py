@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -22,6 +23,8 @@ def media_url(url):
 
 
 class MediaRedirect(HTTPRedirectHandler):
+    max_redirections = 4
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return super().redirect_request(req, fp, code, msg, headers, media_url(newurl))
 
@@ -71,8 +74,15 @@ class Audius:
                 if not kind.startswith("audio/") and kind != "application/octet-stream":
                     raise LookupError("Audius did not return playable audio for this track.")
                 return media_url(response.geturl())
+        except HTTPError as error:
+            with error:
+                if error.code in (401, 403, 404, 410):
+                    raise LookupError("This Audius track is unavailable for public playback.") from None
+                if error.code in (429, 503):
+                    raise LookupError("Audius is busy. Try again later or choose Next.") from None
+            raise LookupError("Audius could not open this stream. Retry it or choose Next.") from None
         except OSError:
-            raise LookupError("This Audius track could not play. Try again or choose Next.") from None
+            raise LookupError("The Audius stream could not be reached. Retry it or choose Next.") from None
 
 
 def discover_audius(host):

@@ -127,8 +127,8 @@ class UpdatesDiscoveryTests(unittest.TestCase):
 
 
     def test_search_button_and_return_submit_audius_queries(self):
-        from PySide6.QtCore import Qt
-        from PySide6.QtTest import QTest
+        from PySide6.QtCore import QEvent, Qt
+        from PySide6.QtGui import QKeyEvent
         from PySide6.QtWidgets import QApplication
         from sonora.app import Window
         from sonora.playback import AudioEngine, Gst
@@ -155,7 +155,8 @@ class UpdatesDiscoveryTests(unittest.TestCase):
                 browser.query.setFocus()
                 browser.query.setText("test artist")
                 client.client.not_before.clear()
-                QTest.keyClick(browser.query, Qt.Key.Key_Return)
+                app.sendEvent(browser.query, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return,
+                                                      Qt.KeyboardModifier.NoModifier))
                 self.assertIn("query=test+artist", opener.call_args.args[0].full_url)
                 self.assertTrue(browser.isVisible())
                 found = window.db.query("SELECT title FROM tracks WHERE server_id=?", (PROFILE.id,))

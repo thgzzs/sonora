@@ -2569,9 +2569,9 @@ class Window(QMainWindow):
 
         def resolve():
             try:
-                result.put(Audius.resolve(track.remote_id))
-            except (OSError, ValueError):
-                result.put(None)
+                result.put((Audius.resolve(track.remote_id), ""))
+            except (OSError, ValueError) as error:
+                result.put(("", str(error)))
 
         Thread(target=resolve, name="Sonora Audius stream", daemon=True).start()
 
@@ -2591,21 +2591,29 @@ class Window(QMainWindow):
         if self.server_pending is not None:
             result, track, profile, offset = self.server_pending
             try:
-                password = result.get_nowait()
+                value = result.get_nowait()
             except Empty:
                 pass
             else:
                 self.server_pending = None
                 if profile is None:
-                    if not password or not self.engine.load_network(password, offset=offset):
-                        self.server_failed("This Audius track could not play. Try again or choose Next.")
-                elif password:
-                    self.server_passwords[profile] = password
-                    self.open_server_stream(track, profile, password, offset)
+                    url, reason = value
+                    if reason:
+                        self.server_failed(reason)
+                    elif self.engine.load_network(url, offset=offset):
+                        self.server_connect_by = now + 12
+                        self.notify("Opening audio from Audius…")
+                    else:
+                        self.server_failed("Audius could not open this stream. Retry it or choose Next.")
+                elif value:
+                    self.server_passwords[profile] = value
+                    self.open_server_stream(track, profile, value, offset)
                 else:
                     self.server_failed("Sign in to this music server from Now Playing or Track details.")
         if self.server_connect_by is not None and now >= self.server_connect_by:
-            self.server_failed("The music server connection timed out. Retry it or choose Next.")
+            audius = self.current and self.current.server_id == "audius"
+            self.server_failed("The Audius stream timed out. Retry it or choose Next." if audius
+                               else "The music server connection timed out. Retry it or choose Next.")
 
     def server_failed(self, reason):
         self.server_pending = self.server_connect_by = None
