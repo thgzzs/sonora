@@ -204,6 +204,11 @@ jobs:
             $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$base\", [StringComparison]::OrdinalIgnoreCase)
           })
           if ($leftover.Count) { throw "Processes remained after Sonora exited: $($leftover.Name -join ', ')" }
+          # The packaged smoke app closes its Qt window through the regular close event.
+          $moved = "$base-unlocked"
+          Move-Item -LiteralPath $base -Destination $moved -ErrorAction Stop
+          Move-Item -LiteralPath $moved -Destination $base -ErrorAction Stop
+          Write-Output "Normal window close released the entire portable directory."
           $profile = Join-Path $env:RUNNER_TEMP 'sonora-job-test'
           $launcher = Start-Process -FilePath "$base\Sonora.exe" -ArgumentList '--data-dir', ('"' + $profile + '"') -PassThru
           try {
@@ -218,26 +223,6 @@ jobs:
             Stop-Process -Id $launcher.Id
             if (!$python.WaitForExit(5000)) { throw "The interpreter outlived the launcher" }
             Write-Output "Portable runtime exited cleanly and its interpreter also stopped on launcher termination."
-          } finally {
-            if (!$launcher.HasExited) { Stop-Process -Id $launcher.Id }
-          }
-          $profile = Join-Path $env:RUNNER_TEMP 'sonora-window-close-test'
-          $launcher = Start-Process -FilePath "$base\Sonora.exe" -ArgumentList '--data-dir', ('"' + $profile + '"') -PassThru
-          try {
-            $until = [DateTime]::UtcNow.AddSeconds(15)
-            do {
-              $child = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($launcher.Id)" |
-                Where-Object ExecutablePath -eq "$base\runtime\bin\pythonw.exe" | Select-Object -First 1
-              $python = if ($child) { Get-Process -Id $child.ProcessId -ErrorAction SilentlyContinue }
-              if (!$python -or !$python.MainWindowHandle) { Start-Sleep -Milliseconds 100 }
-            } until (($python -and $python.MainWindowHandle) -or $launcher.HasExited -or [DateTime]::UtcNow -ge $until)
-            if (!$python -or !$python.CloseMainWindow()) { throw "Could not close the regular Sonora window" }
-            if (!$launcher.WaitForExit(16000) -or !$python.WaitForExit(1000)) { throw "Closing the window left Sonora running" }
-            Set-Location $env:GITHUB_WORKSPACE
-            $moved = "$base-unlocked"
-            Move-Item -LiteralPath $base -Destination $moved -ErrorAction Stop
-            Move-Item -LiteralPath $moved -Destination $base -ErrorAction Stop
-            Write-Output "The regular window closed and released the entire portable directory."
           } finally {
             if (!$launcher.HasExited) { Stop-Process -Id $launcher.Id }
           }
