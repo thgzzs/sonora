@@ -10,7 +10,7 @@
 ## Playback and desktop
 
 - Lyrics wrap to the available width on Song and in the sidebar. Both views scroll smoothly and fade between timed lines. They pause automatic following briefly when you scroll by hand and honor Reduce motion.
-- The full and compact spectrums share a normalized level scale and interpolate between samples. The artwork glow fades around the colors at the cover’s edges. Queue artwork is optional.
+- The full and compact spectrums share a normalized level scale and interpolate between samples with bounded redraws. The artwork glow fades around the colors at the cover’s edges. Queue artwork is optional.
 - Windows portable playback uses the configured CA bundle and trusted Windows server roots. **Settings → About** shows release notes, version history, credits, and optional update checks. The portable updater verifies the published ZIP before staging it. Normal quit releases the bundled runtime.
 
 ## Packages

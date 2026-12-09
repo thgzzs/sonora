@@ -7,6 +7,7 @@ import re
 from collections import OrderedDict
 from functools import lru_cache
 from pathlib import Path
+from time import monotonic
 
 from PySide6.QtCore import QAbstractTableModel, QEvent, QEasingCurve, QMimeData, QModelIndex, QObject, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QBrush, QColor, QDrag, QFont, QFontDatabase, QGuiApplication, QIcon, QImage, QImageReader, QKeySequence, QLinearGradient, QPalette, QRadialGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRegion
@@ -1301,6 +1302,7 @@ class Spectrum(QWidget):
         self.levels = ()
         self.display_levels = ()
         self.start_levels = self.target_levels = ()
+        self.last_draw = 0.
         self.interpolation = QVariantAnimation(self)
         self.interpolation.setDuration(100)
         self.interpolation.setStartValue(0.)
@@ -1326,8 +1328,12 @@ class Spectrum(QWidget):
         self.interpolation.start()
 
     def blend_levels(self, progress):
+        now = monotonic()
+        if progress < 1 and now - self.last_draw < .032:
+            return
         self.display_levels = tuple(start + (target - start) * progress
                                     for start, target in zip(self.start_levels, self.target_levels))
+        self.last_draw = now
         self.update()
 
     def hideEvent(self, event):
