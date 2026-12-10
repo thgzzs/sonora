@@ -13,9 +13,36 @@ from PySide6.QtWidgets import (
 )
 
 from .i18n import LANGUAGES
-from .ui import ChoiceBox, GlassPanel, NumberField, PageFade, THEMES, button, label, stack, stylesheet, theme_palette, widget_palette
+from .ui import (ActionGrid, ChoiceBox, GlassPanel, NumberField, THEMES, WheelScroll, button, label, stack,
+                 stylesheet, theme_palette, widget_palette)
 
 SWATCHES = {"Lavender": "#c1adff", "Sea glass": "#54cbb1", "Sky": "#68a9ed", "Amber": "#e5a448", "Rose": "#da7793", "Mint": "#81c67b"}
+
+
+class SettingCheck(QCheckBox):
+    def __init__(self, caption):
+        super().__init__()
+        self.setAccessibleName(caption)
+        row = stack(self, horizontal=True, margins=(23, 2, 0, 2))
+        text = label(caption)
+        text.setWordWrap(True)
+        text.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        row.addWidget(text, 1)
+        policy = self.sizePolicy()
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+
+    def hitButton(self, position):
+        return self.rect().contains(position)
+
+    def sizeHint(self):
+        return self.layout().sizeHint()
+
+    def minimumSizeHint(self):
+        return self.layout().minimumSize()
+
+    def heightForWidth(self, width):
+        return self.layout().heightForWidth(width)
 
 
 class SettingsPage(QWidget):
@@ -27,7 +54,6 @@ class SettingsPage(QWidget):
         self.dsp = window.dsp
         self.accent = self.original.get("accent", "")
         self.outputs_loaded = False
-        self.tab_fade = None
         self.surfaces = []
         self.setObjectName("settingsPage")
         root = stack(self, margins=(2, 0, 2, 2), spacing=0)
@@ -50,9 +76,17 @@ class SettingsPage(QWidget):
 
         self.build_appearance(navigation)
         self.build_audio()
+        self.build_library()
         self.build_desktop()
         self.build_shortcuts()
         self.build_about()
+        self.section_picker = ChoiceBox()
+        self.section_picker.setAccessibleName(self.t("Settings section"))
+        for index in range(self.tabs.count()):
+            self.section_picker.addItem(self.tabs.tabText(index))
+        self.section_picker.hide()
+        self.section_picker.currentIndexChanged.connect(self.tabs.setCurrentIndex)
+        self.panel_layout.insertWidget(1, self.section_picker)
         self.tabs.currentChanged.connect(self.tab_changed)
 
         self.error = label("", "muted")
@@ -71,6 +105,12 @@ class SettingsPage(QWidget):
         short = event.size().height() < 450
         self.panel_layout.setContentsMargins(*(14, 7, 14, 7) if short else (23, 17, 23, 17))
         self.panel_layout.setSpacing(5 if short else 14)
+        self.fit_sections()
+
+    def fit_sections(self):
+        narrow = self.width() < round(650 * self.scale.value() / 100)
+        self.tabs.tabBar().setVisible(not narrow)
+        self.section_picker.setVisible(narrow)
 
     def surface(self, colors, radius, **options):
         panel = GlassPanel(colors, radius=radius, vertical=True, **options)
@@ -80,7 +120,8 @@ class SettingsPage(QWidget):
     def tab(self, name):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        WheelScroll(scroll, self.host.motion_enabled)
         page = QWidget()
         page.setObjectName("settingsPage")
         layout = stack(page, margins=(1, 12, 1, 4))
@@ -135,12 +176,19 @@ class SettingsPage(QWidget):
         return result
 
     def check(self, caption, selected):
-        result = QCheckBox(self.t(caption))
+        result = SettingCheck(self.t(caption))
         result.setChecked(selected)
         return result
 
+    def section(self, layout, title):
+        header = label(self.t(title), "section")
+        header.setWordWrap(True)
+        layout.addWidget(header)
+
     def build_appearance(self, navigation):
-        form = self.form(self.tab("Appearance"))
+        content = self.tab("Appearance")
+        self.section(content, "Theme and text")
+        form = self.form(content)
         self.theme = self.combo(((name, name) for name in THEMES), self.original.get("theme", "Dark"))
         self.density = self.combo(((name, name) for name in ("Cozy", "Compact")), self.original.get("density", "Cozy"))
         self.scale = self.spin(85, 155, self.original.get("scale", 100), "%", 5)
@@ -150,31 +198,25 @@ class SettingsPage(QWidget):
 
         picker = QWidget()
         colors = stack(picker, spacing=7)
-        samples = QWidget()
-        row = stack(samples, horizontal=True, spacing=7)
+        samples = []
         for title, shade in SWATCHES.items():
             swatch = button("", lambda checked=False, value=shade: self.choose_accent(value))
             swatch.setAccessibleName(self.t(title))
             swatch.setToolTip(self.t(title))
             swatch.setFixedSize(27, 27)
             swatch.setStyleSheet(f"QPushButton {{background:{shade}; border-radius:13px; padding:0;}}")
-            row.addWidget(swatch)
-        row.addStretch()
-        colors.addWidget(samples)
-        editor = QWidget()
-        fields = stack(editor, horizontal=True, spacing=7)
+            samples.append(swatch)
+        colors.addWidget(ActionGrid(samples, columns=len(samples)), 0, Qt.AlignmentFlag.AlignLeft)
         self.accent_button = button(self.accent or self.t("Custom color…"), self.pick_accent)
         self.accent_button.setAccessibleName(self.t("Custom color…"))
-        fields.addWidget(self.accent_button)
-        fields.addWidget(button(self.t("Theme default"), lambda: self.choose_accent(""), style="flat"))
-        fields.addStretch()
-        colors.addWidget(editor)
+        colors.addWidget(ActionGrid([self.accent_button, button(self.t("Theme default"),
+                                                               lambda: self.choose_accent(""), style="flat")]))
         self.row(form, "Accent", picker)
-        self.queue_covers = self.check("Show album covers in the queue", self.original.get("queue_covers", True))
-        self.row(form, "Queue", self.queue_covers)
         for signal in (self.theme.currentIndexChanged, self.density.currentIndexChanged, self.scale.valueChanged):
             signal.connect(self.preview)
 
+        self.section(content, "Navigation and presets")
+        navigation_form = self.form(content)
         self.navigation = QListWidget()
         self.navigation.setMaximumHeight(126)
         for page, _ in navigation[1:]:
@@ -183,13 +225,19 @@ class SettingsPage(QWidget):
             entry.setFlags(entry.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             entry.setCheckState(Qt.CheckState.Unchecked if page in self.original.get("hidden_nav", []) else Qt.CheckState.Checked)
             self.navigation.addItem(entry)
-        self.row(form, "Visible pages", self.navigation)
-        controls = QWidget()
-        buttons = stack(controls, horizontal=True, spacing=6)
-        buttons.addWidget(button(self.t("Import preset"), self.load_preset, style="flat"))
-        buttons.addWidget(button(self.t("Export preset"), self.save_preset, style="flat"))
-        buttons.addStretch()
-        self.row(form, "Appearance preset", controls)
+        self.row(navigation_form, "Visible pages", self.navigation)
+        self.row(navigation_form, "Appearance preset", ActionGrid([
+            button(self.t("Import preset"), self.load_preset, style="flat"),
+            button(self.t("Export preset"), self.save_preset, style="flat"),
+        ]))
+
+        self.section(content, "Playback visuals")
+        self.reduce_motion = self.check("Reduce motion", self.original.get("reduce_motion", False))
+        self.queue_covers = self.check("Show album covers in the queue", self.original.get("queue_covers", True))
+        self.waveform = self.check("Show waveform in the playback timeline", self.original.get("waveform", True))
+        for field in (self.reduce_motion, self.queue_covers, self.waveform):
+            content.addWidget(field)
+        self.build_spectrum(content)
 
     def choose_accent(self, accent):
         self.accent = accent
@@ -210,6 +258,7 @@ class SettingsPage(QWidget):
             panel.colors = colors
             panel.set_tint(colors["tint"])
             panel.update()
+        self.fit_sections()
 
     def load_preset(self):
         path, _ = QFileDialog.getOpenFileName(self, self.t("Import appearance preset"), "", "Sonora (*.json)")
@@ -246,8 +295,10 @@ class SettingsPage(QWidget):
                 self.show_error(str(error))
 
     def build_audio(self):
-        form = self.form(self.tab("Audio"))
+        content = self.tab("Audio")
         self.audio_tab = self.tabs.widget(self.tabs.count() - 1)
+        self.section(content, "Audio output")
+        form = self.form(content)
         self.device = self.combo((("System default", ""),), "")
         selected = self.original.get("device", self.host.engine.device) or ""
         if selected:
@@ -258,6 +309,8 @@ class SettingsPage(QWidget):
         self.buffer.setSpecialValueText(self.t("Automatic"))
         self.buffer.setToolTip(self.t("Source buffering. Audio-device latency is independent."))
         self.row(form, "Source buffering", self.buffer)
+        self.section(content, "Levels and balance")
+        form = self.form(content)
         self.gain = self.check("Normalize playback volume", self.dsp["replaygain"])
         self.gain.setEnabled(self.host.engine.supports("rgvolume"))
         self.album_gain = self.check("Prefer album gain", self.dsp["album_gain"])
@@ -272,12 +325,14 @@ class SettingsPage(QWidget):
         self.balance.setValue(round(100 * self.dsp["balance"]))
         self.balance.setEnabled(self.host.engine.supports("audiopanorama"))
         self.row(form, "Stereo balance", self.balance)
+
+    def build_spectrum(self, content):
         self.analyzer = self.check("Show spectrum in Now Playing", self.dsp["spectrum"])
         self.dock_analyzer = self.check("Show spectrum behind the track title", self.original.get("transport_spectrum", True))
         for analyzer in (self.dock_analyzer, self.analyzer):
             analyzer.setEnabled(self.host.engine.supports("spectrum"))
-        self.row(form, "", self.dock_analyzer)
-        self.row(form, "", self.analyzer)
+        content.addWidget(self.dock_analyzer)
+        content.addWidget(self.analyzer)
         bands = (("Minimal · 16 bands", 16), ("Classic · 32 bands", 32), ("Detailed · 64 bands", 64))
         self.spectrum_size = self.combo(bands, self.dsp["spectrum_bands"])
         def update_spectrum_size():
@@ -287,30 +342,42 @@ class SettingsPage(QWidget):
         update_spectrum_size()
         self.analyzer.toggled.connect(update_spectrum_size)
         self.dock_analyzer.toggled.connect(update_spectrum_size)
-        self.row(form, "Spectrum preset", self.spectrum_size)
+        self.row(self.form(content), "Spectrum preset", self.spectrum_size)
+
+    def build_library(self):
+        content = self.tab("Library")
+        self.section(content, "Music locations and backup")
+        content.addWidget(button(self.t("Library and backup"), self.host.library_settings, style="flat"))
+        self.section(content, "Listening history")
+        content.addWidget(button(self.t("Open listening history"), self.open_history, style="flat"))
+
+    def open_history(self):
+        self.host.leave_preferences()
+        self.host.navigate("Listening history")
 
     def build_desktop(self):
         content = self.tab("Desktop")
+        self.section(content, "Window and notification area")
         tray_available = QSystemTrayIcon.isSystemTrayAvailable()
         self.always_on_top = self.check("Always on top", self.original.get("always_on_top", False))
         self.tray = self.check("Show notification-area controls", self.original.get("tray", False))
         self.close_to_tray = self.check("Keep playing when the window is closed", self.original.get("close_to_tray", False))
-        self.reduce_motion = self.check("Reduce motion", self.original.get("reduce_motion", False))
-        self.waveform = self.check("Show waveform in the playback timeline", self.original.get("waveform", True))
-        for field in (self.always_on_top, self.tray, self.close_to_tray, self.reduce_motion, self.waveform):
+        for field in (self.always_on_top, self.tray, self.close_to_tray):
             content.addWidget(field)
         self.tray.setEnabled(tray_available)
         self.close_to_tray.setEnabled(tray_available)
-        content.addWidget(button(self.t("Library and backup"), self.host.library_settings, style="flat"))
-        for name in ("Mini player", "Focus"):
-            content.addWidget(button(self.t(name), lambda checked=False, mode=name: self.open_mode(mode), style="flat"))
+        self.section(content, "Player layouts")
+        content.addWidget(ActionGrid([button(self.t(name), lambda _checked=False, mode=name: self.open_mode(mode),
+                                             style="flat") for name in ("Mini player", "Focus")]))
 
     def open_mode(self, mode):
         self.host.leave_preferences()
         self.host.set_mode(mode)
 
     def build_shortcuts(self):
-        form = self.form(self.tab("Shortcuts"))
+        content = self.tab("Shortcuts")
+        self.section(content, "Keyboard shortcuts")
+        form = self.form(content)
         self.keys = {}
         for command, (_, default) in self.host.shortcut_map().items():
             self.keys[command] = QLineEdit(self.original.get("shortcuts", {}).get(command, default))
@@ -336,14 +403,10 @@ class SettingsPage(QWidget):
         self.update_status = label("", "muted")
         self.update_status.setWordWrap(True)
         content.addWidget(self.update_status)
-        controls = QWidget()
-        actions = stack(controls, horizontal=True, spacing=5)
-        actions.addWidget(button(self.t("Check for updates"), self.check_releases, style="primary"))
         self.install = button(self.t("Download and install"), self.install_release)
         self.install.hide()
-        actions.addWidget(self.install)
-        actions.addStretch()
-        content.addWidget(controls)
+        content.addWidget(ActionGrid([button(self.t("Check for updates"), self.check_releases, style="primary"),
+                                      self.install]))
         content.addWidget(label(self.t("Version history"), "section"))
         self.release_choice = ChoiceBox()
         self.release_choice.setAccessibleName(self.t("Version history"))
@@ -426,11 +489,8 @@ class SettingsPage(QWidget):
         if index < 0:
             return
         self.host.settings_tab = index
-        if self.tab_fade:
-            self.tab_fade.clear()
-        self.tab_fade = PageFade(self.tabs.widget(index))
-        self.tab_fade.show(self.host.motion_enabled() and not self.reduce_motion.isChecked())
-        if index != 1 or self.outputs_loaded:
+        self.section_picker.setCurrentIndex(index)
+        if self.tabs.widget(index) is not self.audio_tab or self.outputs_loaded:
             return
         self.outputs_loaded = True
         selected = self.device.currentData()

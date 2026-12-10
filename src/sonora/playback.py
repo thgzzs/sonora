@@ -326,6 +326,10 @@ class AudioEngine:
 
     def radio_error(self, error):
         status = self.radio_http
+        if status == 407:
+            return "The network proxy requires sign-in for this station.", True, False
+        if status in (401, 403):
+            return f"The station or network refused access (HTTP {status}).", True, False
         if status >= 400:
             return f"The station returned HTTP {status}.", status < 500 and status not in (408, 429), False
         domain = GLib.quark_from_string(error.domain)
@@ -336,8 +340,17 @@ class AudioEngine:
                 return "The station address did not return a supported audio stream.", True, True
             if error.code == Gst.StreamError.CODEC_NOT_FOUND:
                 return "The station uses an audio codec that is unavailable.", True, False
-        if "certificate" in error.message.casefold():
+        reason = error.message.casefold()
+        if "certificate" in reason:
             return "The station’s HTTPS certificate could not be verified.", True, False
+        if "tls handshake" in reason:
+            return "The secure connection to the station failed.", True, False
+        if "resolve" in reason or "name or service not known" in reason:
+            return "The station’s hostname could not be resolved.", True, False
+        if "refused" in reason:
+            return "The station server refused the connection.", True, False
+        if "timed out" in reason or "timeout" in reason:
+            return "The station did not respond in time.", False, False
         return "Could not connect to the station. Check the address and connection.", False, False
 
     def devices(self):
@@ -530,7 +543,8 @@ class PlayQueue:
         if self.current is not None and self.current != key:
             self.previous.append(self.current)
         self.current = key
-        self.cycle = [key, *self.upcoming]
+        if key > 0:
+            self.cycle = [key, *(queued for queued in self.upcoming if queued > 0)]
 
     def peek(self, *, automatic=True):
         if self.repeat == 2 and automatic:
@@ -556,7 +570,7 @@ class PlayQueue:
 
     def back(self):
         if self.previous:
-            if self.current is not None:
+            if self.current is not None and self.current > 0:
                 self.upcoming.insert(0, self.current)
             self.current = self.previous.pop()
         return self.current

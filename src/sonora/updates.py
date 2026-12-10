@@ -261,6 +261,9 @@ def install_on_exit(root, directory, data_directory):
 
 
 OFFLINE_NOTES = (
+    Release("0.6.1", "Search online from the main search bar. Discover searches Audius and queues tracks "
+                    "without starting playback. Radio plays directly and has a connection check. Album views, "
+                    "Settings, and listening history have updated controls."),
     Release("0.6.0", "Explore brings Audius, radio, and Navidrome into the player. Lyrics wrap and fade "
                     "in both views. Both spectrum displays share a level scale. Radio stations can join "
                     "local tracks in playlists. The Windows portable player includes verified updates."),

@@ -17,6 +17,7 @@ from .library import PAGE, clock
 
 TRACK_DRAG = "application/x-sonora-track-ids"
 QUEUE_DISPLAY = Qt.ItemDataRole.UserRole + 1
+CONTENT_MARGINS = (20, 17, 20, 16)
 
 
 class WheelScroll(QObject):
@@ -173,24 +174,24 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QLabel#mono {{ font-size:11px; font-weight:560; color:{c['dim']}; }}
     QPushButton {{ background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 {control_top},stop:1 {c['raised']}); border:1px solid {surface_edge}; padding:{scale-4}px 12px; border-radius:10px; font-weight:620; }}
     QPushButton:hover {{ background:{c['hover']}; }}
-    QPushButton:focus, QLineEdit:focus, QComboBox:focus, QListWidget:focus, QTableView:focus {{ border:1px solid {c['accent']}; }}
+    QLineEdit:focus {{ border:1px solid {c['accent']}; }}
     QPushButton:disabled {{ color:{c['dim']}; }}
     QPushButton#primary {{ background:{c['accent']}; border:1px solid transparent; color:{c['on_accent']}; font-weight:730; }}
     QPushButton#primary:hover {{ border:1px solid {c['text']}; }}
-    QPushButton#flat, QPushButton#nav, QPushButton#tab, QPushButton#icon, QPushButton#album {{ background:transparent; border:1px solid transparent; }}
-    QPushButton#album {{ background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 {control_top},stop:1 {c['panel']}); border:1px solid {soft_line}; border-top-color:{surface_edge}; border-radius:14px; }}
+    QPushButton#flat, QPushButton#nav, QPushButton#tab, QPushButton#icon {{ background:transparent; border:1px solid transparent; }}
     QPushButton#trackLink {{ text-align:left; background:transparent; border:1px solid transparent; padding:0; }}
-    QPushButton#trackLink:hover, QPushButton#trackLink:focus {{ color:{c['accent']}; border-bottom-color:{c['accent']}; }}
+    QPushButton#trackLink:hover, QPushButton#trackLink[keyboardFocus="true"] {{ color:{c['accent']}; border-bottom-color:{c['accent']}; }}
     QPushButton#flat, QPushButton#tab {{ color:{c['dim']}; }}
     QPushButton#nav {{ padding:{scale-3}px 10px; text-align:left; color:{c['dim']}; }}
     QPushButton#nav[chosen="true"], QPushButton#tab[chosen="true"], QPushButton#icon[chosen="true"] {{ background:{c['raised']}; color:{c['accent']}; border-color:{c['line']}; }}
-    QPushButton#flat:hover, QPushButton#nav:hover, QPushButton#tab:hover, QPushButton#icon:hover, QPushButton#album:hover {{ background:{c['hover']}; color:{c['text']}; }}
-    QPushButton#flat:focus, QPushButton#nav:focus, QPushButton#tab:focus, QPushButton#icon:focus, QPushButton#album:focus {{ border-color:{c['accent']}; }}
+    QPushButton#flat:hover, QPushButton#nav:hover, QPushButton#tab:hover, QPushButton#icon:hover {{ background:{c['hover']}; color:{c['text']}; }}
+    QPushButton[keyboardFocus="true"], QPushButton#flat[keyboardFocus="true"], QPushButton#nav[keyboardFocus="true"],
+    QPushButton#tab[keyboardFocus="true"], QPushButton#icon[keyboardFocus="true"], QPushButton#primary[keyboardFocus="true"] {{ border-color:{c['accent']}; }}
     QPushButton#icon {{ padding:0; }}
     QPushButton#icon[transportToggle="true"][chosen="true"] {{ background:{active_control}; border-color:{c['accent']}; }}
     QPushButton#icon[windowClose="true"]:hover {{ background:{close_hover}; }}
     QPushButton#round {{ background:qradialgradient(cx:.32,cy:.15,radius:.91,fx:.32,fy:.15,stop:0 {play_highlight},stop:.49 {c['accent']},stop:1 {play_shadow}); border:2px solid {blend(c['accent'], c['rim'], .45).name()}; border-bottom-color:{blend(c['accent'], c['line'], .65).name()}; padding:0; border-radius:20px; }}
-    QPushButton#round:hover, QPushButton#round:focus {{ border-color:{c['accent']}; border-top-color:{c['rim']}; outline:0; }}
+    QPushButton#round:hover, QPushButton#round[keyboardFocus="true"] {{ border-color:{c['accent']}; border-top-color:{c['rim']}; outline:0; }}
     QPushButton#round:pressed {{ background:{play_shadow}; border-color:{surface_edge}; }}
     QPushButton#round:disabled {{ background:{c['raised']}; }}
     QLineEdit, QComboBox, QSpinBox, QPlainTextEdit {{ background:{c['raised']}; border:1px solid {surface_edge}; border-radius:9px; padding:7px 10px; selection-background-color:{c['accent']}; selection-color:{c['on_accent']}; }}
@@ -247,6 +248,27 @@ def blend(base, tint, strength):
                     for start, end in zip(first.getRgb()[:3], second.getRgb()[:3])))
 
 
+def soft_artwork(path):
+    reader = QImageReader(str(path))
+    size = reader.size()
+    if not size.isValid():
+        return QPixmap()
+    reader.setScaledSize(size.scaled(QSize(22, 22), Qt.AspectRatioMode.KeepAspectRatio).expandedTo(QSize(1, 1)))
+    source = reader.read()
+    return QPixmap.fromImage(source)
+
+
+def paint_cover(painter, bounds, photo):
+    if bounds.isEmpty() or photo.isNull():
+        return
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    source = QRectF(photo.rect())
+    scale = max(bounds.width() / source.width(), bounds.height() / source.height())
+    crop = QRectF(0, 0, bounds.width() / scale, bounds.height() / scale)
+    crop.moveCenter(source.center())
+    painter.drawPixmap(bounds, photo, crop)
+
+
 class Canvas(QWidget):
     """Quiet ambient color behind the main panels."""
 
@@ -261,16 +283,7 @@ class Canvas(QWidget):
         if path == self.backdrop_key:
             return
         self.backdrop_key = path
-        self.backdrop = QPixmap()
-        if path:
-            reader = QImageReader(str(path))
-            size = reader.size()
-            if size.isValid():
-                reader.setScaledSize(size.scaled(QSize(28, 28), Qt.AspectRatioMode.KeepAspectRatio))
-                source = reader.read()
-                if not source.isNull():
-                    self.backdrop = QPixmap.fromImage(source.scaled(
-                        QSize(340, 340), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        self.backdrop = soft_artwork(path) if path else QPixmap()
         self.update()
 
     def paintEvent(self, event):
@@ -284,12 +297,7 @@ class Canvas(QWidget):
         base = QColor(self.colors["bg"])
         painter.fillRect(bounds, base)
         if not self.backdrop.isNull() and bounds.width() and bounds.height():
-            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-            photo = QRectF(self.backdrop.rect())
-            scale = max(bounds.width() / photo.width(), bounds.height() / photo.height())
-            crop = QRectF(0, 0, bounds.width() / scale, bounds.height() / scale)
-            crop.moveCenter(photo.center())
-            painter.drawPixmap(QRectF(bounds), self.backdrop, crop)
+            paint_cover(painter, QRectF(bounds), self.backdrop)
             base.setAlpha(181 if _luminance(base) > .5 else 184)
             painter.fillRect(bounds, base)
             return
@@ -451,6 +459,7 @@ LINES = {
     "equalizer": [[(4,11),(4,15)],[(8,6),(8,18)],[(12,3),(12,21)],[(16,8),(16,16)],[(20,10),(20,14)]],
     "pin": [[(6,5),(19,5),(16,8),(16,12),(19,16),(6,16),(9,12),(9,8),(6,5)],[(12.5,16),(12.5,21)]],
     "search": [[(15,15),(20,20)]],
+    "online": [[(3,12),(21,12)]],
     "history": [[(12,7),(12,12),(16,15)],[(2,5),(2,10),(7,10)]],
     "up": [[(5,14),(12,7),(19,14)]],
     "down": [[(5,10),(12,17),(19,10)]],
@@ -484,17 +493,22 @@ def _icon(name, rgba, size):
         p.drawPolygon(QPolygonF([QPointF(*point) for point in vertices[name]]))
     if name == "search":
         p.drawEllipse(QRectF(3.5, 3.5, 13, 13))
+    if name == "online":
+        p.drawEllipse(QRectF(3, 3, 18, 18))
+        p.drawEllipse(QRectF(8, 3, 8, 18))
     if name == "music":
         p.drawEllipse(QRectF(4, 16, 5, 4))
         p.drawEllipse(QRectF(15, 13, 5, 4))
     if name == "genre":
         p.drawPoint(QPointF(8, 8))
-    if name == "heart":
+    if name in ("heart", "heart-filled"):
         path = QPainterPath(QPointF(12, 20))
         path.cubicTo(10, 18, 3, 13, 3, 8)
         path.cubicTo(3, 4, 8, 2, 12, 7)
         path.cubicTo(16, 2, 21, 4, 21, 8)
         path.cubicTo(21, 13, 14, 18, 12, 20)
+        if name == "heart-filled":
+            p.setBrush(color)
         p.drawPath(path)
     if name == "history":
         p.drawArc(QRectF(2, 3, 19, 18), 185 * 16, 335 * 16)
@@ -538,7 +552,60 @@ class ElidedLabel(QLabel):
         super().resizeEvent(event)
 
 
-class NavButton(QPushButton):
+class FocusButton(QPushButton):
+    def show_keyboard_focus(self, active):
+        if bool(self.property("keyboardFocus")) != active:
+            self.setProperty("keyboardFocus", active)
+            self.style().unpolish(self)
+            self.style().polish(self)
+            self.update()
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        self.show_keyboard_focus(event.reason() in (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason,
+                                                   Qt.FocusReason.ShortcutFocusReason))
+
+    def focusOutEvent(self, event):
+        self.show_keyboard_focus(False)
+        super().focusOutEvent(event)
+
+    def mousePressEvent(self, event):
+        self.show_keyboard_focus(False)
+        super().mousePressEvent(event)
+
+
+class AlbumCard(FocusButton):
+    def __init__(self, colors, backdrop):
+        super().__init__()
+        self.colors = colors
+        self.backdrop = backdrop
+        self.setMouseTracking(True)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        shape = QPainterPath()
+        shape.addRoundedRect(box, 14, 14)
+        painter.save()
+        painter.setClipPath(shape)
+        base = QColor(self.colors["raised"] if self.underMouse() else self.colors["panel"])
+        painter.fillPath(shape, base)
+        if not self.backdrop.isNull():
+            paint_cover(painter, box, self.backdrop)
+            shade = QLinearGradient(box.topLeft(), box.bottomLeft())
+            for position, opacity in ((0, 122), (.52, 166), (1, 242)):
+                layer = QColor(base)
+                layer.setAlpha(min(255, opacity + (20 if _luminance(base) > .5 else 0)))
+                shade.setColorAt(position, layer)
+            painter.fillPath(shape, shade)
+        painter.restore()
+        painter.setPen(QPen(QColor(self.colors["accent" if self.property("keyboardFocus") else "line"]), 1))
+        painter.drawPath(shape)
+        painter.end()
+
+
+class NavButton(FocusButton):
     def paintEvent(self, event):
         painter = QStylePainter(self)
         options = QStyleOptionButton()
@@ -565,7 +632,7 @@ def chosen(button, value):
 
 
 def button(title, action, *, style="", picture=None, color="#a5abba", size=32):
-    button_type = NavButton if style in ("nav", "trackLink") else QPushButton
+    button_type = NavButton if style in ("nav", "trackLink") else FocusButton
     widget = button_type(title if style not in ("icon", "round") else "")
     if style == "nav":
         widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -639,6 +706,8 @@ class ChoiceDelegate(QStyledItemDelegate):
 class ChoiceBox(QComboBox):
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.setMinimumContentsLength(8)
         view = QListView()
         view.setObjectName("choicePopup")
         view.setMouseTracking(True)
@@ -652,11 +721,16 @@ class ChoiceBox(QComboBox):
         popup.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
 
     def paintEvent(self, event):
-        super().paintEvent(event)
         option = QStyleOptionComboBox()
         self.initStyleOption(option)
-        rect = self.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, option, QStyle.SubControl.SC_ComboBoxArrow, self)
-        painter = QPainter(self)
+        style = self.style()
+        combo = QStyle.ComplexControl.CC_ComboBox
+        field = style.subControlRect(combo, option, QStyle.SubControl.SC_ComboBoxEditField, self)
+        option.currentText = self.fontMetrics().elidedText(option.currentText, Qt.TextElideMode.ElideRight, field.width())
+        rect = style.subControlRect(combo, option, QStyle.SubControl.SC_ComboBoxArrow, self)
+        painter = QStylePainter(self)
+        painter.drawComplexControl(combo, option)
+        painter.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, option)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         paint_chevron(painter, rect.center(), self.palette().color(QPalette.ColorRole.ButtonText))
 
@@ -815,6 +889,7 @@ class Artwork:
         self.cache = OrderedDict()
         self.cache_bytes = 0
         self.ambient_art = OrderedDict()
+        self.backdrops = OrderedDict()
         self.tint = "#65d9bc"
         self.base = "#101112"
 
@@ -823,6 +898,16 @@ class Artwork:
             self.tint, self.base = colors["tint"], colors["bg"]
             self.cache.clear()
             self.cache_bytes = 0
+
+    def backdrop(self, key):
+        if not key:
+            return QPixmap()
+        if key not in self.backdrops:
+            self.backdrops[key] = soft_artwork(self.directory / key)
+            if len(self.backdrops) > 48:
+                self.backdrops.popitem(last=False)
+        self.backdrops.move_to_end(key)
+        return self.backdrops[key]
 
     def get(self, key, title, size, ratio=1.0):
         physical = max(1, round(size * ratio))
@@ -1643,7 +1728,7 @@ class TrackTable(QTableView):
 
     def startDrag(self, supported_actions):
         rows = sorted(index.row() for index in self.selectionModel().selectedRows())
-        ids = [track.id for row in rows if (track := self.model().track_at(row))]
+        ids = [track.id for row in rows if (track := self.model().track_at(row)) and not track.live]
         if ids:
             data = QMimeData()
             data.setData(TRACK_DRAG, json.dumps(ids).encode("ascii"))

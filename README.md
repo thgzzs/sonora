@@ -6,7 +6,7 @@ Sonora is a native desktop player for a local music collection. It uses Qt 6 for
 
 ![Sonora library with the playback inspector](docs/sonora-library.webp)
 
-[0.6.0 release notes](docs/release-0.6.0.md) · [Explore](docs/sonora-explore.webp) · [Lyrics](docs/sonora-lyrics.webp) · [Light theme](docs/sonora-light.webp) · [Focus mode](docs/sonora-focus.webp) · [Equalizer](docs/sonora-equalizer.webp) · [Brand assets](docs/brand/README.md)
+[0.6.1 release notes](docs/release-0.6.1.md) · [Explore](docs/sonora-explore.webp) · [Lyrics](docs/sonora-lyrics.webp) · [Light theme](docs/sonora-light.webp) · [Focus mode](docs/sonora-focus.webp) · [Equalizer](docs/sonora-equalizer.webp) · [Brand assets](docs/brand/README.md)
 
 ## Run on Windows x64
 
@@ -17,7 +17,7 @@ Download the Windows x64 ZIP or the smaller 7z archive from the [latest release]
 Build the Debian package from a checkout with `./packaging/build-deb.sh`, then install it with:
 
 ```sh
-sudo apt install ./dist/sonora_0.6.0_all.deb
+sudo apt install ./dist/sonora_0.6.1_all.deb
 sonora
 ```
 
@@ -47,11 +47,12 @@ Use the system Python when creating the environment so it can see the distributi
 - **Settings** manages themes, density, accent, keyboard shortcuts, devices, ReplayGain, EQ, spectrum, balance, and preamp. The displayed source properties describe the indexed file. When available, sink caps describe what GStreamer negotiated at its sink input. They do not establish what the audio server or hardware delivers.
 - The floating transport has an output menu and a full-screen view. Click its track title to open the full song page, including local lyrics and file details. The compact transport groups additional controls in the overflow menu. Settings also opens a mini player. Playback session, position, queue, and the volume are restored on restart. Playback waits for the listener to press Play.
 - Drag the seek line to preview a time and release to seek. Hover or tab to the line to reveal its waveform. The **Equalizer** button to the left of **Audio output** opens ten vertical bands and presets. Volume and mute control Sonora's playback independently of the equalizer. The default volume shortcuts are Ctrl+Up and Ctrl+Down. The waveform can be disabled in Settings.
-- Press **Ctrl+Shift+F** for Focus mode with blurred album art behind the player, or press **F11** for full screen. The live spectrum behind the track title can be disabled under **Settings → Audio**.
+- Press **Ctrl+Shift+F** for Focus mode with blurred album art behind the player, or press **F11** for full screen. The spectrum and waveform controls are in **Settings → Appearance**.
 - Double-click a track or use its **Play** action to play it while preserving the upcoming queue. Use **Play all** to start a folder, album, or playlist in order.
-- The Song and Album pages offer **Online lookup** when you want to preview new details, artwork, or lyrics. Use **Explore → Radio** to find a station, open a stream URL, or try **SomaFM Groove Salad**. Online requests start from an explicit action.
+- The Song and Album pages offer **Online lookup** for details, artwork, and lyrics. Use **Explore → Radio** to find a station or enter a direct stream or playlist URL. Select a station and choose **Check connection** to test its address. Stations play live, while the upcoming queue holds tracks. Online requests start from an explicit action.
 - Open **Settings → About** for release notes and update checks. On Windows, the portable updater verifies the published ZIP and installs after Sonora closes. Automatic checking is opt-in.
-- Use **Explore → Audius** to search and queue public tracks. Saved tracks keep an Audius reference and resolve their audio when played.
+- Type a query in the main search bar and select **Search online**, or open **Explore → Discover**, to search Audius. Queuing keeps a track reference. Sonora resolves its audio when you play it.
+- **Listening history** supports removing selected plays or clearing all history and play counts. **Settings → Library** links to history, watched folders, and backup controls.
 - Use **Explore → Music servers** to browse a Navidrome collection. Queue its tracks beside local files, or save both in the same Sonora playlist. Sonora starts offline and keeps saved track references when the server is unavailable.
 
 ## Test and build
