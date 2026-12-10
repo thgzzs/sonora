@@ -5,6 +5,7 @@ import hashlib
 import json
 import secrets
 from http.client import HTTPException
+from time import monotonic
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -12,6 +13,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from .online import LookupError, APP_AGENT
 
 SERVER_PAGE = 40
+API_VERSIONS = ("1.16.1", "1.16.0", "1.15.0", "1.14.0", "1.13.0")
 
 
 def server_url(value):
@@ -56,11 +58,16 @@ class Subsonic:
         self.profile = profile
         self.password = password
         self.opener = opener
+        self.version = API_VERSIONS[0]
+        self.ready = False
+        self.extensions = {}
 
-    def url(self, endpoint, **fields):
-        salt = secrets.token_hex(16)
-        token = hashlib.md5((self.password + salt).encode(), usedforsecurity=False).hexdigest()
-        params = dict(u=self.profile.username, t=token, s=salt, v="1.16.1", c="Sonora", f="json", **fields)
+    def url(self, endpoint, *, api=None, **fields):
+        params = dict(v=api or self.version, c="Sonora", f="json", **fields)
+        if endpoint != "getOpenSubsonicExtensions":
+            salt = secrets.token_hex(16)
+            token = hashlib.md5((self.password + salt).encode(), usedforsecurity=False).hexdigest()
+            params.update(u=self.profile.username, t=token, s=salt)
         address = server_url(self.profile.url)
         return f"{address}/rest/{endpoint}.view?{urlencode(params)}"
 
@@ -68,15 +75,61 @@ class Subsonic:
         return self.url("stream", id=key, format="raw")
 
     def request(self, endpoint, canceled, *, cover=False, **fields):
+        deadline = monotonic() + 12
+        candidates = list(API_VERSIONS[API_VERSIONS.index(self.version):])
+        for position, api in enumerate(candidates):
+            reply = self.read(endpoint, canceled, deadline, api=api, cover=cover, **fields)
+            if cover or reply.get("status") == "ok":
+                if endpoint != "getOpenSubsonicExtensions" and API_VERSIONS.index(api) > API_VERSIONS.index(self.version):
+                    self.version = api
+                return reply
+            failure = reply.get("error", {})
+            code = failure.get("code") if isinstance(failure, dict) else None
+            if code == 30:
+                reported = reply.get("version")
+                if reported in candidates[position + 1:]:
+                    candidates[position + 1:] = candidates[candidates.index(reported):]
+                continue
+            if code == 20:
+                raise LookupError("This music server requires a newer Subsonic API. Check the server’s compatibility settings.")
+            if code in (40, 41, 42, 43, 44, 50):
+                raise LookupError("The music server rejected the sign-in or access to this item.")
+            if code == 70:
+                raise LookupError("This item is no longer available on the music server.")
+            raise LookupError("The music server could not complete the request.")
+        raise LookupError("The music server does not support Subsonic 1.13.0 or newer. Upgrade the server to use token sign-in.")
+
+    def probe(self, canceled, *, extensions=False):
+        if not self.ready:
+            self.request("ping", canceled)
+            self.ready = True
+        if extensions:
+            try:
+                reply = self.request("getOpenSubsonicExtensions", canceled)
+            except LookupError:
+                return self.extensions
+            advertised = reply.get("openSubsonicExtensions")
+            if isinstance(advertised, list):
+                self.extensions = {item["name"]: tuple(number for number in item["versions"] if type(number) is int)
+                                   for item in advertised[:64] if isinstance(item, dict)
+                                   and isinstance(item.get("name"), str) and isinstance(item.get("versions"), list)}
+        return self.extensions
+
+    def read(self, endpoint, canceled, deadline, *, api, cover=False, **fields):
         limit = 1024 * 1024 if cover else 8 * 1024 * 1024
         if canceled.is_set():
             raise LookupError("Music server request canceled.")
-        request = Request(self.url(endpoint, **fields), headers={"User-Agent": APP_AGENT})
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise LookupError("The music server did not respond in time.")
+        request = Request(self.url(endpoint, api=api, **fields), headers={"User-Agent": APP_AGENT})
         try:
             open_url = self.opener or build_opener(NoRedirect()).open
-            with open_url(request, timeout=6) as response:
+            with open_url(request, timeout=min(6, remaining)) as response:
                 data = bytearray()
                 while not canceled.is_set():
+                    if monotonic() >= deadline:
+                        raise LookupError("The music server did not respond in time.")
                     block = response.read(min(65536, limit + 1 - len(data)))
                     if not block:
                         break
@@ -101,17 +154,11 @@ class Subsonic:
             return bytes(data)
         try:
             payload = json.loads(data)["subsonic-response"]
-            status = payload.get("status")
-            error_code = payload.get("error", {}).get("code")
-        except (ValueError, TypeError, KeyError, AttributeError):
-            raise LookupError("The address did not return a valid OpenSubsonic response.") from None
-        if status == "ok":
+            if not isinstance(payload, dict):
+                raise ValueError
             return payload
-        if error_code in (40, 41, 42, 43, 44, 50):
-            raise LookupError("The music server rejected the sign-in or access to this item.")
-        if error_code == 70:
-            raise LookupError("This item is no longer available on the music server.")
-        raise LookupError("The music server could not complete the request.")
+        except (ValueError, TypeError, KeyError):
+            raise LookupError("The address did not return a valid OpenSubsonic response.") from None
 
     def browse(self, canceled, category, offset=0, *, key="", query=""):
         count = SERVER_PAGE + 1

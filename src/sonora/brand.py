@@ -1,4 +1,4 @@
-"""Draw Sonora's ribbon mark for the interface and packaging assets."""
+"""Draw the Stoctave mark for the desktop and packaging assets."""
 from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -9,35 +9,17 @@ def paint_mark(painter, bounds, brush):
     painter.save()
     painter.translate(bounds.left(), bounds.top())
     painter.scale(bounds.width() / 100, bounds.height() / 100)
-    path = QPainterPath(QPointF(78, 15))
-    path.cubicTo(64, 13, 34, 24, 23, 35)
-    path.cubicTo(12, 47, 20, 59, 35, 59)
-    path.cubicTo(40, 59, 45, 55, 49, 51)
-    path.cubicTo(37, 52, 28, 48, 33, 43)
-    path.cubicTo(41, 37, 65, 29, 78, 29)
-    path.cubicTo(91, 29, 90, 17, 78, 15)
-    path.closeSubpath()
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(brush)
-    painter.drawPath(path)
-    painter.translate(100, 100)
-    painter.rotate(180)
-    painter.drawPath(path)
-    painter.restore()
-
-    center = QPainterPath()
-    center.moveTo(.50, .33)
-    center.quadTo(.52, .48, .61, .50)
-    center.quadTo(.52, .52, .50, .67)
-    center.quadTo(.48, .52, .39, .50)
-    center.quadTo(.48, .48, .50, .33)
-    center.closeSubpath()
-    painter.save()
-    painter.translate(bounds.left(), bounds.top())
-    painter.scale(bounds.width(), bounds.height())
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(brush)
-    painter.drawPath(center)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.setPen(QPen(QBrush(brush), 8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    rim = QPainterPath(QPointF(14, 59))
+    for x, y in ((14, 35), (35, 14), (65, 14), (81, 30)):
+        rim.lineTo(x, y)
+    rim.moveTo(86, 41)
+    for x, y in ((86, 65), (65, 86), (35, 86), (19, 70)):
+        rim.lineTo(x, y)
+    painter.drawPath(rim)
+    for x, top, bottom in ((32, 48, 61), (44, 39, 66), (56, 34, 61), (68, 39, 52)):
+        painter.drawLine(QPointF(x, top), QPointF(x, bottom))
     painter.restore()
 
 

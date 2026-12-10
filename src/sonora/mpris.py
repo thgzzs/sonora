@@ -18,7 +18,7 @@ PROPERTIES = "org.freedesktop.DBus.Properties"
 REPEATS = ("None", "Playlist", "Track")
 
 ROOT_PROPERTIES = {"CanQuit": ("b", True), "CanRaise": ("b", True), "HasTrackList": ("b", False),
-                   "Identity": ("s", "Sonora"), "DesktopEntry": ("s", "sonora"),
+                   "Identity": ("s", "Stoctave Player"), "DesktopEntry": ("s", "sonora"),
                    "SupportedUriSchemes": ("as", ["file"]), "SupportedMimeTypes": ("as", [])}
 PLAYER_PROPERTIES = {
     "PlaybackStatus": "s", "LoopStatus": "s", "Rate": "d", "Shuffle": "b", "Metadata": "a{sv}",

@@ -37,6 +37,9 @@ def sign_in(host, profile=None):
         layout.addWidget(identity)
     form.addRow(host.text("Password"), secret)
     layout.addLayout(form)
+    hint = label(host.text("For Koel, use your email and the generated key from Profile → Subsonic. Ampache uses its Subsonic password."), "muted")
+    hint.setWordWrap(True)
+    layout.addWidget(hint)
     remember = QCheckBox(host.text("Remember in system credential store"))
     layout.addWidget(remember)
     status = label("", "muted")
@@ -63,7 +66,7 @@ def sign_in(host, profile=None):
         candidate = Subsonic(target, secret.text())
         dialog.setEnabled(False)
         try:
-            connection = fetch(host, "Music server", lambda stop: candidate.request("ping", stop))
+            connection = fetch(host, "Music server", lambda stop: candidate.probe(stop, extensions=True))
         finally:
             dialog.setEnabled(True)
         if connection is not None:
@@ -83,12 +86,21 @@ def sign_in(host, profile=None):
     secret.clear()
     password = client.password
     profile = host.db.save_music_server(client.profile)
+    client.profile = profile
+    host.server_clients[profile] = client
     host.server_passwords[profile] = password
     if remember.isChecked():
         saved = fetch(host, "Music server", lambda _stop: password_for(profile, password) is True)
         if saved is False:
             host.notify(host.text("The password is available for this session. The system store was unavailable."))
-    return Subsonic(profile, password)
+    return client
+
+
+def connection_for(host, profile, password):
+    client = host.server_clients.get(profile)
+    if client is None or client.password != password:
+        client = host.server_clients[profile] = Subsonic(profile, password)
+    return client
 
 
 def server_session(host, profile):
@@ -97,12 +109,12 @@ def server_session(host, profile):
         password = fetch(host, "Music server", lambda _stop: password_for(profile))
     if password:
         host.server_passwords[profile] = password
-        return Subsonic(profile, password)
+        return connection_for(host, profile, password)
     return sign_in(host, profile)
 
 
 class ServerBrowser(QDialog):
-    def __init__(self, host, client, album_id, *, discovery=False, embedded=False):
+    def __init__(self, host, client, album_id, *, discovery=False, embedded=False, search_only=False):
         super().__init__(host, Qt.WindowType.Widget if embedded else Qt.WindowType.Dialog)
         self.host, self.client = host, client
         self.discovery = discovery
@@ -124,14 +136,13 @@ class ServerBrowser(QDialog):
         tabs = QWidget()
         row = stack(tabs, horizontal=True, spacing=5)
         self.tabs = {}
-        for name in (() if discovery else ("Albums", "Artists", "Search")):
+        for name in (() if discovery or search_only else ("Albums", "Artists", "Search")):
             control = button(host.text(name), lambda _checked=False, page=name: self.change_page(page), style="nav")
             row.addWidget(control)
             self.tabs[name] = control
         row.addStretch()
-        if not discovery:
+        if not discovery and not search_only:
             row.addWidget(button(host.text("Sign in…"), self.sign_in_again, style="flat"))
-        if not discovery:
             layout.addWidget(tabs)
         self.search_row = QWidget()
         query_tools = stack(self.search_row, horizontal=True, spacing=6)
@@ -161,7 +172,7 @@ class ServerBrowser(QDialog):
         self.forward = button(host.text("Next page"), lambda: self.step(1), style="flat")
         for control in (self.back, self.previous, self.forward):
             row.addWidget(control)
-        if discovery:
+        if discovery or search_only:
             self.back.hide()
         row.addStretch()
         retry = button(host.text("Retry"), self.refresh, style="flat")
@@ -178,9 +189,11 @@ class ServerBrowser(QDialog):
         layout.addWidget(footer)
         self.history = []
         self.loading = False
-        self.page = ("Album", {"id": album_id}, "", 0) if album_id else ("Search" if discovery else "Albums", {}, "", 0)
-        # Schedule the initial request after the browser is visible.
-        QTimer.singleShot(0, self, self.refresh)
+        self.page = (("Album", {"id": album_id}, "", 0) if album_id
+                     else ("Search" if discovery or search_only else "Albums", {}, "", 0))
+        # A submitted search takes precedence over the deferred initial render.
+        first_page = self.page
+        QTimer.singleShot(0, self, lambda: self.refresh() if self.page is first_page else None)
 
     def text(self, message):
         return self.host.text(message)

@@ -19,17 +19,19 @@ from urllib.parse import parse_qs, urlsplit
 from unittest.mock import Mock
 
 from sonora.library import Catalog
+from sonora.lyrics import read_lyrics_file
 from sonora.online import LookupError, OnlineClient
 from sonora.playback import AudioEngine, Gst, PlayQueue
 from sonora.radio import station_url, stream_candidates
 
 RELEASE = "c93e17e6-8e4d-47c1-9b94-0eaaa87e4631"
+RECORDING = "12169e15-ee17-4e29-98d9-099fd7a629e7"
 
 
 class OnlineTests(unittest.TestCase):
     def test_recordings_are_ranked_and_cached_only_after_explicit_request(self):
         payload = {"recordings": [
-            {"title": "Track", "length": 180_000, "artist-credit": [{"name": "Artist"}],
+            {"id": RECORDING, "title": "Track", "length": 180_000, "artist-credit": [{"name": "Artist"}],
              "releases": [{"id": RELEASE, "title": "Edition", "date": "2005-02-01"}]},
             {"title": "Track", "length": 230_000,
              "releases": [{"id": RELEASE, "title": "Compilation"}]},
@@ -42,11 +44,29 @@ class OnlineTests(unittest.TestCase):
         self.assertEqual(choices[0][0], RELEASE)
         self.assertEqual(choices[0][2]["album"], "Edition")
         self.assertEqual(choices[0][2]["year"], "2005")
+        self.assertEqual(choices[0][2]["recording_id"], RECORDING)
         sent = opener.call_args.args[0]
         self.assertIn("Edition", parse_qs(urlsplit(sent.full_url).query)["query"][0])
-        self.assertIn("Sonora/", sent.headers["User-agent"])
+        self.assertIn("StoctavePlayer/", sent.headers["User-agent"])
         self.assertEqual(client.recordings(track, Event()), choices)
         self.assertEqual(opener.call_count, 1)
+
+    def test_musicbrainz_caches_only_confirmed_no_matches_and_expires_them(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = Catalog(directory)
+            track = SimpleNamespace(title="Fixture", artist="Artist", album="", duration=1000)
+            no_match = lambda: db.remember_musicbrainz_miss("fixture", 30)
+            for reply in ({"error": "Temporary failure"}, {"recordings": []}):
+                client = OnlineClient(Mock(return_value=io.BytesIO(json.dumps(reply).encode())))
+                if "error" in reply:
+                    with self.assertRaises(LookupError):
+                        client.recordings(track, Event(), cache=False, confirmed_miss=no_match)
+                    self.assertFalse(db.musicbrainz_miss("fixture"))
+                else:
+                    self.assertEqual(client.recordings(track, Event(), cache=False, confirmed_miss=no_match), [])
+                    self.assertTrue(db.musicbrainz_miss("fixture"))
+            db.write("UPDATE musicbrainz_misses SET expires=1 WHERE query='fixture'")
+            self.assertFalse(db.musicbrainz_miss("fixture"))
 
     def test_provider_cancel_and_response_size(self):
         opener = Mock(side_effect=lambda *_args, **_kwargs: io.BytesIO(b"too-many"))
@@ -88,9 +108,15 @@ class OnlineTests(unittest.TestCase):
                 db.apply_online_details([first, second], fields={"title": "Preview"}, release=RELEASE)
             self.assertEqual(db.track(first.id).title, "Before")
             self.assertEqual(db.online_details(first.id), ("", ""))
-            db.apply_online_details([first], fields={"title": "Accepted"}, release=RELEASE, lyrics="[00:01] Line")
+            db.apply_online_details([first], fields={"title": "Accepted"}, release=RELEASE, recording=RECORDING,
+                                    lyrics="[00:01] Line")
             self.assertEqual(db.track(first.id).title, "Accepted")
             self.assertEqual(db.online_details(first.id), (RELEASE, "[00:01] Line"))
+            attached = Path(temp) / "attached.lrc"
+            attached.write_bytes("[00:01] Local".encode("utf-16"))
+            db.attach_lyrics(first.id, read_lyrics_file(attached))
+            self.assertEqual(db.lyrics_for(first.id), ("[00:01] Local", "[00:01] Line"))
+            self.assertEqual(db.recording_id(first.id), RECORDING)
             self.assertEqual(paths[0].read_bytes(), b"original")
 
     def test_saved_radio_is_a_stable_queue_reference(self):
@@ -344,6 +370,6 @@ class ProviderCooldownTests(unittest.TestCase):
         client = OnlineClient(opener)
         with self.assertRaisesRegex(LookupError, "busy"):
             client.data("MusicBrainz", url, Event())
-        with self.assertRaisesRegex(LookupError, "asked Sonora to wait"):
+        with self.assertRaisesRegex(LookupError, "asked the player to wait"):
             client.data("MusicBrainz", url, Event())
         opener.assert_called_once()

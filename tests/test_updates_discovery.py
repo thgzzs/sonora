@@ -23,7 +23,7 @@ from sonora.online import LookupError, OnlineClient
 from sonora.updates import INSTALL_SCRIPT, Release, published_releases, stage_update, version_key
 
 
-ASSET = "https://github.com/thgzzs/sonora/releases/download/v0.7.0/Sonora-0.7.0-Windows-x64.zip"
+ASSET = "https://github.com/thgzzs/stoctave-player/releases/download/v0.7.0/Stoctave-Player-0.7.0-Windows-x64.zip"
 
 
 def response(data):
@@ -36,7 +36,7 @@ class UpdatesDiscoveryTests(unittest.TestCase):
             {"tag_name": "v10.0.0", "prerelease": True},
             {"tag_name": "v0.11.0", "draft": True},
             {"tag_name": "v0.7.0", "body": "Details", "assets": [
-                {"name": "Sonora-0.7.0-Windows-x64.zip", "browser_download_url": ASSET, "digest": "sha256:" + "a" * 64},
+                {"name": "Stoctave-Player-0.7.0-Windows-x64.zip", "browser_download_url": ASSET, "digest": "sha256:" + "a" * 64},
             ]},
             {"tag_name": "v0.5.0", "body": "Initial release"},
         ]
@@ -73,6 +73,13 @@ class UpdatesDiscoveryTests(unittest.TestCase):
                                   root, Event(), response(valid))
             self.assertEqual(existing.read_bytes(), b"installed")
             self.assertTrue((staged / "Sonora/runtime/bin/pythonw.exe").exists())
+
+    def test_rebrand_updater_can_find_the_original_release_under_the_new_repository(self):
+        older = "https://github.com/thgzzs/stoctave-player/releases/download/v0.6.1/Sonora-0.6.1-Windows-x64.zip"
+        listing = [{"tag_name": "v0.6.1", "assets": [
+            {"name": "Sonora-0.6.1-Windows-x64.zip", "browser_download_url": older, "digest": "sha256:" + "b" * 64}]}]
+        release, = published_releases(Event(), response(json.dumps(listing).encode()))
+        self.assertEqual(release.asset, older)
 
     @unittest.skipUnless(sys.platform == "win32", "requires Windows PowerShell")
     def test_windows_installer_replaces_only_runtime_and_launcher(self):

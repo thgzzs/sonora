@@ -1,4 +1,4 @@
-"""Native Sonora application and interaction controller."""
+"""Native Stoctave Player application and interaction controller."""
 from __future__ import annotations
 
 import argparse
@@ -25,9 +25,10 @@ from PySide6.QtWidgets import (
 from . import playback
 from .brand import app_icon, brand_pixmap
 from .i18n import apply_popup_language, translate
+from .identity import APP_NAME, PROFILE_ID
 from .library import OFFLINE, PAGE, RULES, Catalog, clock, parse_search, path_range, read_playlist, scan
 from .loudness import analyze, fallback_gain
-from .lyrics import load_lyrics, parse_lyrics
+from .lyrics import load_lyrics, parse_lyrics, read_lyrics_file
 from .lyric_view import LyricsView
 from .playback import AudioEngine, PlayQueue
 from .settings import SettingsPage
@@ -175,9 +176,10 @@ class Window(QMainWindow):
         self.notice = ""
         self.lyrics = []
         self.server_passwords = {}
+        self.server_clients = {}
         self.server_pending = None
         self.server_connect_by = None
-        self.setWindowTitle("Sonora")
+        self.setWindowTitle(APP_NAME)
         screen = self.screen().availableGeometry()
         self.setMinimumSize(455, 380)
         self.resize(min(1440, screen.width()), min(900, screen.height()))
@@ -298,7 +300,11 @@ class Window(QMainWindow):
         logo = label()
         logo.setPixmap(brand_pixmap(self.ui_size(29), self.devicePixelRatioF(), self.colors()["accent"]))
         row.addWidget(logo)
-        row.addWidget(label("sonora", "wordmark"))
+        wordmark = QWidget()
+        title = stack(wordmark, spacing=0)
+        title.addWidget(label("stoctave", "wordmark"))
+        title.addWidget(label("PLAYER", "wordmarkDetail"))
+        row.addWidget(wordmark)
         row.addStretch()
         self.close_navigation = self.control("Close navigation", "close", self.toggle_sidebar)
         self.close_navigation.hide()
@@ -1046,6 +1052,7 @@ class Window(QMainWindow):
         if track.live:
             self.heading(layout, track.title, subtitle="Live Internet radio")
             layout.addWidget(button(self.text("Play"), lambda: self.play_track(track.id), style="primary"))
+            layout.addWidget(button(self.text("Edit stream address…"), lambda: self.edit_station_address(track), style="flat"))
             layout.addWidget(button(self.text("Rate track"), lambda: self.rate_track(track), style="flat"))
             layout.addWidget(button(self.text("Save station"), lambda: self.save_radio_station(track.id), style="flat"))
             layout.addStretch()
@@ -1081,7 +1088,7 @@ class Window(QMainWindow):
             self.add_online_button(hero, track)
         hero.addStretch()
 
-        self.heading(layout, "Lyrics")
+        self.heading(layout, "Lyrics", "Attach lyrics file…", lambda: self.attach_lyrics(track))
         lyrics = self.track_lyrics(track)
         if lyrics:
             listing = LyricsView(lyrics, self.motion_enabled)
@@ -1130,9 +1137,33 @@ class Window(QMainWindow):
         layout.addWidget(action, 0, Qt.AlignmentFlag.AlignLeft)
 
     def track_lyrics(self, track):
-        if track.streamed:
+        if track.live:
             return []
-        return load_lyrics(track) or parse_lyrics(self.db.online_details(track.id)[1])
+        attached, online = self.db.lyrics_for(track.id)
+        return parse_lyrics(attached) or (load_lyrics(track) if not track.streamed else []) or parse_lyrics(online)
+
+    def attach_lyrics(self, track):
+        path, _ = QFileDialog.getOpenFileName(self, self.text("Attach lyrics file…"), "", "Lyrics (*.lrc *.txt)")
+        if not path:
+            return
+
+        def read(stop, _):
+            words = read_lyrics_file(path)
+            if stop():
+                return False
+            self.db.attach_lyrics(track.id, words)
+            return True
+
+        def finished(saved):
+            if saved:
+                if self.current and self.current.id == track.id:
+                    self.lyrics = self.track_lyrics(self.current)
+                    self.update_inspector()
+                if self.selection == ("Track", track.id):
+                    self.render()
+                self.notify("Lyrics attached to the library track.")
+
+        self.run_library_job(read, "Reading lyrics file…", finished)
 
     def seek_track_detail(self, track, position):
         if position is None:
@@ -1205,6 +1236,7 @@ class Window(QMainWindow):
         menu.addAction(self.text("Track details"), lambda: self.navigate("Track", track.id))
         menu.addAction(self.text("Rate track…"), lambda: self.rate_track(track))
         if track.live:
+            menu.addAction(self.text("Edit stream address…"), lambda: self.edit_station_address(track))
             menu.addAction(self.text("Remove from saved stations"), lambda: self.unsave_station(track.id))
         else:
             menu.addAction(self.text("Choose track artwork…"), lambda: self.choose_cover("tracks", track.id))
@@ -1469,7 +1501,7 @@ class Window(QMainWindow):
         menu.addAction(self.text("Lyrics"), lambda: self.show_inspector("Lyrics"))
         menu.addAction(self.text("Focus view"), lambda: self.set_mode("Focus"))
         menu.addSeparator()
-        menu.addAction(self.text("Quit Sonora"), self.quit_player)
+        menu.addAction(self.text("Quit Stoctave Player"), self.quit_player)
         menu.exec(self.player_more.mapToGlobal(self.player_more.rect().bottomLeft()))
 
     def open_current_details(self):
@@ -1832,6 +1864,9 @@ class Window(QMainWindow):
 
     def lyrics_panel(self):
         self.inspect_layout.addWidget(label(self.text("Lyrics"), "section"))
+        if self.current and not self.current.live:
+            self.inspect_layout.addWidget(button(self.text("Attach lyrics file…"),
+                                                 lambda: self.attach_lyrics(self.current), style="flat"))
         if not self.lyrics:
             hint = label(self.text("Lyrics appear here when a track has embedded lyrics, or a matching .lrc or .txt file."), "muted")
             hint.setWordWrap(True)
@@ -1908,7 +1943,7 @@ class Window(QMainWindow):
             self.radio_rechecked = self.radio_probe = False
             self.radio_tried.clear()
             self.radio_discovery_id, alternate = self.db.station_links(key)
-            self.radio_urls = list(dict.fromkeys(url for url in (track.path, alternate) if url))
+            self.radio_urls = list(dict.fromkeys(url for url in (track.path, alternate) if url.startswith(("https://", "http://"))))
             self.notify("")
             if playing:
                 self.start_radio()
@@ -2011,7 +2046,7 @@ class Window(QMainWindow):
             except (ValueError, OSError):
                 result.put(None)
 
-        Thread(target=check, name="Sonora release check", daemon=True).start()
+        Thread(target=check, name="Stoctave Player release check", daemon=True).start()
 
     def poll_updates(self):
         if self.update_pending is None:
@@ -2028,7 +2063,7 @@ class Window(QMainWindow):
             if self.settings_view:
                 self.settings_view.show_releases(releases)
             if version_key(releases[0].version) > version_key(installed_version()):
-                self.notify(self.text("Sonora {version} is available in Settings → About.").format(
+                self.notify(self.text("Stoctave Player {version} is available in Settings → About.").format(
                     version=releases[0].version))
 
     def poll_audio(self):
@@ -2628,21 +2663,38 @@ class Window(QMainWindow):
 
     def open_track_album(self, track):
         if track.server_id:
-            self.open_music_servers(server_id=track.server_id, album_id=track.remote_album)
+            if profile := self.server_profile(track):
+                self.open_music_servers(server_id=profile.id, album_id=track.remote_album)
         else:
             self.navigate("Album", (track.album, track.album_artist or track.artist))
 
     def server_profile(self, track):
-        return next((profile for profile in self.db.music_servers() if profile.id == track.server_id), None)
+        return self.db.resolve_music_server(track.server_id)
 
     def server_controls(self, layout, track):
         name = label(track.server_name or self.text("Music server"), "muted")
         name.setTextFormat(Qt.TextFormat.PlainText)
         name.setWordWrap(True)
         layout.addWidget(name)
+        if track.server_id == "jamendo":
+            hint = label(self.text("This Jamendo reference is saved for later access."), "muted")
+            hint.setWordWrap(True)
+            layout.addWidget(hint)
+            return
+        if self.db.portable_server(track.server_id):
+            layout.addWidget(button(self.text("Link music server…"), lambda: self.link_music_server(track), style="flat"))
         layout.addWidget(button(self.text("Retry server track"), lambda: self.retry_server_track(track), style="flat"))
         if track.server_id != "audius":
             layout.addWidget(button(self.text("Sign in…"), lambda: self.retry_server_track(track, sign_in=True), style="flat"))
+
+    def link_music_server(self, track):
+        from .portable_ui import select_server
+
+        if profile := select_server(self, self):
+            self.db.write("UPDATE portable_servers SET profile=? WHERE id=?", (profile.id, track.server_id))
+            self.render()
+            self.update_inspector()
+            self.notify("Imported tracks linked to the music server.")
 
     def retry_server_track(self, track, *, sign_in=False):
         if sign_in:
@@ -2663,6 +2715,9 @@ class Window(QMainWindow):
         if track.server_id == "audius":
             self.start_audius_track(track, offset)
             return
+        if track.server_id == "jamendo":
+            self.server_failed("This Jamendo reference is saved for later access.")
+            return
         profile = self.server_profile(track)
         if profile is None:
             self.server_failed("The profile for this music server is unavailable.")
@@ -2676,35 +2731,39 @@ class Window(QMainWindow):
 
         result = SimpleQueue()
         self.server_pending = result, track, profile, offset
-        Thread(target=lambda: result.put(password_for(profile)), name="Sonora credential store", daemon=True).start()
+        Thread(target=lambda: result.put(password_for(profile)), name="Stoctave Player credential store", daemon=True).start()
 
     def start_audius_track(self, track, offset):
         from .audius import Audius
 
         self.server_connect_by = time.monotonic() + 18
         self.notify("Connecting to Audius…")
+        self.resolve_server_stream(track, offset, lambda: Audius.resolve(track.remote_id))
+
+    def resolve_server_stream(self, track, offset, resolver):
         result = SimpleQueue()
         self.server_pending = result, track, None, offset
 
         def resolve():
             try:
-                result.put((Audius.resolve(track.remote_id), ""))
+                result.put((resolver(), ""))
             except (OSError, ValueError) as error:
                 result.put(("", str(error)))
 
-        Thread(target=resolve, name="Sonora Audius stream", daemon=True).start()
+        Thread(target=resolve, name="Stoctave Player online stream", daemon=True).start()
 
     def open_server_stream(self, track, profile, password, offset):
-        from .navidrome import Subsonic
-        from .online import LookupError
+        from threading import Event
+        from .server_browser import connection_for
 
-        try:
-            uri = Subsonic(profile, password).stream(track.remote_id)
-        except LookupError as error:
-            self.server_failed(str(error))
-            return
-        if not self.engine.load_network(uri, offset=offset):
-            self.server_failed("The music server track could not play. Retry it or choose Next.")
+        client = connection_for(self, profile, password)
+
+        def prepare():
+            client.probe(Event())
+            return client.stream(track.remote_id)
+
+        self.server_connect_by = time.monotonic() + 14
+        self.resolve_server_stream(track, offset, prepare)
 
     def poll_server(self, now):
         if self.server_pending is not None:
@@ -2721,9 +2780,9 @@ class Window(QMainWindow):
                         self.server_failed(reason)
                     elif self.engine.load_network(url, offset=offset):
                         self.server_connect_by = now + 12
-                        self.notify("Opening audio from Audius…")
+                        self.notify("Opening audio from Audius…" if track.server_id == "audius" else "Opening music server audio…")
                     else:
-                        self.server_failed("Audius could not open this stream. Retry it or choose Next.")
+                        self.server_failed("The source could not open this stream. Retry it or choose Next.")
                 elif value:
                     self.server_passwords[profile] = value
                     self.open_server_stream(track, profile, value, offset)
@@ -2760,7 +2819,10 @@ class Window(QMainWindow):
         self.radio_start_by = time.monotonic() + 14
         self.notify("Connecting to the station…")
         if self.radio_index >= len(self.radio_urls):
-            self.resolve_radio(refresh=True)
+            if self.radio_discovery_id:
+                self.resolve_radio(refresh=True)
+            else:
+                self.radio_failed("This station needs a stream address. Edit it from the station menu.", True)
             return
         url = self.radio_urls[self.radio_index]
         if urlsplit(url).path.casefold().endswith(PLAYLIST_SUFFIXES) or self.radio_probe:
@@ -2797,7 +2859,7 @@ class Window(QMainWindow):
                 reason = str(error) if isinstance(error, ValueError) else "The station server could not be reached."
                 result.put(([], reason))
 
-        Thread(target=resolve, name="Sonora station URL", daemon=True).start()
+        Thread(target=resolve, name="Stoctave Player station URL", daemon=True).start()
 
     def poll_radio(self):
         if self.radio_pending is None:
@@ -2856,6 +2918,25 @@ class Window(QMainWindow):
         self.reload_current()
         if self.explore_page:
             self.explore_page.refresh_local()
+
+    def edit_station_address(self, track):
+        from .radio import station_url
+
+        supplied, accepted = QInputDialog.getText(self, self.text("Edit stream address…"), self.text("Stream URL"),
+                                                  text=track.path if track.path.startswith(("http://", "https://")) else "")
+        if accepted:
+            try:
+                url = station_url(supplied)
+                self.db.write("UPDATE radio_stations SET url=?,alternate='',directory_id='' WHERE id=?", (url, -track.id))
+            except ValueError as error:
+                self.notify(str(error))
+                return
+            except DatabaseError:
+                self.notify("Another station already uses that address.")
+                return
+            self.reload_current()
+            self.render()
+            self.notify("Station address updated.")
 
     def bookmark_radio(self):
         if self.current and self.current.live and self.radio_now[0]:
@@ -3178,7 +3259,7 @@ class Window(QMainWindow):
         dialog.exec()
 
     def backup(self):
-        path, _ = QFileDialog.getSaveFileName(self, self.text("Export Sonora backup"), "sonora-library.zip", self.text("Sonora backup (*.zip)"))
+        path, _ = QFileDialog.getSaveFileName(self, self.text("Export Stoctave Player backup"), "stoctave-library.zip", self.text("Stoctave Player backup (*.zip)"))
         if path:
             from zipfile import ZIP_DEFLATED, ZipFile
             import tempfile
@@ -3206,7 +3287,7 @@ class Window(QMainWindow):
         if self.scan_thread is not None or self.maintenance is not None:
             QMessageBox.information(parent, self.text("Music scan running"), self.text("Wait for the music scan to finish before restoring a backup."))
             return
-        path, _ = QFileDialog.getOpenFileName(parent, self.text("Restore library backup"), "", self.text("Sonora backup (*.zip)"))
+        path, _ = QFileDialog.getOpenFileName(parent, self.text("Restore library backup"), "", self.text("Stoctave Player backup (*.zip)"))
         if not path:
             return
         try:
@@ -3219,7 +3300,7 @@ class Window(QMainWindow):
                         raise ValueError("The backup database is damaged.")
                     names = {name for (name,) in source.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                     if not {"tracks", "playlists", "playlist_tracks", "roots", "settings"} <= names:
-                        raise ValueError("This file does not contain a Sonora library.")
+                        raise ValueError("This file does not contain a Stoctave Player library.")
                     tracks = source.execute("SELECT count(*) FROM tracks").fetchone()[0]
                     playlists = source.execute("SELECT count(*) FROM playlists").fetchone()[0]
                     folders = [name for name, in source.execute("SELECT path FROM roots ORDER BY path LIMIT 100")]
@@ -3247,6 +3328,7 @@ class Window(QMainWindow):
             return
         self.server_pending = self.server_connect_by = None
         self.server_passwords.clear()
+        self.server_clients.clear()
         self.engine.stop()
         self.current = None
         self.is_playing = False
@@ -3376,8 +3458,13 @@ class Window(QMainWindow):
             self.render()
 
     def import_playlist(self):
-        path, _ = QFileDialog.getOpenFileName(self, self.text("Import playlist"), "", "Playlists (*.m3u *.m3u8 *.pls)")
+        path, _ = QFileDialog.getOpenFileName(self, self.text("Import playlist"), "", "Playlists (*.stoctave.json *.m3u *.m3u8 *.pls)")
         if not path:
+            return
+        if Path(path).suffix.casefold() == ".json":
+            from .portable_ui import open_portable
+
+            open_portable(self, path)
             return
         try:
             files = read_playlist(path)
@@ -3400,13 +3487,17 @@ class Window(QMainWindow):
         self.import_paths(files, finish)
 
     def export_playlist(self, key, name):
+        from .portable import radio_address
+
         path, _ = QFileDialog.getSaveFileName(self, self.text("Export playlist"), name + ".m3u8", "M3U8 (*.m3u8);;M3U (*.m3u);;PLS (*.pls)")
         if not path:
             return
         entries = self.db.tracks(playlist=key, limit=-1)
-        tracks = [track for track in entries if not track.server_id]
+        tracks = [track for track in entries if not track.server_id and (not track.live or radio_address(track.path))]
+        omitted = len(entries) - len(tracks)
+        stream_notice = (" " + self.text("{count} entries need a Stoctave playlist.").format(count=omitted)) if omitted else ""
         if not tracks and entries:
-            self.notify(self.text("This playlist has no local file entries to export."))
+            self.notify(self.text("There are no compatible entries to export.") + stream_notice)
             return
         export = Path(path)
         if export.suffix.lower() == ".pls":
@@ -3420,13 +3511,15 @@ class Window(QMainWindow):
         try:
             export.write_text("\n".join(content) + "\n", encoding="utf-8")
             cue_notice = " CUE entries reference their source files." if any(track.cue_path for track in tracks) else ""
-            omitted = len(entries) - len(tracks)
-            stream_notice = (" " + self.text("{count} server track(s) omitted.").format(count=omitted)) if omitted else ""
-            self.notify(f"Playlist exported to {export.name}.{cue_notice}{stream_notice}")
+            omitted_notice = (" " + self.text("{count} entries omitted. Use a Stoctave playlist to preserve them.").format(
+                count=omitted)) if omitted else ""
+            self.notify(f"Playlist exported to {export.name}.{cue_notice}{omitted_notice}")
         except OSError as error:
             self.notify(str(error))
 
     def manage_playlist(self, key):
+        from .portable_ui import export_portable
+
         data = self.db.query("SELECT name,rules,folder,cover FROM playlists WHERE id=?", (key,))
         if not data:
             return
@@ -3477,6 +3570,7 @@ class Window(QMainWindow):
                 self.db.can_undo_playlist(key))
         menu.addAction(self.text("Duplicate"), duplicate)
         menu.addAction(self.text("Export…"), lambda: self.export_playlist(key, name))
+        menu.addAction(self.text("Export portable playlist"), lambda: export_portable(self, key, name))
         menu.addSeparator()
         menu.addAction(self.text("Delete…"), delete)
         menu.exec(self.cursor().pos())
@@ -3863,18 +3957,18 @@ class Window(QMainWindow):
                 self.tray = QSystemTrayIcon(self.windowIcon(), self)
                 self.tray.activated.connect(self.tray_activated)
             menu = PlayerMenu(self)
-            menu.addAction(self.text("Show Sonora"), self.restore_from_tray)
+            menu.addAction(self.text("Show Stoctave Player"), self.restore_from_tray)
             menu.addSeparator()
             menu.addAction(self.text("Play / pause"), self.toggle_play)
             menu.addAction(self.text("Previous track"), self.previous)
             menu.addAction(self.text("Next track"), self.next)
             menu.addSeparator()
-            menu.addAction(self.text("Quit Sonora"), self.quit_player)
+            menu.addAction(self.text("Quit Stoctave Player"), self.quit_player)
             previous = self.tray.contextMenu()
             self.tray.setContextMenu(menu)
             if previous:
                 previous.deleteLater()
-            self.tray.setToolTip("Sonora")
+            self.tray.setToolTip("Stoctave Player")
             self.tray.setIcon(self.windowIcon())
             self.tray.show()
         elif self.tray:
@@ -4026,7 +4120,7 @@ class Window(QMainWindow):
             self.hide()
             if not self.tray_tip_sent:
                 self.tray_tip_sent = True
-                self.tray.showMessage("Sonora", self.text("Sonora is still in the tray. Choose Quit Sonora to close it."),
+                self.tray.showMessage("Stoctave Player", self.text("Stoctave Player is still in the tray. Choose Quit Stoctave Player to close it."),
                                       QSystemTrayIcon.MessageIcon.Information, 4500)
             event.ignore()
             return
@@ -4036,6 +4130,7 @@ class Window(QMainWindow):
         self.closing = True
         self.server_pending = self.server_connect_by = self.radio_pending = None
         self.server_passwords.clear()
+        self.server_clients.clear()
         if self.mpris:
             self.mpris.close()
             self.mpris = None
@@ -4219,15 +4314,16 @@ def smoke_test(app, file):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Sonora local music player")
+    parser = argparse.ArgumentParser(description=f"{APP_NAME}, a local music player")
     parser.add_argument("--data-dir", type=Path, help="Use a separate data directory")
     parser.add_argument("--smoke-test", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("paths", nargs="*", help="Audio files or music folders to import")
     options = parser.parse_args(argv)
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_DontUseNativeDialogs)
     app = QApplication([sys.argv[0]])
-    app.setApplicationName("Sonora")
-    app.setOrganizationName("Sonora")
+    app.setApplicationName(PROFILE_ID)
+    app.setOrganizationName(PROFILE_ID)
+    app.setApplicationDisplayName(APP_NAME)
     app.setStyle("Fusion")
     if options.smoke_test:
         return smoke_test(app, options.smoke_test)
@@ -4236,7 +4332,7 @@ def main(argv=None):
         location = options.data_dir or Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation))
         window = Window(Catalog(location), engine)
     except Exception as error:
-        QMessageBox.critical(None, "Sonora could not start", str(error))
+        QMessageBox.critical(None, f"{APP_NAME} could not start", str(error))
         return 1
     window.apply_window_flags()
     window.show()

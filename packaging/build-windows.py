@@ -138,7 +138,7 @@ def package(prefix, out, repo, audio_ffmpeg=None):
     (out / "third-party-packages.txt").write_text(
         "MSYS2 packages in the build environment, including build-time tools.\n"
         "Package pages, upstream links and build recipes: https://packages.msys2.org/\n"
-        "Build environment and Sonora source: https://github.com/thgzzs/sonora\n\n" + packages, encoding="utf-8")
+        "Build environment and Stoctave Player source: https://github.com/thgzzs/stoctave-player\n\n" + packages, encoding="utf-8")
     copy_item(repo / "LICENSE", out / "LICENSE")
     copy_item(repo / "docs" / "windows.md", out / "README.txt")
     copy_item(repo / "packaging" / "sonora.ico", out.parent / "sonora.ico")

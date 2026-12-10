@@ -1,5 +1,5 @@
 [Desktop Entry]
-Name=Sonora
+Name=Stoctave Player
 Comment=Play and organize your local music
 Exec=sonora %F
 Icon=sonora

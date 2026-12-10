@@ -1,4 +1,4 @@
-"""Capture Sonora's actual Qt window with generated reference recordings."""
+"""Capture Stoctave Player's Qt window with generated reference recordings."""
 from __future__ import annotations
 
 import argparse
@@ -87,8 +87,13 @@ def main():
         window.toggle_inspector()
         db.station("https://stream.radioparadise.com/mp3-192", "Radio Paradise", saved=True)
         window.navigate("Explore")
-        window.explore_page.switch("Radio")
         capture(window, destination / "sonora-explore.webp")
+        window.explore_page.switch("Radio")
+        capture(window, destination / "stoctave-radio.webp")
+        window.preferences()
+        window.settings_view.tabs.setCurrentIndex(window.settings_view.about_tab)
+        capture(window, destination / "stoctave-about.webp")
+        window.leave_preferences()
         window.navigate("Playlist", playlist_key)
         capture(window, destination / "sonora-playlist.webp")
         window.navigate("Album", ("After the Rain", "Iona Grey"))

@@ -47,8 +47,8 @@ jobs:
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           tag="v$version"
-          windows="Sonora-${version}-Windows-x64.zip"
-          compact="Sonora-${version}-Windows-x64.7z"
+          windows="Stoctave-Player-${version}-Windows-x64.zip"
+          compact="Stoctave-Player-${version}-Windows-x64.7z"
           if assets=$(gh release view "$tag" --json assets --jq '.assets[].name'); then
             if ! grep -Fxq -- "$compact" <<< "$assets"; then
               sudo apt-get update -qq
@@ -72,10 +72,10 @@ jobs:
           sed '/^## Local Windows package/,$d' "docs/release-$version.md" > dist/release-notes.md
           mv dist/Sonora-Windows-x64.zip "dist/$windows"
           mv dist/Sonora-Windows-x64.7z "dist/$compact"
-          sizes="Sonora-${version}-Windows-x64-sizes.json"
+          sizes="Stoctave-Player-${version}-Windows-x64-sizes.json"
           mv dist/package-sizes.json "dist/$sizes"
           cd dist
           sha256sum "$windows" "$compact" "$linux" "$wheel" "$source" "$sizes" > SHA256SUMS
           sha256sum "$compact" > "$compact.sha256"
-          gh release create "$tag" --target "$GITHUB_SHA" --title "Sonora $version" \
+          gh release create "$tag" --target "$GITHUB_SHA" --title "Stoctave Player $version" \
             --notes-file release-notes.md "$windows" "$compact" "$compact.sha256" "$linux" "$wheel" "$source" "$sizes" SHA256SUMS

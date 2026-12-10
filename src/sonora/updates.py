@@ -17,11 +17,12 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zipfile import BadZipFile, ZipFile
 
-from .online import APP_AGENT, LookupError
+from .identity import APP_AGENT, RELEASE_INDEX, REPOSITORY
+from .online import LookupError
 
-REPOSITORY = "https://github.com/thgzzs/sonora"
 RELEASES = REPOSITORY + "/releases"
-INDEX = "https://api.github.com/repos/thgzzs/sonora/releases?per_page=12"
+INDEX = RELEASE_INDEX
+FORMER_RELEASES = "https://github.com/thgzzs/sonora/releases"
 ARCHIVE_CAP = 256 * 1024 * 1024
 EXTRACT_CAP = 768 * 1024 * 1024
 
@@ -32,9 +33,12 @@ class Release:
     notes: str
     asset: str = ""
     digest: str = ""
+    preview: bool = False
 
     @property
     def url(self):
+        if self.preview:
+            return f"{REPOSITORY}/issues/11"
         return f"{RELEASES}/tag/v{self.version}"
 
 
@@ -114,14 +118,21 @@ def published_releases(stopped, open_url=None):
         if not isinstance(tag, str) or not version_key(tag):
             continue
         version_text = tag.removeprefix("v")
-        asset_name = f"Sonora-{version_text}-Windows-x64.zip"
-        asset_url = f"{RELEASES}/download/v{version_text}/{asset_name}"
+        names = (f"Stoctave-Player-{version_text}-Windows-x64.zip", f"Sonora-{version_text}-Windows-x64.zip")
+        allowed = {f"{base}/download/v{version_text}/{name}": name
+                   for name in names for base in (RELEASES, FORMER_RELEASES)}
+        asset_url = ""
         digest = ""
         for asset in row.get("assets", []) if isinstance(row.get("assets"), list) else ():
-            if isinstance(asset, dict) and asset.get("name") == asset_name and asset.get("browser_download_url") == asset_url:
-                advertised = asset.get("digest") or ""
-                if isinstance(advertised, str) and re.fullmatch(r"sha256:[a-fA-F0-9]{64}", advertised):
-                    digest = advertised.split(":", 1)[1].lower()
+            if not isinstance(asset, dict):
+                continue
+            candidate, advertised = asset.get("browser_download_url"), asset.get("digest")
+            if (isinstance(candidate, str) and candidate in allowed and asset.get("name") == allowed[candidate]
+                    and isinstance(advertised, str) and re.fullmatch(r"sha256:[a-fA-F0-9]{64}", advertised)):
+                asset_url = candidate
+                digest = advertised.split(":", 1)[1].lower()
+                if asset.get("name") == names[0]:
+                    break
         notes = row.get("body") or ""
         releases.append(Release(version_text, notes[:25_000] if isinstance(notes, str) else "", asset_url if digest else "", digest))
     if not releases:
@@ -261,6 +272,8 @@ def install_on_exit(root, directory, data_directory):
 
 
 OFFLINE_NOTES = (
+    Release("0.7.0", "Development preview. Sonora becomes Stoctave Player. Explore gains source selection, "
+                    "with portable playlists, attached lyrics, and an updated music server connector.", preview=True),
     Release("0.6.1", "Search online from the main search bar. Discover searches Audius and queues tracks "
                     "without starting playback. Radio plays directly and has a connection check. Album views, "
                     "Settings, and listening history have updated controls."),

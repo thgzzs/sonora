@@ -5,7 +5,7 @@
 #include <stdlib.h>
 
 static int fail(const wchar_t *message) {
-    MessageBoxW(NULL, message, L"Sonora", MB_OK | MB_ICONERROR);
+    MessageBoxW(NULL, message, L"Stoctave Player", MB_OK | MB_ICONERROR);
     return 1;
 }
 
@@ -15,9 +15,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
     (void)show;
     wchar_t root[4096];
     DWORD length = GetModuleFileNameW(NULL, root, ARRAYSIZE(root));
-    if (!length || length >= ARRAYSIZE(root)) return fail(L"Sonora could not locate its files.");
+    if (!length || length >= ARRAYSIZE(root)) return fail(L"Stoctave Player could not locate its files.");
     wchar_t *slash = wcsrchr(root, L'\\');
-    if (!slash) return fail(L"Sonora could not locate its files.");
+    if (!slash) return fail(L"Stoctave Player could not locate its files.");
     *slash = L'\0';
     wchar_t bin[4200], target[4200], config[4200], path[32768];
     swprintf(bin, ARRAYSIZE(bin), L"%ls\\runtime\\bin", root);
@@ -54,7 +54,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
 
     size_t size = wcslen(target) + wcslen(arguments) + 24;
     wchar_t *command = malloc(size * sizeof(wchar_t));
-    if (!command) return fail(L"Sonora could not start.");
+    if (!command) return fail(L"Stoctave Player could not start.");
     swprintf(command, size, L"\"%ls\" -m sonora %ls", target, arguments);
     /* Keep the bundled interpreter and its helpers in an unnamed, per-launch job. */
     HANDLE job = CreateJobObjectW(NULL, NULL);
@@ -63,14 +63,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
     if (!job || !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
         if (job) CloseHandle(job);
         free(command);
-        return fail(L"Windows could not set up Sonora's process cleanup.");
+        return fail(L"Windows could not set up the player's process cleanup.");
     }
     SECURITY_ATTRIBUTES inherit = {sizeof(inherit), NULL, TRUE};
     HANDLE shutdown = CreateEventW(&inherit, TRUE, FALSE, NULL);
     if (!shutdown) {
         CloseHandle(job);
         free(command);
-        return fail(L"Windows could not set up Sonora's shutdown event.");
+        return fail(L"Windows could not set up the player's shutdown event.");
     }
     wchar_t value[32];
     swprintf(value, ARRAYSIZE(value), L"%llu", (unsigned long long)(ULONG_PTR)shutdown);
@@ -85,7 +85,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
     if (!launched) {
         CloseHandle(shutdown);
         CloseHandle(job);
-        return fail(L"Sonora could not start. Extract the entire archive before opening Sonora.exe.");
+        return fail(L"Stoctave Player could not start. Extract the entire archive before opening Sonora.exe.");
     }
     if (!AssignProcessToJobObject(job, process.hProcess) || ResumeThread(process.hThread) == (DWORD)-1) {
         TerminateProcess(process.hProcess, 1);
@@ -93,7 +93,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
         CloseHandle(process.hProcess);
         CloseHandle(shutdown);
         CloseHandle(job);
-        return fail(L"Windows could not start Sonora in its process group.");
+        return fail(L"Windows could not start Stoctave Player in its process group.");
     }
     CloseHandle(process.hThread);
     HANDLE signals[] = {process.hProcess, shutdown};

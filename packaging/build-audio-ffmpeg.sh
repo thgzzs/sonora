@@ -47,5 +47,5 @@ cp COPYING.LGPLv2.1 COPYING.LGPLv3 LICENSE.md "$prefix/share/sonora-ffmpeg/"
     printf 'MSYS2 codec reference: %s\n' "$installed"
     printf './configure'
     printf ' %q' "${options[@]}"
-    printf '\nBuild script: https://github.com/thgzzs/sonora/blob/roadmap/playback-library/packaging/build-audio-ffmpeg.sh\n'
+    printf '\nBuild script: https://github.com/thgzzs/stoctave-player/blob/main/packaging/build-audio-ffmpeg.sh\n'
 } > "$prefix/share/sonora-ffmpeg/SOURCE.txt"

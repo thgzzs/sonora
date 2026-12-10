@@ -1,5 +1,29 @@
 # Development notes
 
+## Stoctave Player 0.7.0 preview
+
+- **Stoctave Player** replaces the Sonora display name, wordmark, and icons. Existing profile paths, operating-system application IDs, package names, and credential keys remain compatible. [Windows upgrade instructions](windows.md#upgrade-from-sonora-061)
+- **Explore → Discover** lets you search Audius or a saved music server. **Search online** in the main search bar follows that selection. Changing sources cancels the previous search. **Explore → Radio** continues to use Radio Browser.
+- **Export portable playlist** writes a versioned `.stoctave.json` collection with local and CUE tracks, music server tracks, Audius, and radio. Import previews unresolved entries and offers folder mapping and server linking. The format preserves order and duplicates and excludes server credentials and temporary stream URLs. Standard exports report omitted entries.
+- Music servers negotiate down from OpenSubsonic 1.16.1 to supported Subsonic versions through 1.13.0. Authenticated requests use fresh token salts. Unsupported extension discovery falls back to the base API. Koel and Ampache credential hints are in the connection dialog.
+- MusicBrainz keeps confirmed no-matches on disk for 30 days by default and offers a manual retry. A confirmed song match stores its recording and release IDs separately. **Attach lyrics file** accepts UTF-8 or UTF-16 text and LRC, including its timing offset. Attached lyrics take precedence over the source file and LRCLIB.
+
+The [issue #11 checklist](https://github.com/thgzzs/stoctave-player/issues/11) remains open. Jamendo playback is gated on permission for the desktop credential workflow and verification of attribution and quotas. Koel, Ampache and Airsonic-Advanced still need real-server tests. One-way server playlist transfer follows that validation. Chromaprint identification, station-list interchange, and opt-in ListenBrainz remain follow-up work.
+
+### Development-host benchmark
+
+The same Linux host ran seven offscreen Qt launches for each revision, an indexed search workload against 100,000 synthetic tracks, and one 26-second FLAC through a synchronized software sink.
+
+| Measurement | 0.6.1 baseline | 0.7.0 preview |
+| --- | ---: | ---: |
+| First paint median | 271.5 ms | 248.9 ms |
+| First paint memory median | 88.5 MiB | 88.6 MiB |
+| Indexed search p95 | 0.80 ms | 0.75 ms |
+| FLAC steady memory | 34.4 MiB | 34.4 MiB |
+| FLAC process CPU | 245.5 ms | 259.7 ms |
+
+These are development-host observations. The single playback sample does not establish a CPU trend. Native packaged startup, scrolling, local and remote time to first audio, and the first Windows upgrade remain release checks.
+
 ## Desktop revision in 0.6.1
 
 - The main search bar offers **Search online** after you enter a query. **Explore → Discover** searches Audius. Queue edits keep online track references and wait for playback before opening a stream.

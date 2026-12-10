@@ -1,11 +1,11 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Upstream-Name: Sonora
-Source: https://github.com/thgzzs/sonora
+Upstream-Name: Stoctave Player
+Source: https://github.com/thgzzs/stoctave-player
 
 Files: *
-Copyright: 2026 Sonora contributors
+Copyright: 2026 Stoctave Player contributors
 License: GPL-3+
- Sonora is free software under the GNU General Public License version 3
+ Stoctave Player is free software under the GNU General Public License version 3
  or any later version. On Debian systems, the license is available in
  /usr/share/common-licenses/GPL-3.
 

@@ -265,7 +265,9 @@ def embedded_art(file):
 
 
 TRACK_COLUMN_ALIASES = {
-    "server_name": "CASE WHEN t.server_id<>'' THEN COALESCE((SELECT name FROM music_servers WHERE id=t.server_id),'') ELSE '' END",
+    "server_name": "CASE WHEN t.server_id='jamendo' THEN 'Jamendo' WHEN t.server_id<>'' THEN "
+                   "coalesce((SELECT name FROM music_servers WHERE id=t.server_id),"
+                   "(SELECT name FROM portable_servers WHERE id=t.server_id),'') ELSE '' END",
     "artwork": "COALESCE(NULLIF(t.custom_artwork, ''), t.artwork)",
     "path": "COALESCE(NULLIF(t.source_path, ''), t.path)",
 }
@@ -306,9 +308,14 @@ CREATE TABLE IF NOT EXISTS online_details (
     release_id TEXT NOT NULL DEFAULT '',
     lyrics TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS musicbrainz_misses (query TEXT PRIMARY KEY, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS music_servers (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL, username TEXT NOT NULL,
     UNIQUE(url, username)
+);
+CREATE TABLE IF NOT EXISTS portable_servers (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL,
+    profile TEXT REFERENCES music_servers(id) ON DELETE SET NULL
 );
 CREATE TABLE IF NOT EXISTS server_covers (
     server_id TEXT NOT NULL REFERENCES music_servers(id), cover_id TEXT NOT NULL,
@@ -387,6 +394,7 @@ class Catalog:
                                "server_id": "TEXT NOT NULL DEFAULT ''", "remote_id": "TEXT NOT NULL DEFAULT ''",
                                "remote_album": "TEXT NOT NULL DEFAULT ''", "remote_cover": "TEXT NOT NULL DEFAULT ''"},
                     "playlists": {"folder": "TEXT NOT NULL DEFAULT ''", "cover": "TEXT NOT NULL DEFAULT ''"},
+                    "online_details": {"recording_id": "TEXT NOT NULL DEFAULT ''", "attached_lyrics": "TEXT NOT NULL DEFAULT ''"},
                     "radio_stations": {"directory_id": "TEXT NOT NULL DEFAULT ''", "alternate": "TEXT NOT NULL DEFAULT ''",
                                        "rating": "INTEGER NOT NULL DEFAULT 0 CHECK(rating BETWEEN 0 AND 5)"},
                 }.items():
@@ -459,6 +467,14 @@ class Catalog:
             row = db.execute("SELECT id,name,url,username FROM music_servers WHERE url=? AND username=?",
                              (profile.url, profile.username)).fetchone()
             return MusicServer(*row)
+
+    def portable_server(self, key):
+        return next(iter(self.query("SELECT name,profile FROM portable_servers WHERE id=?", (key,))), None)
+
+    def resolve_music_server(self, key):
+        rows = self.query("""SELECT id,name,url,username FROM music_servers
+            WHERE id<>'audius' AND id=coalesce((SELECT profile FROM portable_servers WHERE id=?),?)""", (key, key))
+        return MusicServer(*rows[0]) if rows else None
 
     def server_tracks(self, profile, items, album=None):
         """Upsert displayed tracks without replacing their playlist or queue identities."""
@@ -559,7 +575,29 @@ class Catalog:
         rows = self.query("SELECT release_id,lyrics FROM online_details WHERE track=?", (key,))
         return rows[0] if rows else ("", "")
 
-    def apply_online_details(self, tracks, *, fields=None, release=None, lyrics=None, cover=None):
+    def lyrics_for(self, key):
+        return next(iter(self.query("SELECT attached_lyrics,lyrics FROM online_details WHERE track=?", (key,))), ("", ""))
+
+    def attach_lyrics(self, key, words):
+        self.write("""INSERT INTO online_details(track,attached_lyrics) VALUES(?,?)
+            ON CONFLICT(track) DO UPDATE SET attached_lyrics=excluded.attached_lyrics""", (key, words))
+
+    def recording_id(self, key):
+        row = self.query("SELECT recording_id FROM online_details WHERE track=?", (key,))
+        return row[0][0] if row else ""
+
+    def musicbrainz_miss(self, key):
+        return bool(self.query("SELECT 1 FROM musicbrainz_misses WHERE query=? AND expires>?", (key, int(time.time()))))
+
+    def remember_musicbrainz_miss(self, key, days):
+        now = int(time.time())
+        with closing(self.connect()) as db, db:
+            db.execute("DELETE FROM musicbrainz_misses WHERE expires<=?", (now,))
+            db.execute("INSERT OR REPLACE INTO musicbrainz_misses VALUES(?,?)", (key, now + days * 86400))
+            db.execute("""DELETE FROM musicbrainz_misses WHERE query IN
+                (SELECT query FROM musicbrainz_misses ORDER BY expires DESC, query LIMIT -1 OFFSET 512)""")
+
+    def apply_online_details(self, tracks, *, fields=None, release=None, recording=None, lyrics=None, cover=None):
         fields = fields or {}
         allowed = {"title", "artist", "album", "album_artist", "year"}
         if fields.keys() - allowed or any(not isinstance(value, str) or not value.strip() or len(value) > 250
@@ -577,10 +615,12 @@ class Catalog:
                                (*fields.values(), track.id))
                 if cover is not None:
                     db.execute("UPDATE tracks SET custom_artwork=? WHERE id=?", (cover, track.id))
-                if release is not None or lyrics is not None:
-                    db.execute("""INSERT INTO online_details(track,release_id,lyrics) VALUES(?,coalesce(?,''),coalesce(?, ''))
+                if any(value is not None for value in (release, recording, lyrics)):
+                    db.execute("""INSERT INTO online_details(track,release_id,recording_id,lyrics)
+                        VALUES(?,coalesce(?,''),coalesce(?,''),coalesce(?,''))
                         ON CONFLICT(track) DO UPDATE SET release_id=coalesce(?,online_details.release_id),
-                        lyrics=coalesce(?,online_details.lyrics)""", (track.id, release, lyrics, release, lyrics))
+                        recording_id=coalesce(?,online_details.recording_id),lyrics=coalesce(?,online_details.lyrics)""",
+                        (track.id, release, recording, lyrics, release, recording, lyrics))
 
     def file_track_ids(self, path):
         if Path(path).suffix.casefold() == ".cue":
