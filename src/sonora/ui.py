@@ -806,7 +806,7 @@ class WindowChrome(QWidget):
         self.maximize.setIcon(icon("restore" if maximized else "maximize", self.host.colors()["text"]))
         self.maximize.setAccessibleName(name)
         self.maximize.setToolTip(name)
-        close_name = self.host.text("Send Sonora to the notification area" if self.host.can_close_to_tray() else "Close window")
+        close_name = self.host.text("Send Stoctave to the notification area" if self.host.can_close_to_tray() else "Close window")
         self.close_button.setAccessibleName(close_name)
         self.close_button.setToolTip(close_name)
         for grip in self.grips:

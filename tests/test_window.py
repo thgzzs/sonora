@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 from contextlib import ExitStack
+from threading import Event
 import time
 import unittest
 from pathlib import Path
@@ -20,7 +21,7 @@ from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLabel, QPushButto
 
 from sonora import playback
 from sonora.app import Window
-from sonora.library import OFFLINE, Catalog, scan
+from sonora.library import OFFLINE, Catalog, MusicServer, scan
 from sonora.lyric_view import LyricsView
 from sonora.playback import AudioEngine, Gst
 from sonora.ui import (QUEUE_DISPLAY, AlbumGrid, QueueList, Spectrum, THEMES, TransportSlider, WheelScroll,
@@ -47,6 +48,44 @@ class WindowTests(unittest.TestCase):
         window.quit_player()
         self.wait_for(lambda: window.closed)
         self.qt.processEvents()
+
+    def test_explore_switch_cancels_old_search_and_routes_top_query(self):
+        Gst.init(None)
+        with tempfile.TemporaryDirectory() as directory:
+            db = Catalog(directory)
+            profile = db.save_music_server(MusicServer("hifi", "Hi-Fi", "https://music.example", "listener"))
+            window = Window(db, AudioEngine(Gst.ElementFactory.make("fakesink")))
+            try:
+                window.show()
+                window.server_passwords[profile] = "fixture"
+                window.navigate("Explore")
+                explore = window.explore_page
+                audius = explore.pages["Discover"]
+                received = Event()
+                stopped = Event()
+
+                def slow_search(cancel, *_args, **_fields):
+                    received.set()
+                    if cancel.wait(4):
+                        stopped.set()
+                    return [{"id": "stale", "title": "Canceled result"}]
+
+                with patch.object(audius.client, "browse", side_effect=slow_search):
+                    explore.search_online("old query")
+                    self.wait_for(received.is_set)
+                    self.assertTrue(audius.loading)
+                    explore.source_picker.setCurrentIndex(explore.source_picker.findData(profile.id))
+                    self.wait_for(stopped.is_set)
+                    self.assertFalse(audius.loading)
+                    self.assertIsNone(audius.model)
+                server = explore.pages["Discover"]
+                with patch.object(server.client, "browse", return_value=[{"id": "new", "title": "New result"}]) as browse:
+                    explore.search_online("new query")
+                    self.wait_for(lambda: server.model is not None)
+                    self.assertEqual(browse.call_args.kwargs["query"], "new query")
+                    self.assertEqual(server.model.rowCount(), 1)
+            finally:
+                self.close_window(window)
 
     def test_lyrics_wrap_and_follow_with_a_fading_active_line(self):
         line = "A long line fits the reading pane, even when it needs to wrap onto several lines of text."

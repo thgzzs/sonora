@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sonora-player"
-version = "0.6.1"
+version = "0.7.0"
 description = "A native desktop player for your local music library"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -14,6 +14,7 @@ dependencies = ["PySide6-Essentials>=6.8,<7", "mutagen>=1.47,<2"]
 
 [project.gui-scripts]
 sonora = "sonora.app:main"
+stoctave = "sonora.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

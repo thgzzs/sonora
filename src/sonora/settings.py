@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from .i18n import LANGUAGES
+from .identity import APP_NAME
 from .ui import (ActionGrid, ChoiceBox, GlassPanel, NumberField, THEMES, WheelScroll, button, label, stack,
                  stylesheet, theme_palette, widget_palette)
 
@@ -261,7 +262,7 @@ class SettingsPage(QWidget):
         self.fit_sections()
 
     def load_preset(self):
-        path, _ = QFileDialog.getOpenFileName(self, self.t("Import appearance preset"), "", "Sonora (*.json)")
+        path, _ = QFileDialog.getOpenFileName(self, self.t("Import appearance preset"), "", "Stoctave (*.json)")
         if not path:
             return
         try:
@@ -271,7 +272,7 @@ class SettingsPage(QWidget):
                 raise ValueError("Appearance presets are limited to 8 KiB.")
             preset = json.loads(raw)
             if not isinstance(preset, dict) or preset.get("version") != 1:
-                raise ValueError("Choose a version 1 Sonora appearance preset.")
+                raise ValueError("Choose a version 1 Stoctave appearance preset.")
             name, shade, scale = (preset.get(key) for key in ("theme", "accent", "scale"))
             if name not in THEMES or not isinstance(shade, str) or (shade and not re.fullmatch(r"#[0-9a-fA-F]{6}", shade)):
                 raise ValueError("The preset theme or accent is invalid.")
@@ -285,7 +286,7 @@ class SettingsPage(QWidget):
             self.show_error(str(error))
 
     def save_preset(self):
-        path, _ = QFileDialog.getSaveFileName(self, self.t("Export appearance preset"), "sonora-appearance.json", "JSON (*.json)")
+        path, _ = QFileDialog.getSaveFileName(self, self.t("Export appearance preset"), "stoctave-appearance.json", "JSON (*.json)")
         if path:
             try:
                 data = dict(version=1, theme=self.theme.currentData(), accent=self.accent, scale=self.scale.value())
@@ -348,6 +349,10 @@ class SettingsPage(QWidget):
         content = self.tab("Library")
         self.section(content, "Music locations and backup")
         content.addWidget(button(self.t("Library and backup"), self.host.library_settings, style="flat"))
+        self.section(content, "Online metadata")
+        self.metadata_miss_days = self.spin(0, 90, self.original.get("metadata_miss_days", 30), self.t(" days"))
+        self.metadata_miss_days.setSpecialValueText(self.t("Off"))
+        self.row(self.form(content), "Remember unmatched MusicBrainz searches", self.metadata_miss_days)
         self.section(content, "Listening history")
         content.addWidget(button(self.t("Open listening history"), self.open_history, style="flat"))
 
@@ -390,11 +395,13 @@ class SettingsPage(QWidget):
         content = self.tab("About")
         self.about_tab = self.tabs.count() - 1
         current = updates.installed_version()
-        content.addWidget(label(f"Sonora {current}", "heading"))
+        heading = label(f"{APP_NAME} {current}", "heading")
+        heading.setWordWrap(True)
+        content.addWidget(heading)
         description = label(self.t("An offline-first desktop music player for local files, radio, and music servers."), "muted")
         description.setWordWrap(True)
         content.addWidget(description)
-        credits = label(self.t("Sonora by thgzzs and contributors. GPL-3.0-or-later. Built with Qt, GStreamer, "
+        credits = label(self.t("Stoctave by thgzzs and contributors. GPL-3.0-or-later. Built with Qt, GStreamer, "
                                "Mutagen, and SQLite. Geist and Geist Mono by Vercel."), "muted")
         credits.setWordWrap(True)
         content.addWidget(credits)
@@ -417,7 +424,8 @@ class SettingsPage(QWidget):
         self.release_notes.setMinimumHeight(125)
         self.release_notes.setAccessibleName(self.t("Release notes"))
         content.addWidget(self.release_notes)
-        content.addWidget(button(self.t("View release on GitHub"), self.open_release, style="flat"))
+        self.release_link = button(self.t("View release on GitHub"), self.open_release, style="flat")
+        content.addWidget(self.release_link)
         content.addWidget(button(self.t("Source and credits"), lambda: QDesktopServices.openUrl(QUrl(updates.REPOSITORY)),
                                  style="flat"))
         self.show_releases(self.host.release_history or updates.OFFLINE_NOTES, checked=bool(self.host.release_history))
@@ -426,6 +434,7 @@ class SettingsPage(QWidget):
         release = self.release_choice.currentData()
         if release:
             self.release_notes.setPlainText(release.notes)
+            self.release_link.setText(self.t("View roadmap on GitHub" if release.preview else "View release on GitHub"))
 
     def open_release(self):
         if release := self.release_choice.currentData():
@@ -434,13 +443,13 @@ class SettingsPage(QWidget):
     def show_releases(self, releases, *, checked=True):
         self.release_choice.clear()
         for release in releases:
-            self.release_choice.addItem(f"Sonora {release.version}", release)
+            self.release_choice.addItem(f"{APP_NAME} {release.version}", release)
         self.show_release(self.release_choice.currentIndex())
         self.next_release = releases[0]
         available = self.updates.version_key(self.next_release.version) > self.updates.version_key(self.updates.installed_version())
         self.install.setVisible(bool(checked and available and self.next_release.asset and self.updates.portable_root()))
         if checked and available:
-            self.update_status.setText(self.t("Sonora {version} is available.").format(version=self.next_release.version))
+            self.update_status.setText(self.t("Stoctave {version} is available.").format(version=self.next_release.version))
         elif checked:
             self.update_status.setText(self.t("You’re on the latest stable version."))
         else:
@@ -455,7 +464,7 @@ class SettingsPage(QWidget):
     def check_releases(self):
         from .lookup import fetch
 
-        if releases := fetch(self, "GitHub", self.updates.published_releases, message="Checking for Sonora updates…"):
+        if releases := fetch(self, "GitHub", self.updates.published_releases, message="Checking for Stoctave updates…"):
             self.host.release_history = releases
             self.show_releases(releases)
 
@@ -470,12 +479,12 @@ class SettingsPage(QWidget):
         if self.host.db.directory.resolve().is_relative_to(root / "runtime"):
             self.notify("Move your data directory outside the bundled runtime before updating.")
             return
-        question = self.t("Close Sonora and install version {version}? Sonora will reopen after the update.").format(
+        question = self.t("Close Stoctave and install version {version}? Stoctave will reopen after the update.").format(
             version=self.next_release.version)
-        if QMessageBox.question(self, "Sonora", question) != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, APP_NAME, question) != QMessageBox.StandardButton.Yes:
             return
         stage = fetch(self, "GitHub", lambda stop: self.updates.stage_update(self.next_release, root, stop),
-                      timeout=360, message="Downloading and verifying the Sonora update…")
+                      timeout=360, message="Downloading and verifying the Stoctave update…")
         if stage:
             try:
                 self.updates.install_on_exit(root, stage, self.host.db.directory)
@@ -526,6 +535,6 @@ class SettingsPage(QWidget):
                        close_to_tray=self.close_to_tray.isChecked(), reduce_motion=self.reduce_motion.isChecked(),
                        waveform=self.waveform.isChecked(), transport_spectrum=self.dock_analyzer.isChecked(),
                        buffer_ms=self.buffer.value(), shortcuts=overrides, queue_covers=self.queue_covers.isChecked(),
-                       auto_update=self.auto_update.isChecked())
+                       auto_update=self.auto_update.isChecked(), metadata_miss_days=self.metadata_miss_days.value())
         if error := self.host.apply_preferences(updates, dsp, self.device.currentData()):
             self.show_error(error)

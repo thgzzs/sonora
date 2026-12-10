@@ -36,6 +36,42 @@ def wav_file(path):
 
 
 class NavidromeTests(unittest.TestCase):
+    def test_negotiates_declared_version_and_probes_extensions_without_credentials(self):
+        calls = []
+
+        def respond(request, **_):
+            url = urlsplit(request.full_url)
+            fields = parse_qs(url.query)
+            calls.append((url.path, fields))
+            if fields["v"] == ["1.16.1"]:
+                payload = {"status": "failed", "version": "1.13.0", "error": {"code": 30}}
+            elif url.path.endswith("getOpenSubsonicExtensions.view"):
+                self.assertFalse({"u", "t", "s"} & fields.keys())
+                payload = {"status": "ok", "openSubsonicExtensions": [{"name": "transcodeOffset", "versions": [1]}]}
+            else:
+                payload = {"status": "ok"}
+            return io.BytesIO(json.dumps({"subsonic-response": payload}).encode())
+
+        client = Subsonic(PROFILE, PASSWORD, respond)
+        self.assertEqual(client.probe(Event(), extensions=True), {"transcodeOffset": (1,)})
+        self.assertEqual([fields["v"][0] for _, fields in calls], ["1.16.1", "1.13.0", "1.13.0"])
+        self.assertEqual(parse_qs(urlsplit(client.stream("track")).query)["v"], ["1.13.0"])
+        client.probe(Event())
+        self.assertEqual(len(calls), 3)
+
+    def test_legacy_extension_probe_and_too_old_client_errors(self):
+        def reply(code=None):
+            return io.BytesIO(json.dumps({"subsonic-response": {"status": "failed" if code else "ok",
+                                                                  "error": {"code": code}}}).encode())
+
+        legacy = Subsonic(PROFILE, PASSWORD, Mock(side_effect=(reply(), reply(70))))
+        self.assertEqual(legacy.probe(Event(), extensions=True), {})
+        self.assertTrue(legacy.ready)
+        strict = Subsonic(PROFILE, PASSWORD, Mock(return_value=reply(20)))
+        with self.assertRaisesRegex(LookupError, "requires a newer Subsonic API"):
+            strict.probe(Event())
+        self.assertEqual(strict.opener.call_count, 1)
+
     def test_stream_uses_fresh_tokens_and_stable_id(self):
         client = Subsonic(PROFILE, PASSWORD)
         first, second = map(urlsplit, (client.stream(SONG["id"]), client.stream(SONG["id"])))

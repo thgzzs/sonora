@@ -1,7 +1,7 @@
 [Desktop Entry]
-Name=Sonora
+Name=Stoctave
 Comment=Play and organize your local music
-Exec=sonora %F
+Exec=stoctave %F
 Icon=sonora
 Terminal=false
 Type=Application

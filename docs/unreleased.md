@@ -1,5 +1,31 @@
 # Development notes
 
+## Stoctave 0.7.0 preview
+
+- The **Stoctave** wordmark pairs the original S ribbon with a new octagonal frame. Existing profile paths, operating-system application IDs, package names, and credential keys remain compatible. [Windows upgrade instructions](windows.md#upgrade-from-061)
+- **Explore → Discover** lets you search Audius or a saved music server. **Search online** in the main search bar follows that selection. Changing sources cancels the previous search. **Explore → Radio** continues to use Radio Browser.
+- **Export portable playlist** writes a versioned `.stoctave.json` collection with local and CUE tracks, music server tracks, Audius, and radio. Import previews unresolved entries and offers folder mapping and server linking. The format preserves order and duplicates and excludes server credentials and temporary stream URLs. Standard exports report omitted entries.
+- Music servers negotiate down from OpenSubsonic 1.16.1 to supported Subsonic versions through 1.13.0. Authenticated requests use fresh token salts. Unsupported extension discovery falls back to the base API. Koel and Ampache credential hints are in the connection dialog.
+- MusicBrainz keeps confirmed no-matches on disk for 30 days by default and offers a manual retry. A confirmed song match stores its recording and release IDs separately. **Attach lyrics file** accepts UTF-8 or UTF-16 text and LRC, including its timing offset. Attached lyrics take precedence over the source file and LRCLIB.
+
+The [issue #11 checklist](https://github.com/thgzzs/stoctave-player/issues/11) remains open. Jamendo playback is gated on permission for the desktop credential workflow and verification of attribution and quotas. Koel, Ampache and Airsonic-Advanced still need real-server tests. One-way server playlist transfer follows that validation. Chromaprint identification, station-list interchange, and opt-in ListenBrainz remain follow-up work.
+
+Navidrome 0.64.2 was exercised on Linux with a temporary loopback server and generated music. The connector accepted valid token authentication, rejected a wrong password, discovered extensions, paged albums, searched tracks, and fetched artwork. GStreamer opened and sought in the original stream and played a local FLAC after the server was stopped.
+
+### Development-host benchmark
+
+The same Linux host ran seven offscreen Qt launches for each revision, an indexed search workload against 100,000 synthetic tracks, and one 26-second FLAC through a synchronized software sink.
+
+| Measurement | 0.6.1 baseline | 0.7.0 preview |
+| --- | ---: | ---: |
+| First paint median | 271.5 ms | 248.9 ms |
+| First paint memory median | 88.5 MiB | 88.6 MiB |
+| Indexed search p95 | 0.80 ms | 0.75 ms |
+| FLAC steady memory | 34.4 MiB | 34.4 MiB |
+| FLAC process CPU | 245.5 ms | 259.7 ms |
+
+These are development-host observations. The single playback sample does not establish a CPU trend. Native packaged startup, scrolling, local and remote time to first audio, and the first Windows upgrade remain release checks.
+
 ## Desktop revision in 0.6.1
 
 - The main search bar offers **Search online** after you enter a query. **Explore → Discover** searches Audius. Queue edits keep online track references and wait for playback before opening a stream.
@@ -9,13 +35,13 @@
 
 ## Explore and playback
 
-- **Explore** appears after Folders in the navigation. Audius, Radio, and Music servers use the centre pane. Favorite, rating, queue, and playlist actions use Sonora’s local catalog across sources.
+- **Explore** appears after Folders in the navigation. Audius, Radio, and Music servers use the centre pane. Favorite, rating, queue, and playlist actions use Stoctave’s local catalog across sources.
 - Timed lyrics wrap and scroll on both the Song page and the sidebar. Active lines crossfade and following respects Reduce motion and manual scrolling. Both spectrum views interpolate on the same normalized scale.
 - Windows streams use the configured CA bundle and the Windows trusted server root store. MusicBrainz respects a provider cooldown and retries a short interruption once.
 
 ## Consolidation
 
-- **Explore → Radio** searches station names, countries, languages and genres. Try `SomaFM` or `Groove Salad`. **Open stream URL** accepts the broadcaster’s direct audio or station playlist link, such as `https://ice2.somafm.com/groovesalad-128-mp3`. Sonora keeps alternate directory URLs, refreshes an obsolete directory address, and reports HTTP errors, web pages and certificate failures separately. A station plays live until you stop it or choose Next.
+- **Explore → Radio** searches station names, countries, languages and genres. Try `SomaFM` or `Groove Salad`. **Open stream URL** accepts the broadcaster’s direct audio or station playlist link, such as `https://ice2.somafm.com/groovesalad-128-mp3`. Stoctave keeps alternate directory URLs, refreshes an obsolete directory address, and reports HTTP errors, web pages and certificate failures separately. A station plays live until you stop it or choose Next.
 - Enter a track title or artist in **Explore → Discover** and select **Search Audius** or press Enter. Use `chill` as a quick catalog check. An empty search, results with playback restrictions, and provider connection errors have separate messages. Audius searches its own public catalog. Local search stays offline under the main search bar.
 - Opening a profile uses one indexed read for startup settings, and the update timer runs only when automatic update checks are enabled.
 
@@ -24,43 +50,43 @@
 - **Online lookup** on Song and Album requests edition matches from MusicBrainz and previews each changed library field. Album lookup applies common release fields to the selected album. **Find cover** previews Cover Art Archive artwork before replacing the displayed cover. You can still restore the embedded artwork from the track menu. **Write library details to file** uses the separate tag review and save flow.
 - **Find lyrics** on Song previews a LRCLIB candidate with its track, artist, album, and duration. Local lyrics take precedence. Accepted lyrics stay in the library and can sync in the Playing inspector.
 - **Explore → Radio → Open stream URL** plays direct HTTP or HTTPS radio. **Saved stations** reopens favorites. Radio Browser search accepts station name, country, language, or genre. The Playing inspector distinguishes the station from its reported song, offers a retry, and can save the reported title and artist as a bookmark.
-- Radio Browser search uses the directory’s resolved stream when available. Sonora resolves PLS and M3U station playlists and tries their alternate links on reconnect. Windows also packages the GStreamer HLS demuxer and MPEG transport stream parser.
-- The seek bar is disabled for radio. Sonora tries at most two reconnects per manual play and keeps the queue intact after a failure. A restored station remains stopped until you choose Play.
-- Sonora contacts providers only from an online action. Metadata candidate and cover response caches are bounded in memory. Manual playlists can contain local tracks, server tracks and live stations.
+- Radio Browser search uses the directory’s resolved stream when available. Stoctave resolves PLS and M3U station playlists and tries their alternate links on reconnect. Windows also packages the GStreamer HLS demuxer and MPEG transport stream parser.
+- The seek bar is disabled for radio. Stoctave tries at most two reconnects per manual play and keeps the queue intact after a failure. A restored station remains stopped until you choose Play.
+- Stoctave contacts providers only from an online action. Metadata candidate and cover response caches are bounded in memory. Manual playlists can contain local tracks, server tracks and live stations.
 
 ### Music servers and mixed playlists
 
 - **Explore → Music servers → Connect music server** connects a Navidrome server through OpenSubsonic. Enter its final HTTPS address, including any configured reverse-proxy path. HTTP is accepted for a trusted local server. The browser pages through Albums, Artists and song search. Open an album to see its tracks and load its cover on demand.
-- Play server tracks through Sonora’s audio engine or add them to the same queue and manual playlists as local tracks. Ratings, favorites and playlist edits are saved in Sonora. A saved server track retains its title, artist and server label when disconnected. Sonora keeps the queue intact after a failed stream. **Retry server track** and **Sign in** are available from Now Playing and Track details.
-- Starting Sonora with a restored server track leaves it stopped. On Play, Sonora authorizes a fresh request for the original audio. The seek control becomes available when GStreamer reports seek support. The output inspector shows negotiated audio. Server transitions restart decoding and have no gapless guarantee.
+- Play server tracks through Stoctave’s audio engine or add them to the same queue and manual playlists as local tracks. Ratings, favorites and playlist edits are saved in Stoctave. A saved server track retains its title, artist and server label when disconnected. Stoctave keeps the queue intact after a failed stream. **Retry server track** and **Sign in** are available from Now Playing and Track details.
+- Starting Stoctave with a restored server track leaves it stopped. On Play, Stoctave authorizes a fresh request for the original audio. The seek control becomes available when GStreamer reports seek support. The output inspector shows negotiated audio. Server transitions restart decoding and have no gapless guarantee.
 - Passwords stay in memory for the session, with optional Windows Credential Manager or Linux Secret Service storage through `secret-tool`. Backups retain server profiles and playlist references. On a new computer, sign in again. M3U, M3U8 and PLS export includes local files and displays the number of omitted server entries.
-- **Explore → Discover** searches public Audius tracks by name without asking the listener for an account. Choose tracks to play, queue, favorite or add to a Sonora playlist. Each saved item keeps its title, artist and Audius ID. Playback resolves the stream on demand. Gated, unlisted and unavailable search results stay out of the playable list.
+- **Explore → Discover** searches public Audius tracks by name without asking the listener for an account. Choose tracks to play, queue, favorite or add to a Stoctave playlist. Each saved item keeps its title, artist and Audius ID. Playback resolves the stream on demand. Gated, unlisted and unavailable search results stay out of the playable list.
 - Server-side favorites and playlist synchronization remain future work.
 
 ## Changes after 0.5.0
 
 - Album cards, Now Playing and Focus fade the artwork’s edge colors to transparency within each cover’s padding. **Settings → Appearance → Show album covers in the queue** also controls the artwork beside current and upcoming entries. Current and upcoming queue tracks show covers, titles, and artists. Mouse-wheel scrolling eases between positions and follows the reduced-motion setting. Trackpad scrolling keeps the platform’s own gestures.
 - Undo the last committed reorder or removal of a manual playlist from **Manage playlist**. Undo persists between launches and preserves track order and duplicate occurrences. Adding tracks clears the saved undo for that playlist.
-- The Search page has an optional **Include similar matches** toggle. Sonora tries the normal indexed query first and searches a bounded set of candidates for common accent differences and typos when it finds no exact track matches. Use `path:"Live Demos"` to match a filename or directory.
+- The Search page has an optional **Include similar matches** toggle. Stoctave tries the normal indexed query first and searches a bounded set of candidates for common accent differences and typos when it finds no exact track matches. Use `path:"Live Demos"` to match a filename or directory.
 - An unavailable queue selection or track detail shows the affected directory and offers retry or relinking actions. Backup restore previews the track and playlist counts and lists watched folders before replacement.
 - Resume a canceled ReplayGain batch from **Add music**. Track scans reuse completed results during the current session. A resumed album scan runs the album pass again so its gain is measured across the full album. Saving tags still requires explicit confirmation.
-- The analyzer pauses spectrum messages when Sonora is hidden or minimized. Waveforms reuse up to 512 saved peak envelopes across sessions. The waveform worker keys them by file revision and CUE range.
+- The analyzer pauses spectrum messages when Stoctave is hidden or minimized. Waveforms reuse up to 512 saved peak envelopes across sessions. The waveform worker keys them by file revision and CUE range.
 
 ## Desktop interface
 
-- **Settings → About** includes credits, release notes, version history and **Check for updates**. Optional automatic checks run at most once a day and can be enabled in About. The Windows portable ZIP updater checks the published archive digest, stages a replacement, closes Sonora, then replaces its launcher and runtime and reopens the app. Linux packages can be updated through their usual installation method.
-- An explicit Windows quit closes the launcher’s process group. The launcher allows up to 12 seconds for workers and playback to shut down, then ends the group if it is still running. If **Keep playing when the window is closed** is enabled, choose **Quit Sonora** from the tray icon or the player menu before replacing the files.
+- **Settings → About** includes credits, release notes, version history and **Check for updates**. Optional automatic checks run at most once a day and can be enabled in About. The Windows portable ZIP updater checks the published archive digest, stages a replacement, closes Stoctave, then replaces its launcher and runtime and reopens the app. Linux packages can be updated through their usual installation method.
+- An explicit Windows quit closes the launcher’s process group. The launcher allows up to 12 seconds for workers and playback to shut down, then ends the group if it is still running. If **Keep playing when the window is closed** is enabled, choose **Quit Stoctave** from the tray icon or the player menu before replacing the files.
 - The playback timeline uses a thinner line and keeps the existing hover waveform and pointer target.
 
 
 - The transport is translucent. Repeat has distinct off, queue, and one-track states, with an accented outline for both active states. Play and pause use a lit gradient. A live, muted spectrum sits behind the track title and can be turned off in Audio settings.
 - Focus and full-screen views fill the background with a cached, blurred album cover. **Ctrl+Shift+F** opens or exits Focus. The equalizer has shaded slider handles with a visible zero line. Menus and library tables have rounded, theme-aware edges and more labels are available in Brazilian Portuguese.
 
-- Settings fill the player window with Appearance, Audio, Desktop and Shortcuts tabs. Appearance previews theme, accent and scale before applying. English and Brazilian Portuguese can be selected without restarting. The sidebar wordmark uses the same bundled Geist Semibold as the exported Sonora lockup.
+- Settings fill the player window with Appearance, Audio, Desktop and Shortcuts tabs. Appearance previews theme, accent and scale before applying. English and Brazilian Portuguese can be selected without restarting. The sidebar wordmark uses the same bundled Geist Semibold as the exported Stoctave lockup.
 - Dark, light and OLED restore the original lavender defaults. Custom accents still tint neutral surfaces across the waveform, navigation, settings, fallback artwork and running app icon. The window has rounded corners in restored frameless mode. Library and Settings animations fade current content and respect reduced-motion settings.
 - The desktop transport shows previous, play/pause, next, shuffle and repeat, followed by the timeline, track information and volume/output controls. Narrow windows wrap those groups into two rows. Settings forms wrap and the equalizer reflows at larger text sizes. Play and pause update transport state without rebuilding track or inspector widgets.
 - The seek timeline reveals a taller waveform above and below the line on hover, keyboard focus, or while seeking. Reduced-motion mode shows and hides it immediately. The **Equalizer** button immediately to the left of **Audio output** opens a floating ten-band equalizer with vertical sliders and presets. Both buttons remain visible in compact layouts. Band changes apply while listening and are stored with the profile.
-- In **Settings → Desktop**, enable **Keep playing when the window is closed** to send Sonora to the notification area. The tray menu restores the player, controls playback or quits. This setting is available when the desktop provides a system tray.
+- In **Settings → Desktop**, enable **Keep playing when the window is closed** to send Stoctave to the notification area. The tray menu restores the player, controls playback or quits. This setting is available when the desktop provides a system tray.
 - The Windows taskbar thumbnail offers previous track, play/pause and next track. The buttons follow playback and queue state. The notification area retains its separate controls when the player is hidden there.
 - The Song page keeps artwork and file details in the main pane when showing the current track. The Playing inspector keeps the output, processing and queue information visible. Album pages use a compact cover and show tagged disc and track numbers without repeating the album title in every row.
 - Linux exposes player state, metadata and media controls through the local MPRIS session bus when one is available.
@@ -72,9 +98,9 @@
 - Waveform analysis uses its own audio-only decode pipeline with a bounded fallback if the first decoder produces no envelope. The Windows preview tests repeated Matroska waveform generation while playing the same file through a software sink, separately from the extracted player's codec checks.
 - On Windows, the portable build registers an operating-system media session. Now Playing shows the title, artist, album and available artwork. The session accepts play, pause, next, previous, stop and seek commands. The app retains its in-window media-key shortcuts when the bridge is unavailable.
 - The engine stages the next file before playback begins. Software tests cover exact PCM across a FLAC-to-WAV transition, decoder output across additional formats, recovery after malformed audio, and gain changes at the next stream boundary.
-- Sonora indexes single-file and multi-file CUE sheets as logical tracks. Each logical track has its own playlist, history and rating identity. Playback and seeking honor INDEX 01 boundaries. Adjacent tracks in the same file can reuse the decoder on automatic advance. Standard playlist export references the original audio files for CUE entries.
+- Stoctave indexes single-file and multi-file CUE sheets as logical tracks. Each logical track has its own playlist, history and rating identity. Playback and seeking honor INDEX 01 boundaries. Adjacent tracks in the same file can reuse the decoder on automatic advance. Standard playlist export references the original audio files for CUE entries.
 - The track menu can measure ReplayGain for selected files, CUE segments or an entire available album. Analysis uses GStreamer’s ReplayGain algorithm at an 89 dB reference and caches a gain and analyzed sample peak separately from file tags. The explicit preview-and-save action supports FLAC and Ogg Vorbis. Album mode uses a common album gain when available, followed by track gain or unity if no gain is available. The cached fallback gain is constrained using the analyzed peak and positive preamp.
-- When the monitor reports that a selected audio device was removed, or its sink reports a resource error, playback reopens at the current position on the system default. The preferred device stays saved. Sonora reports its return and lets you choose when to switch back.
+- When the monitor reports that a selected audio device was removed, or its sink reports a resource error, playback reopens at the current position on the system default. The preferred device stays saved. Stoctave reports its return and lets you choose when to switch back.
 
 ## Library
 

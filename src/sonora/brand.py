@@ -1,4 +1,4 @@
-"""Draw Sonora's ribbon mark for the interface and packaging assets."""
+"""Draw the Stoctave mark for the interface and packaging assets."""
 from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -6,6 +6,22 @@ from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath
 
 
 def paint_mark(painter, bounds, brush):
+    painter.save()
+    painter.translate(bounds.left(), bounds.top())
+    painter.scale(bounds.width() / 100, bounds.height() / 100)
+    frame = QPainterPath(QPointF(31, 6))
+    for x, y in ((69, 6), (94, 31), (94, 69), (69, 94), (31, 94), (6, 69), (6, 31)):
+        frame.lineTo(x, y)
+    frame.closeSubpath()
+    painter.setPen(QPen(QBrush(brush), 4.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.drawPath(frame)
+    painter.restore()
+    dx, dy = bounds.width() * .135, bounds.height() * .135
+    paint_ribbon(painter, bounds.adjusted(dx, dy, -dx, -dy), brush)
+
+
+def paint_ribbon(painter, bounds, brush):
     painter.save()
     painter.translate(bounds.left(), bounds.top())
     painter.scale(bounds.width() / 100, bounds.height() / 100)

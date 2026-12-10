@@ -8,6 +8,7 @@ from threading import Event, Thread
 from PySide6.QtCore import QObject, QUrl, Qt, Signal
 from gi.repository import Gio, GLib
 
+from .identity import APP_NAME
 from .playback import Gst
 
 
@@ -18,7 +19,7 @@ PROPERTIES = "org.freedesktop.DBus.Properties"
 REPEATS = ("None", "Playlist", "Track")
 
 ROOT_PROPERTIES = {"CanQuit": ("b", True), "CanRaise": ("b", True), "HasTrackList": ("b", False),
-                   "Identity": ("s", "Sonora"), "DesktopEntry": ("s", "sonora"),
+                   "Identity": ("s", APP_NAME), "DesktopEntry": ("s", "sonora"),
                    "SupportedUriSchemes": ("as", ["file"]), "SupportedMimeTypes": ("as", [])}
 PLAYER_PROPERTIES = {
     "PlaybackStatus": "s", "LoopStatus": "s", "Rate": "d", "Shuffle": "b", "Metadata": "a{sv}",
@@ -110,7 +111,7 @@ class Mpris(QObject):
     def handle_method(self, connection, sender, path, interface, method, arguments, invocation):
         del connection, sender, path, interface
         if self.closing.is_set():
-            invocation.return_dbus_error(f"{ROOT}.Unavailable", "Sonora is closing")
+            invocation.return_dbus_error(f"{ROOT}.Unavailable", "Stoctave is closing")
             return
         args = arguments.unpack()
         if method == "OpenUri":

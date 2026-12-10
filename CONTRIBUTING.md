@@ -1,4 +1,4 @@
-# Contributing to Sonora
+# Contributing to Stoctave
 
 Follow the source setup and test commands in the [README](README.md). Use `--data-dir` with a disposable path when testing migrations or destructive library operations.
 

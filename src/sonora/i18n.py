@@ -1,10 +1,31 @@
-"""Offline translations for Sonora's interface. Catalog and settings keys stay stable."""
+"""Offline translations for Stoctave's interface. Catalog and settings keys stay stable."""
 
 from PySide6.QtCore import QCoreApplication, QTranslator
 
 LANGUAGES = {"en": "English", "pt-BR": "Português (Brasil)"}
 
 PORTUGUESE = {
+    "Search source": "Fonte da busca",
+    "Search songs on this server": "Buscar músicas neste servidor",
+    "Attach lyrics file…": "Anexar arquivo de letra…",
+    "Lyrics attached to the library track.": "Letra anexada à faixa da biblioteca.",
+    "Online metadata": "Metadados online",
+    "Remember unmatched MusicBrainz searches": "Guardar buscas sem resultados no MusicBrainz",
+    " days": " dias",
+    "Retry MusicBrainz lookup…": "Tentar novamente no MusicBrainz…",
+    "Export portable playlist": "Exportar playlist portátil",
+    "Preview portable playlist": "Prévia da playlist portátil",
+    "Portable playlist imported.": "Playlist portátil importada.",
+    "Portable playlist exported.": "Playlist portátil exportada.",
+    "Link a music server": "Vincular servidor de música",
+    "Link music server…": "Vincular servidor de música…",
+    "Saved music server": "Servidor de música salvo",
+    "Map a folder": "Mapear uma pasta",
+    "Map folder…": "Mapear pasta…",
+    "Link server…": "Vincular servidor…",
+    "Unavailable file · {path}": "Arquivo indisponível · {path}",
+    "Unlinked music server · {name}": "Servidor de música sem vínculo · {name}",
+    "Edit stream address…": "Editar endereço da transmissão…",
     "Explore": "Explorar",
     "Discover": "Descobrir",
     "Search online": "Buscar online",
@@ -73,9 +94,9 @@ PORTUGUESE = {
         "Esse endereço abre uma página web. Informe o endereço do áudio ou da playlist da estação.",
     "Retry it or choose Next.": "Tente novamente ou escolha Próxima.",
     "About": "Sobre",
-    "Quit Sonora": "Sair do Sonora",
-    "Sonora is still in the tray. Choose Quit Sonora to close it.":
-        "O Sonora continua na área de notificação. Escolha Sair do Sonora para encerrar.",
+    "Quit Stoctave": "Sair do Stoctave",
+    "Stoctave is still in the tray. Choose Quit Stoctave to close it.":
+        "O Stoctave continua na área de notificação. Escolha Sair do Stoctave para encerrar.",
     "Show album covers in the queue": "Mostrar capas dos álbuns na fila",
     "An offline-first desktop music player for local files, radio, and music servers.":
         "Um player de música para computador com foco no uso offline, rádio e servidores de música.",
@@ -86,13 +107,13 @@ PORTUGUESE = {
     "Release notes": "Notas da versão",
     "View release on GitHub": "Ver versão no GitHub",
     "Source and credits": "Código-fonte e créditos",
-    "Sonora {version} is available.": "O Sonora {version} está disponível.",
+    "Stoctave {version} is available.": "O Stoctave {version} está disponível.",
     "You’re on the latest stable version.": "Você está na versão estável mais recente.",
-    "Checking for Sonora updates…": "Procurando atualizações do Sonora…",
-    "Sonora {version} is available in Settings → About.": "O Sonora {version} está disponível em Configurações → Sobre.",
-    "Downloading and verifying the Sonora update…": "Baixando e verificando a atualização do Sonora…",
-    "Close Sonora and install version {version}? Sonora will reopen after the update.":
-        "Fechar o Sonora e instalar a versão {version}? O Sonora reabrirá após a atualização.",
+    "Checking for Stoctave updates…": "Procurando atualizações do Stoctave…",
+    "Stoctave {version} is available in Settings → About.": "O Stoctave {version} está disponível em Configurações → Sobre.",
+    "Downloading and verifying the Stoctave update…": "Baixando e verificando a atualização do Stoctave…",
+    "Close Stoctave and install version {version}? Stoctave will reopen after the update.":
+        "Fechar o Stoctave e instalar a versão {version}? O Stoctave reabrirá após a atualização.",
     "Discover on Audius": "Descobrir no Audius",
     "Discover on Audius…": "Descobrir no Audius…",
     "Search Audius": "Buscar no Audius",
@@ -223,7 +244,7 @@ PORTUGUESE = {
     "TITLE": "TÍTULO", "ARTIST": "ARTISTA", "ALBUM": "ÁLBUM", "TIME": "DURAÇÃO",
     "File missing": "Arquivo ausente", "Location unavailable": "Local indisponível",
     "Minimize window": "Minimizar janela", "Maximize window": "Maximizar janela", "Restore window": "Restaurar janela",
-    "Close window": "Fechar janela", "Send Sonora to the notification area": "Enviar Sonora para a área de notificação",
+    "Close window": "Fechar janela", "Send Stoctave to the notification area": "Enviar Stoctave para a área de notificação",
     "Overview": "Visão geral", "Your library": "Sua biblioteca", "Recently added albums": "Álbuns adicionados recentemente",
     "Recently played tracks": "Faixas reproduzidas recentemente", "Recently added tracks": "Faixas adicionadas recentemente",
     "View all": "Ver tudo", "View songs": "Ver músicas", "Play all": "Reproduzir tudo", "Artwork view": "Visualização por capas",
@@ -253,7 +274,7 @@ PORTUGUESE = {
     "Drag tracks here. Alt+Up and Alt+Down move the selection. Delete removes it.":
         "Arraste faixas para cá. Alt+Seta para cima ou para baixo move a seleção. Delete remove a seleção.",
     "Repeat queue": "Repetir fila", "Repeat track": "Repetir faixa",
-    "Show Sonora": "Mostrar Sonora", "Quit": "Sair", "Track details": "Detalhes da faixa", "Rate track…": "Avaliar faixa…",
+    "Show Stoctave": "Mostrar Stoctave", "Quit": "Sair", "Track details": "Detalhes da faixa", "Rate track…": "Avaliar faixa…",
     "Play next": "Reproduzir a seguir", "Add to queue": "Adicionar à fila", "Add to playlist": "Adicionar à playlist",
     "Choose track artwork…": "Escolher capa da faixa…", "Restore original artwork": "Restaurar capa original",
     "New playlist…": "Nova playlist…", "Edit file tags…": "Editar tags do arquivo…", "Open containing folder": "Abrir pasta do arquivo",
@@ -308,14 +329,14 @@ PORTUGUESE = {
     "Audio files ({extensions});;All files (*)": "Arquivos de áudio ({extensions});;Todos os arquivos (*)",
     "Audio files ({extensions})": "Arquivos de áudio ({extensions})",
     "Choose the replacement audio file": "Escolher o arquivo de áudio substituto",
-    "Export Sonora backup": "Exportar backup do Sonora", "Restore library backup": "Restaurar backup da biblioteca",
-    "Sonora backup (*.zip)": "Backup do Sonora (*.zip)", "Backup failed": "Falha ao criar o backup",
+    "Export Stoctave backup": "Exportar backup do Stoctave", "Restore library backup": "Restaurar backup da biblioteca",
+    "Stoctave backup (*.zip)": "Backup do Stoctave (*.zip)", "Backup failed": "Falha ao criar o backup",
     "Music scan running": "Verificação de músicas em andamento",
     "Wait for the music scan to finish before restoring a backup.": "Aguarde o fim da verificação antes de restaurar um backup.",
     "Replace the current library index, playlists and settings with this backup?":
         "Substituir o índice da biblioteca, as playlists e as configurações por este backup?",
     "Restore failed": "Falha na restauração", "The backup database is damaged.": "O banco de dados do backup está danificado.",
-    "This file does not contain a Sonora library.": "Este arquivo não contém uma biblioteca do Sonora.",
+    "This file does not contain a Stoctave library.": "Este arquivo não contém uma biblioteca do Stoctave.",
     "New smart playlist…": "Nova playlist inteligente…", "Name": "Nome",
     "Smart playlist rules": "Regras da playlist inteligente", "Value": "Valor",
     "Include tracks that match every rule.": "Incluir faixas que correspondam a todas as regras.",
@@ -351,9 +372,9 @@ def translate(language, text):
 
 QT_PORTUGUESE = {
     "About": "Sobre",
-    "Quit Sonora": "Sair do Sonora",
-    "Sonora is still in the tray. Choose Quit Sonora to close it.":
-        "O Sonora continua na área de notificação. Escolha Sair do Sonora para encerrar.",
+    "Quit Stoctave": "Sair do Stoctave",
+    "Stoctave is still in the tray. Choose Quit Stoctave to close it.":
+        "O Stoctave continua na área de notificação. Escolha Sair do Stoctave para encerrar.",
     "Show album covers in the queue": "Mostrar capas dos álbuns na fila",
     "An offline-first desktop music player for local files, radio, and music servers.":
         "Um player de música para computador com foco no uso offline, rádio e servidores de música.",
@@ -364,13 +385,13 @@ QT_PORTUGUESE = {
     "Release notes": "Notas da versão",
     "View release on GitHub": "Ver versão no GitHub",
     "Source and credits": "Código-fonte e créditos",
-    "Sonora {version} is available.": "O Sonora {version} está disponível.",
+    "Stoctave {version} is available.": "O Stoctave {version} está disponível.",
     "You’re on the latest stable version.": "Você está na versão estável mais recente.",
-    "Checking for Sonora updates…": "Procurando atualizações do Sonora…",
-    "Sonora {version} is available in Settings → About.": "O Sonora {version} está disponível em Configurações → Sobre.",
-    "Downloading and verifying the Sonora update…": "Baixando e verificando a atualização do Sonora…",
-    "Close Sonora and install version {version}? Sonora will reopen after the update.":
-        "Fechar o Sonora e instalar a versão {version}? O Sonora reabrirá após a atualização.",
+    "Checking for Stoctave updates…": "Procurando atualizações do Stoctave…",
+    "Stoctave {version} is available in Settings → About.": "O Stoctave {version} está disponível em Configurações → Sobre.",
+    "Downloading and verifying the Stoctave update…": "Baixando e verificando a atualização do Stoctave…",
+    "Close Stoctave and install version {version}? Stoctave will reopen after the update.":
+        "Fechar o Stoctave e instalar a versão {version}? O Stoctave reabrirá após a atualização.",
     "Discover on Audius": "Descobrir no Audius",
     "Discover on Audius…": "Descobrir no Audius…",
     "Search Audius": "Buscar no Audius",

@@ -1,7 +1,7 @@
-"""Sonora's centre-pane library for online sources."""
+"""Browse online sources in the main player pane."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QFormLayout, QFrame, QGridLayout, QLineEdit, QScrollArea, QStackedWidget, QWidget
 
 from .audius import Audius, PROFILE
@@ -18,6 +18,8 @@ class ExplorePage(QScrollArea):
         self.host = host
         self.pages = {}
         self.tabs = {}
+        self.sources = {}
+        self.source_id = PROFILE.id
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         WheelScroll(self, host.motion_enabled)
@@ -37,15 +39,29 @@ class ExplorePage(QScrollArea):
         self.deck.setObjectName("exploreDeck")
         panel = QFrame()
         panel.setObjectName("glassPanel")
-        stack(panel, margins=12).addWidget(self.deck, 1)
+        inside = stack(panel, margins=12, spacing=9)
+        self.source_row = QWidget()
+        source_tools = stack(self.source_row, horizontal=True, spacing=8)
+        source_tools.addWidget(label(host.text("Search source"), "muted"))
+        self.source_picker = ChoiceBox()
+        self.source_picker.setAccessibleName(host.text("Search source"))
+        self.source_picker.setMaximumWidth(host.ui_size(285))
+        self.source_picker.currentIndexChanged.connect(self.pick_source)
+        source_tools.addWidget(self.source_picker, 1)
+        source_tools.addStretch(1)
+        inside.addWidget(self.source_row)
+        inside.addWidget(self.deck, 1)
         layout.addWidget(panel, 1)
         self.switch("Discover")
 
     def switch(self, name):
+        if name != "Discover" and "Discover" in self.pages and self.deck.currentWidget() is self.pages["Discover"]:
+            self.pages["Discover"].cancel_request()
         if name not in self.pages:
             if name == "Discover":
                 self.host.db.save_music_server(PROFILE)
                 page = ServerBrowser(self.host, Audius(online_client(self.host)), "", discovery=True, embedded=True)
+                self.sources[PROFILE.id] = page
             elif name == "Radio":
                 page = RadioPage(self.host)
             else:
@@ -55,7 +71,45 @@ class ExplorePage(QScrollArea):
         for other, control in self.tabs.items():
             chosen(control, other == name)
         self.deck.setCurrentWidget(self.pages[name])
+        self.source_row.setVisible(name == "Discover")
+        if name == "Discover":
+            self.refresh_sources()
         self.refresh_local()
+
+    def refresh_sources(self):
+        profiles = self.host.db.music_servers()
+        if self.source_id != PROFILE.id and not any(profile.id == self.source_id for profile in profiles):
+            self.sources[self.source_id].cancel_request()
+            self.source_id = PROFILE.id
+            self.pages["Discover"] = self.sources[PROFILE.id]
+            self.deck.setCurrentWidget(self.pages["Discover"])
+        with QSignalBlocker(self.source_picker):
+            self.source_picker.clear()
+            self.source_picker.addItem(PROFILE.name, PROFILE.id)
+            for profile in profiles:
+                self.source_picker.addItem(profile.name, profile.id)
+            self.source_picker.setCurrentIndex(max(0, self.source_picker.findData(self.source_id)))
+
+    def pick_source(self, _index):
+        key = self.source_picker.currentData()
+        previous = self.sources[self.source_id]
+        if not key or key == self.source_id:
+            return
+        page = self.sources.get(key)
+        if page is None:
+            profile = next((profile for profile in self.host.db.music_servers() if profile.id == key), None)
+            client = server_session(self.host, profile) if profile else None
+            if client is None:
+                self.refresh_sources()
+                return
+            page = ServerBrowser(self.host, client, "", embedded=True, search_only=True)
+            self.sources[key] = page
+            self.deck.addWidget(page)
+        previous.cancel_request()
+        self.source_id = key
+        self.pages["Discover"] = page
+        self.deck.setCurrentWidget(page)
+        page.refresh_local()
 
     def refresh_local(self):
         current = self.deck.currentWidget()

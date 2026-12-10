@@ -12,8 +12,8 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID
+from .identity import APP_AGENT
 
-APP_AGENT = "Sonora/0.6 (https://github.com/thgzzs/sonora)"
 RADIO_BROWSER = "https://all.api.radio-browser.info"
 RADIO_FALLBACK = "https://de1.api.radio-browser.info"
 INTERVAL = {"MusicBrainz": 1.1, "Cover Art Archive": 1.1, "LRCLIB": 1.1, "Radio Browser": 1.1, "Audius": 1.0}
@@ -100,7 +100,7 @@ class OnlineClient:
                 now = monotonic()
                 delay = max(0, self.not_before.get(provider, 0) - now)
                 if now + delay >= deadline:
-                    raise LookupError(f"{provider} asked Sonora to wait before trying again.")
+                    raise LookupError(f"{provider} asked the player to wait before trying again.")
                 if canceled.wait(delay):
                     raise LookupError("Lookup canceled.")
                 self.not_before[provider] = monotonic() + INTERVAL[provider]
@@ -136,7 +136,7 @@ class OnlineClient:
                     return bytes(chunks)
                 chunks.extend(chunk)
                 if len(chunks) > limit:
-                    raise LookupError("The provider returned more data than Sonora can preview.")
+                    raise LookupError("The provider returned more data than the player can preview.")
         raise LookupError("Lookup canceled or timed out.")
 
     def data(self, provider, url, canceled, *, cache=True):
@@ -145,7 +145,8 @@ class OnlineClient:
         except (UnicodeError, json.JSONDecodeError):
             raise LookupError(f"{provider} returned an unreadable result.") from None
 
-    def recordings(self, track, canceled):
+    @staticmethod
+    def recording_url(track):
         def literal(value):
             return '"' + re.sub(r'([\\"])', r'\\\1', value[:150]) + '"'
 
@@ -154,8 +155,15 @@ class OnlineClient:
             query += " AND artist:" + literal(track.artist.replace(" · ", " "))
         if track.album:
             query += " OR (recording:" + literal(track.title) + " AND release:" + literal(track.album) + ")"
-        url = "https://musicbrainz.org/ws/2/recording/?" + urlencode({"query": query, "limit": 12, "fmt": "json"})
-        return recording_choices(self.data("MusicBrainz", url, canceled), track)
+        return "https://musicbrainz.org/ws/2/recording/?" + urlencode({"query": query, "limit": 12, "fmt": "json"})
+
+    def recordings(self, track, canceled, *, cache=True, confirmed_miss=None):
+        data = self.data("MusicBrainz", self.recording_url(track), canceled, cache=cache)
+        if not isinstance(data, dict) or not isinstance(data.get("recordings"), list):
+            raise LookupError("MusicBrainz did not return a recording list.")
+        if not data["recordings"] and confirmed_miss is not None and not canceled.is_set():
+            confirmed_miss()
+        return recording_choices(data, track)
 
     def cover(self, release, canceled):
         try:
@@ -244,6 +252,10 @@ def recording_choices(data, track):
         artist = credit(recording.get("artist-credit"))
         length = integer(recording.get("length"))
         releases = recording.get("releases")
+        try:
+            recording_id = str(UUID(recording.get("id")))
+        except (ValueError, TypeError, AttributeError):
+            recording_id = None
         for release in releases[:15] if isinstance(releases, list) else []:
             if not isinstance(release, dict):
                 continue
@@ -257,7 +269,7 @@ def recording_choices(data, track):
             score = (album.casefold() != track.album.casefold(),
                      abs(length - track.duration) if length and track.duration else 86_400_000,
                      -integer(recording.get("score")))
-            fields = {"title": title, "artist": artist, "album": album, "album_artist": release_artist,
+            fields = {"title": title, "artist": artist, "album": album, "album_artist": release_artist, "recording_id": recording_id,
                       "year": date[:4] if re.match(r"^[1-9][0-9]{3}", date) else ""}
             caption = " · ".join(part for part in (title, artist, album, date, text_field(release.get("country")),
                                                   text_field(release.get("disambiguation")), key[:8]) if part)

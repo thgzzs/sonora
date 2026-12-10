@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QListWidget,
 
 from .library import PAGE
 from .lyrics import load_lyrics, parse_lyrics
-from .online import LookupError, OnlineClient
+from .online import LookupError, online_client
 from .tags import FIELDS, MULTIPLE, prepare_tags, validate_tags
 from .ui import button, label, stack
 
@@ -133,6 +133,7 @@ def online_menu(host, anchor, track, album=None):
 
     menu = PlayerMenu(host)
     menu.addAction(host.text("Look up details…"), lambda: lookup(host, track, album, "details"))
+    menu.addAction(host.text("Retry MusicBrainz lookup…"), lambda: lookup(host, track, album, "details", retry=True))
     menu.addAction(host.text("Find cover…"), lambda: lookup(host, track, album, "cover"))
     if album is None:
         menu.addAction(host.text("Find lyrics…"), lambda: lookup(host, track, None, "lyrics"))
@@ -140,17 +141,28 @@ def online_menu(host, anchor, track, album=None):
     menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
 
 
-def lookup(host, track, album, kind):
-    if not hasattr(host, "online_client"):
-        host.online_client = OnlineClient()
-    client = host.online_client
+def lookup(host, track, album, kind, *, retry=False):
+    from hashlib import sha256
+
+    client = online_client(host)
     if kind == "lyrics":
         lookup_lyrics(host, client, track)
         return
     release = host.db.online_details(track.id)[0]
     pick = None
     if kind != "cover" or not release:
-        matches = fetch(host, "MusicBrainz", lambda stop: client.recordings(track, stop))
+        days = host.settings.get("metadata_miss_days", 30)
+        key = sha256(client.recording_url(track).encode()).hexdigest()
+
+        def recordings(stop):
+            if retry:
+                host.db.write("DELETE FROM musicbrainz_misses WHERE query=?", (key,))
+            elif days and host.db.musicbrainz_miss(key):
+                raise LookupError("MusicBrainz recently returned no matches. Use Retry MusicBrainz lookup to check again.")
+            return client.recordings(track, stop, cache=not retry,
+                                     confirmed_miss=(lambda: host.db.remember_musicbrainz_miss(key, days)) if days else None)
+
+        matches = fetch(host, "MusicBrainz", recordings)
         if matches is None:
             return
         selected = choose(host, "Choose a MusicBrainz release", [caption for _, caption, _ in matches])
@@ -182,7 +194,7 @@ def lookup(host, track, album, kind):
     else:
         fields = preview_details(host, track, pick, len(tracks), album is not None)
         if fields is not None:
-            apply(host, tracks, album, fields=fields, release=release)
+            apply(host, tracks, album, fields=fields, release=release, recording=pick.get("recording_id") if album is None else None)
 
 
 def preview_details(host, track, proposed, count, album):
