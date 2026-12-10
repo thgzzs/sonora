@@ -4,15 +4,16 @@ from __future__ import annotations
 import json
 import re
 from collections import OrderedDict
+from email.utils import parsedate_to_datetime
 from threading import Lock
 from ssl import SSLCertVerificationError
-from time import monotonic
+from time import monotonic, time
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID
 
-APP_AGENT = "Sonora/0.5 (https://github.com/thgzzs/sonora)"
+APP_AGENT = "Sonora/0.6 (https://github.com/thgzzs/sonora)"
 RADIO_BROWSER = "https://all.api.radio-browser.info"
 RADIO_FALLBACK = "https://de1.api.radio-browser.info"
 INTERVAL = {"MusicBrainz": 1.1, "Cover Art Archive": 1.1, "LRCLIB": 1.1, "Radio Browser": 1.1, "Audius": 1.0}
@@ -36,74 +37,107 @@ class ProviderRedirect(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def online_client(host):
+    if not hasattr(host, "online_client"):
+        host.online_client = OnlineClient()
+    return host.online_client
+
+
+def retry_delay(header, provider):
+    if header and header.isdecimal() and len(header) < 8:
+        return min(int(header), 3600)
+    if header:
+        try:
+            return max(0, min(3600, parsedate_to_datetime(header).timestamp() - time()))
+        except (TypeError, ValueError, OverflowError, OSError):
+            pass
+    return 2.5 if provider == "MusicBrainz" else 10
+
+
 class OnlineClient:
     def __init__(self, open_url=None):
         self.open_url = open_url or build_opener(ProviderRedirect()).open
-        self.lock = Lock()
+        self.locks = {provider: Lock() for provider in INTERVAL}
+        self.cache_lock = Lock()
         self.not_before = {}
         self.cache = OrderedDict()
         self.cache_size = 0
 
+    def cached(self, url):
+        with self.cache_lock:
+            previous = self.cache.pop(url, None)
+            if previous:
+                expiry, payload = previous
+                if expiry > monotonic():
+                    self.cache[url] = previous
+                    return payload
+                self.cache_size -= len(payload)
+        return None
+
+    def remember(self, url, payload):
+        with self.cache_lock:
+            self.cache[url] = monotonic() + 600, payload
+            self.cache_size += len(payload)
+            while len(self.cache) > 24 or self.cache_size > 8_388_608:
+                _, (_, evicted) = self.cache.popitem(last=False)
+                self.cache_size -= len(evicted)
+
     def request(self, provider, url, canceled, *, limit=1_048_576, cache=True):
-        deadline = monotonic() + 12
+        deadline = monotonic() + 15
+        lock = self.locks[provider]
         while not canceled.is_set() and monotonic() < deadline:
-            if self.lock.acquire(timeout=.05):
+            if lock.acquire(timeout=.05):
                 break
         else:
             raise LookupError("Lookup canceled or timed out.")
         try:
-            now = monotonic()
-            previous = self.cache.pop(url, None) if cache else None
-            if previous:
-                expiry, payload = previous
-                if expiry > now:
-                    self.cache[url] = previous
-                    return payload
-                self.cache_size -= len(payload)
-            delay = max(0, self.not_before.get(provider, 0) - now)
-            if now + delay >= deadline:
-                raise LookupError(f"{provider} asked Sonora to wait before trying again.")
-            if canceled.wait(delay):
-                raise LookupError("Lookup canceled.")
-            self.not_before[provider] = monotonic() + INTERVAL[provider]
+            if cache and (payload := self.cached(url)) is not None:
+                return payload
             accept = "image/*" if provider == "Cover Art Archive" else "application/json"
             request = Request(url, headers={"User-Agent": APP_AGENT, "Accept": accept})
-            try:
-                request_timeout = 7 if provider in ("Audius", "Radio Browser") else 4
-                with self.open_url(request, timeout=max(.1, min(request_timeout, deadline - monotonic()))) as response:
-                    chunks = bytearray()
-                    while not canceled.is_set() and monotonic() < deadline:
-                        chunk = response.read1(min(32768, limit + 1 - len(chunks)))
-                        if not chunk:
-                            break
-                        chunks.extend(chunk)
-                        if len(chunks) > limit:
-                            raise LookupError("The provider returned more data than Sonora can preview.")
-                    else:
-                        raise LookupError("Lookup canceled or timed out.")
-                    payload = bytes(chunks)
-            except HTTPError as exc:
-                with exc:
-                    if exc.code in (429, 503):
-                        delay = exc.headers.get("Retry-After", "")
-                        self.not_before[provider] = monotonic() + (min(int(delay), 3600) if delay.isdecimal() and len(delay) < 8 else 10)
-                        raise LookupError(f"{provider} is busy. Try again later.") from None
-                    if exc.code == 404:
-                        raise LookupError(f"{provider} has no result for this selection.") from None
-                    raise LookupError(f"{provider} returned HTTP {exc.code}.") from None
-            except OSError as error:
-                if isinstance(getattr(error, "reason", error), SSLCertVerificationError):
-                    raise LookupError(f"The HTTPS certificate for {provider} could not be verified.") from None
-                raise LookupError(f"Could not reach {provider}. Check the connection and try again.") from None
-            if cache:
-                self.cache[url] = monotonic() + 600, payload
-                self.cache_size += len(payload)
-                while len(self.cache) > 24 or self.cache_size > 8_388_608:
-                    _, (_, evicted) = self.cache.popitem(last=False)
-                    self.cache_size -= len(evicted)
-            return payload
+            request_timeout = 7 if provider in ("Audius", "Radio Browser") else 5
+            for attempt in range(2):
+                now = monotonic()
+                delay = max(0, self.not_before.get(provider, 0) - now)
+                if now + delay >= deadline:
+                    raise LookupError(f"{provider} asked Sonora to wait before trying again.")
+                if canceled.wait(delay):
+                    raise LookupError("Lookup canceled.")
+                self.not_before[provider] = monotonic() + INTERVAL[provider]
+                try:
+                    payload = self.read_response(request, canceled, deadline, request_timeout, limit)
+                except HTTPError as error:
+                    with error:
+                        if error.code in (429, 503):
+                            delay = max(INTERVAL[provider], retry_delay(error.headers.get("Retry-After"), provider))
+                            self.not_before[provider] = monotonic() + delay
+                            if attempt == 0 and delay <= 3 and self.not_before[provider] < deadline:
+                                continue
+                            raise LookupError(f"{provider} is busy. Try again later.") from None
+                        if error.code == 404:
+                            raise LookupError(f"{provider} has no result for this selection.") from None
+                        raise LookupError(f"{provider} returned HTTP {error.code}.") from None
+                except OSError as error:
+                    if isinstance(getattr(error, "reason", error), SSLCertVerificationError):
+                        raise LookupError(f"The HTTPS certificate for {provider} could not be verified.") from None
+                    raise LookupError(f"Could not reach {provider}. Check the connection and try again.") from None
+                if cache:
+                    self.remember(url, payload)
+                return payload
         finally:
-            self.lock.release()
+            lock.release()
+
+    def read_response(self, request, canceled, deadline, timeout, limit):
+        with self.open_url(request, timeout=max(.1, min(timeout, deadline - monotonic()))) as response:
+            chunks = bytearray()
+            while not canceled.is_set() and monotonic() < deadline:
+                chunk = response.read1(min(32768, limit + 1 - len(chunks)))
+                if not chunk:
+                    return bytes(chunks)
+                chunks.extend(chunk)
+                if len(chunks) > limit:
+                    raise LookupError("The provider returned more data than Sonora can preview.")
+        raise LookupError("Lookup canceled or timed out.")
 
     def data(self, provider, url, canceled, *, cache=True):
         try:

@@ -1,27 +1,33 @@
-# Unreleased
+# Changes included in Sonora 0.6.0
+
+## Explore and playback
+
+- **Explore** appears after Folders in the navigation. Audius, Radio, and Music servers use the centre pane. Favorite, rating, queue, and playlist actions use Sonora’s local catalog across sources.
+- Timed lyrics wrap and scroll on both the Song page and the sidebar. Active lines crossfade and following respects Reduce motion and manual scrolling. Both spectrum views interpolate on the same normalized scale.
+- Windows streams use the configured CA bundle and the Windows trusted server root store. MusicBrainz respects a provider cooldown and retries a short interruption once.
 
 ## Consolidation
 
-- **Add music → Find Internet radio** searches station names, countries, languages and genres. Try `SomaFM` or `Groove Salad`. **Open stream URL** accepts the broadcaster’s direct audio or station playlist link, such as `https://ice2.somafm.com/groovesalad-128-mp3`. Sonora keeps alternate directory URLs, refreshes an obsolete directory address, and reports HTTP errors, web pages and certificate failures separately. A station plays live until you stop it or choose Next.
-- **Add music → Discover on Audius** has a dedicated submit button. Enter a track title or artist and select **Search Audius** or press Enter. Use `chill` as a quick catalog check. An empty search, results with playback restrictions, and provider connection errors have separate messages. Audius searches its own public catalog. Local search stays offline under the main search bar.
+- **Explore → Radio** searches station names, countries, languages and genres. Try `SomaFM` or `Groove Salad`. **Open stream URL** accepts the broadcaster’s direct audio or station playlist link, such as `https://ice2.somafm.com/groovesalad-128-mp3`. Sonora keeps alternate directory URLs, refreshes an obsolete directory address, and reports HTTP errors, web pages and certificate failures separately. A station plays live until you stop it or choose Next.
+- **Explore → Audius** has a dedicated submit button. Enter a track title or artist and select **Search Audius** or press Enter. Use `chill` as a quick catalog check. An empty search, results with playback restrictions, and provider connection errors have separate messages. Audius searches its own public catalog. Local search stays offline under the main search bar.
 - Opening a profile uses one indexed read for startup settings, and the update timer runs only when automatic update checks are enabled.
 
 ## Optional online sources
 
 - **Online lookup** on Song and Album requests edition matches from MusicBrainz and previews each changed library field. Album lookup applies common release fields to the selected album. **Find cover** previews Cover Art Archive artwork before replacing the displayed cover. You can still restore the embedded artwork from the track menu. **Write library details to file** uses the separate tag review and save flow.
 - **Find lyrics** on Song previews a LRCLIB candidate with its track, artist, album, and duration. Local lyrics take precedence. Accepted lyrics stay in the library and can sync in the Playing inspector.
-- **Add music → Open stream URL** plays direct HTTP or HTTPS radio. **Saved stations** reopens favorites and can add stations to the same queue as local tracks. **Find Internet radio** searches Radio Browser by name, country, language, or genre. The Playing inspector distinguishes the station from its reported song, offers a retry, and can save the reported title and artist as a bookmark.
+- **Explore → Radio → Open stream URL** plays direct HTTP or HTTPS radio. **Saved stations** reopens favorites and can add stations to the same queue as local tracks. **Find Internet radio** searches Radio Browser by name, country, language, or genre. The Playing inspector distinguishes the station from its reported song, offers a retry, and can save the reported title and artist as a bookmark.
 - Radio Browser search uses the directory’s resolved stream when available. Sonora resolves PLS and M3U station playlists and tries their alternate links on reconnect. Windows also packages the GStreamer HLS demuxer and MPEG transport stream parser.
 - The seek bar is disabled for radio. Sonora tries at most two reconnects per manual play and keeps the queue intact after a failure. A restored station remains stopped until you choose Play.
-- Sonora contacts providers only from an online action. Metadata candidate and cover response caches are bounded in memory. Saving a manual playlist with a station remains unavailable.
+- Sonora contacts providers only from an online action. Metadata candidate and cover response caches are bounded in memory. Manual playlists can contain local tracks, server tracks and live stations.
 
 ### Music servers and mixed playlists
 
-- **Add music → Connect music server** connects a Navidrome server through OpenSubsonic. Enter its final HTTPS address, including any configured reverse-proxy path. HTTP is accepted for a trusted local server. The browser pages through Albums, Artists and song search. Open an album to see its tracks and load its cover on demand.
+- **Explore → Music servers → Connect music server** connects a Navidrome server through OpenSubsonic. Enter its final HTTPS address, including any configured reverse-proxy path. HTTP is accepted for a trusted local server. The browser pages through Albums, Artists and song search. Open an album to see its tracks and load its cover on demand.
 - Play server tracks through Sonora’s audio engine or add them to the same queue and manual playlists as local tracks. Ratings, favorites and playlist edits are saved in Sonora. A saved server track retains its title, artist and server label when disconnected. Sonora keeps the queue intact after a failed stream. **Retry server track** and **Sign in** are available from Now Playing and Track details.
 - Starting Sonora with a restored server track leaves it stopped. On Play, Sonora authorizes a fresh request for the original audio. The seek control becomes available when GStreamer reports seek support. The output inspector shows negotiated audio. Server transitions restart decoding and have no gapless guarantee.
 - Passwords stay in memory for the session, with optional Windows Credential Manager or Linux Secret Service storage through `secret-tool`. Backups retain server profiles and playlist references. On a new computer, sign in again. M3U, M3U8 and PLS export includes local files and displays the number of omitted server entries.
-- **Add music → Discover on Audius** searches public tracks by name without asking the listener for an account. Choose tracks to play, queue, favorite or add to a Sonora playlist. Each saved item keeps its title, artist and Audius ID. Playback resolves the stream on demand. Gated, unlisted and unavailable search results stay out of the playable list.
+- **Explore → Audius** searches public tracks by name without asking the listener for an account. Choose tracks to play, queue, favorite or add to a Sonora playlist. Each saved item keeps its title, artist and Audius ID. Playback resolves the stream on demand. Gated, unlisted and unavailable search results stay out of the playable list.
 - Server-side favorites and playlist synchronization remain future work.
 
 ## Changes after 0.5.0

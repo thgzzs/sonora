@@ -6,7 +6,7 @@ Sonora is a native desktop player for a local music collection. It uses Qt 6 for
 
 ![Sonora library with the playback inspector](docs/sonora-library.webp)
 
-[0.5.0 release notes](docs/release-0.5.0.md) · [Light theme](docs/sonora-light.webp) · [Focus mode](docs/sonora-focus.webp) · [Equalizer](docs/sonora-equalizer.webp) · [Brand assets](docs/brand/README.md)
+[0.6.0 release notes](docs/release-0.6.0.md) · [Explore](docs/sonora-explore.webp) · [Lyrics](docs/sonora-lyrics.webp) · [Light theme](docs/sonora-light.webp) · [Focus mode](docs/sonora-focus.webp) · [Equalizer](docs/sonora-equalizer.webp) · [Brand assets](docs/brand/README.md)
 
 ## Run on Windows x64
 
@@ -17,7 +17,7 @@ Download the Windows x64 ZIP or the smaller 7z archive from the [latest release]
 Build the Debian package from a checkout with `./packaging/build-deb.sh`, then install it with:
 
 ```sh
-sudo apt install ./dist/sonora_0.5.0_all.deb
+sudo apt install ./dist/sonora_0.6.0_all.deb
 sonora
 ```
 
@@ -49,10 +49,10 @@ Use the system Python when creating the environment so it can see the distributi
 - Drag the seek line to preview a time and release to seek. Hover or tab to the line to reveal its waveform. The **Equalizer** button to the left of **Audio output** opens ten vertical bands and presets. Volume and mute control Sonora's playback independently of the equalizer. The default volume shortcuts are Ctrl+Up and Ctrl+Down. The waveform can be disabled in Settings.
 - Press **Ctrl+Shift+F** for Focus mode with blurred album art behind the player, or press **F11** for full screen. The live spectrum behind the track title can be disabled under **Settings → Audio**.
 - Double-click a track or use its **Play** action to play it while preserving the upcoming queue. Use **Play all** to start a folder, album, or playlist in order.
-- The Song and Album pages offer **Online lookup** when you want to preview new details, artwork, or lyrics. Use **Add music → Open stream URL** for a known radio stream, or **Find Internet radio** to search Radio Browser. Every lookup or stream starts from an explicit action.
+- The Song and Album pages offer **Online lookup** when you want to preview new details, artwork, or lyrics. Use **Explore → Radio** to find a station, open a stream URL, or try **SomaFM Groove Salad**. Online requests start from an explicit action.
 - Open **Settings → About** for release notes and update checks. On Windows, the portable updater verifies the published ZIP and installs after Sonora closes. Automatic checking is opt-in.
-- Use **Add music → Discover on Audius** to search and queue public tracks. Saved tracks keep an Audius reference and resolve their audio when played.
-- Use **Add music → Connect music server** to browse a Navidrome collection. Queue its tracks beside local files, or save both in the same Sonora playlist. Sonora starts offline and keeps saved track references when the server is unavailable.
+- Use **Explore → Audius** to search and queue public tracks. Saved tracks keep an Audius reference and resolve their audio when played.
+- Use **Explore → Music servers** to browse a Navidrome collection. Queue its tracks beside local files, or save both in the same Sonora playlist. Sonora starts offline and keeps saved track references when the server is unavailable.
 
 ## Test and build
 

@@ -270,6 +270,14 @@ TRACK_COLUMN_ALIASES = {
     "path": "COALESCE(NULLIF(t.source_path, ''), t.path)",
 }
 TRACK_COLUMNS = ", ".join(TRACK_COLUMN_ALIASES.get(field.name, "t." + field.name) for field in fields(Track))
+PLAYLIST_ENTRIES = """CREATE TABLE IF NOT EXISTS playlist_tracks (
+    id INTEGER PRIMARY KEY, playlist INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+    track INTEGER REFERENCES tracks(id), position INTEGER NOT NULL,
+    station INTEGER REFERENCES radio_stations(id), CHECK((track IS NULL) <> (station IS NULL))
+)"""
+PLAYLIST_INSERT = "INSERT INTO playlist_tracks(playlist,track,station,position) VALUES(?,?,?,?)"
+PLAYLIST_JOIN = """playlist_tracks p LEFT JOIN tracks t ON t.id=p.track
+    LEFT JOIN radio_stations r ON r.id=p.station"""
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tracks (
     id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, mtime INTEGER NOT NULL, size INTEGER NOT NULL,
@@ -285,10 +293,7 @@ CREATE INDEX IF NOT EXISTS by_added ON tracks(added DESC, id DESC);
 CREATE INDEX IF NOT EXISTS by_played ON tracks(last_played DESC);
 CREATE INDEX IF NOT EXISTS visible_title ON tracks(title COLLATE NOCASE,id) WHERE missing=0;
 CREATE TABLE IF NOT EXISTS playlists (id INTEGER PRIMARY KEY, name TEXT NOT NULL, rules TEXT);
-CREATE TABLE IF NOT EXISTS playlist_tracks (
-    id INTEGER PRIMARY KEY, playlist INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
-    track INTEGER NOT NULL REFERENCES tracks(id), position INTEGER NOT NULL
-);
+""" + PLAYLIST_ENTRIES + """;
 CREATE INDEX IF NOT EXISTS playlist_order ON playlist_tracks(playlist, position);
 CREATE TABLE IF NOT EXISTS playlist_undo (
     playlist INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE,
@@ -381,12 +386,20 @@ class Catalog:
                                "server_id": "TEXT NOT NULL DEFAULT ''", "remote_id": "TEXT NOT NULL DEFAULT ''",
                                "remote_album": "TEXT NOT NULL DEFAULT ''", "remote_cover": "TEXT NOT NULL DEFAULT ''"},
                     "playlists": {"folder": "TEXT NOT NULL DEFAULT ''", "cover": "TEXT NOT NULL DEFAULT ''"},
-                    "radio_stations": {"directory_id": "TEXT NOT NULL DEFAULT ''", "alternate": "TEXT NOT NULL DEFAULT ''"},
+                    "radio_stations": {"directory_id": "TEXT NOT NULL DEFAULT ''", "alternate": "TEXT NOT NULL DEFAULT ''",
+                                       "rating": "INTEGER NOT NULL DEFAULT 0 CHECK(rating BETWEEN 0 AND 5)"},
                 }.items():
                     available = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
                     for column, declaration in columns.items():
                         if column not in available:
                             db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}")
+                if not any(row[1] == "station" for row in db.execute("PRAGMA table_info(playlist_tracks)")):
+                    db.execute("ALTER TABLE playlist_tracks RENAME TO previous_playlist_tracks")
+                    db.execute(PLAYLIST_ENTRIES)
+                    db.execute("""INSERT INTO playlist_tracks(id,playlist,track,position)
+                        SELECT id,playlist,track,position FROM previous_playlist_tracks""")
+                    db.execute("DROP TABLE previous_playlist_tracks")
+                    db.execute("CREATE INDEX playlist_order ON playlist_tracks(playlist,position)")
                 db.execute("CREATE INDEX IF NOT EXISTS by_size ON tracks(size) WHERE missing=0")
                 db.execute("CREATE INDEX IF NOT EXISTS by_hash ON tracks(content_hash) WHERE content_hash<>'' AND missing=0")
                 db.execute("CREATE INDEX IF NOT EXISTS by_file_key ON tracks(file_key) WHERE file_key<>''")
@@ -428,7 +441,7 @@ class Catalog:
 
     def track(self, key):
         if isinstance(key, int) and key < 0:
-            rows = self.query("SELECT id,url,name,favorite FROM radio_stations WHERE id=?", (-key,))
+            rows = self.query("SELECT id,url,name,favorite,rating FROM radio_stations WHERE id=?", (-key,))
             return self.station_track(*rows[0]) if rows else None
         row = self.query(f"SELECT {TRACK_COLUMNS} FROM tracks t WHERE t.id=?", (key,))
         return Track(*row[0]) if row else None
@@ -507,9 +520,9 @@ class Catalog:
             return True
 
     @staticmethod
-    def station_track(key, url, name, favorite):
+    def station_track(key, url, name, favorite, rating=0):
         return Track(-key, url, name, "", "", "", "", "", 0, 0, 0, "", 0, 0, 0, 0, "",
-                     favorite, 0, 0, 0, AVAILABLE)
+                     favorite, 0, 0, 0, AVAILABLE, rating=rating)
 
     def station(self, url, name, *, saved=False, directory_id="", alternate=""):
         with closing(self.connect()) as db, db:
@@ -538,7 +551,7 @@ class Catalog:
         return rows[0] if rows else ("", "")
 
     def stations(self):
-        return [self.station_track(*row) for row in self.query("""SELECT id,url,name,favorite FROM radio_stations
+        return [self.station_track(*row) for row in self.query("""SELECT id,url,name,favorite,rating FROM radio_stations
                     WHERE saved=1 ORDER BY favorite DESC,name COLLATE NOCASE,id""")]
 
     def online_details(self, key):
@@ -585,14 +598,15 @@ class Catalog:
         if stations:
             slots = ",".join("?" for _ in stations)
             tracks.update({-row[0]: self.station_track(*row) for row in self.query(
-                f"SELECT id,url,name,favorite FROM radio_stations WHERE id IN ({slots})", stations)})
+                f"SELECT id,url,name,favorite,rating FROM radio_stations WHERE id IN ({slots})", stations)})
         return tracks
 
     def tracks(self, *, view="", group=None, search="", sort="title", playlist=None, offset=0, limit=PAGE, ids=False, count=False):
         tests = ["t.missing=0"]
         local_only = view not in ("Favorites", "Recently played", "Frequent")
         params = []
-        join = ""
+        mixed = False
+        source = "tracks t"
         order = SORT.get(sort, SORT["title"])
         if playlist is not None:
             details = self.query("SELECT rules FROM playlists WHERE id=?", (playlist,))
@@ -608,8 +622,9 @@ class Catalog:
                         params.append(value)
             else:
                 local_only = False
-                join = "JOIN playlist_tracks p ON p.track=t.id AND p.playlist=?"
-                tests[0] = "1"
+                mixed = True
+                source = PLAYLIST_JOIN
+                tests[0] = "p.playlist=?"
                 params.append(playlist)
                 order = "p.position, p.id"
         if view == "Favorites":
@@ -642,32 +657,54 @@ class Catalog:
         for field, value in filters:
             if field == "rating":
                 operator = ">=" if value.endswith("+") else "="
-                tests.append(f"t.rating {operator} ?")
+                rating = "coalesce(t.rating,r.rating)" if mixed else "t.rating"
+                tests.append(f"{rating} {operator} ?")
                 params.append(int(value.rstrip("+")))
             elif field in ("year", "codec"):
                 tests.append(f"lower(t.{field})=lower(?)")
                 params.append(value)
             elif field == "path":
-                tests.append("instr(lower(COALESCE(NULLIF(t.source_path,''),t.path)),lower(?))>0")
+                path = "COALESCE(NULLIF(t.source_path,''),t.path,r.url)" if mixed else "COALESCE(NULLIF(t.source_path,''),t.path)"
+                tests.append(f"instr(lower({path}),lower(?))>0")
                 params.append(value)
             else:
-                tests.append(f"instr(lower(t.{field}),lower(?))>0")
+                column = "coalesce(t.title,r.name)" if mixed and field == "title" else f"t.{field}"
+                tests.append(f"instr(lower({column}),lower(?))>0")
                 params.append(value)
         long_terms = [term for term in terms if len(term) >= 3]
         if self.fts and long_terms:
-            tests.append("t.id IN (SELECT rowid FROM track_search WHERE track_search MATCH ?)")
+            match = "t.id IN (SELECT rowid FROM track_search WHERE track_search MATCH ?)"
             params.append(" AND ".join('"' + term.replace('"', '""') + '"' for term in long_terms))
+            if mixed:
+                radio = " AND ".join("instr(lower(r.name||' '||r.url),lower(?))>0" for _ in long_terms)
+                match = f"({match} OR ({radio}))"
+                params.extend(long_terms)
+            tests.append(match)
             terms = [term for term in terms if len(term) < 3]
+        search_text = "t.title||' '||t.artist||' '||t.album||' '||t.album_artist||' '||t.genre||' '||t.path"
+        if mixed:
+            search_text = f"coalesce({search_text},r.name||' '||r.url)"
         for term in terms:
-            tests.append("instr(lower(t.title||' '||t.artist||' '||t.album||' '||t.album_artist||' '||t.genre||' '||t.path),lower(?))>0")
+            tests.append(f"instr(lower({search_text}),lower(?))>0")
             params.append(term)
         where = " AND ".join(tests)
         if count:
-            return self.query(f"SELECT count(*) FROM tracks t {join} WHERE {where}", params)[0][0]
+            return self.query(f"SELECT count(*) FROM {source} WHERE {where}", params)[0][0]
         params.extend((limit, offset))
-        columns = "t.id" if ids else TRACK_COLUMNS
-        rows = self.query(f"SELECT {columns} FROM tracks t {join} WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?", params)
-        return [row[0] for row in rows] if ids else [Track(*row) for row in rows]
+        columns = "coalesce(p.track,-p.station)" if mixed else "t.id" if ids else TRACK_COLUMNS
+        rows = self.query(f"SELECT {columns} FROM {source} WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?", params)
+        if ids:
+            return [row[0] for row in rows]
+        if mixed:
+            # Use bounded batches even when exporting an entire large playlist.
+            keys = [row[0] for row in rows]
+            result = []
+            for start in range(0, len(keys), PAGE):
+                batch = keys[start:start + PAGE]
+                lookup = self.track_map(batch)
+                result.extend(lookup[key] for key in batch if key in lookup)
+            return result
+        return [Track(*row) for row in rows]
 
     def suggest_title(self, search):
         words, filters = parse_search(search)
@@ -755,8 +792,13 @@ class Catalog:
             GROUP BY name ORDER BY name COLLATE NOCASE LIMIT ? OFFSET ?""", (limit, offset))
 
     def playlist_items(self, key):
-        return self.query("""SELECT p.id,p.track,t.title,t.artist,t.missing FROM playlist_tracks p
-            JOIN tracks t ON t.id=p.track WHERE playlist=? ORDER BY position,p.id""", (key,))
+        return self.query(f"""SELECT p.id,coalesce(p.track,-p.station),coalesce(t.title,r.name),
+            coalesce(t.artist,''),coalesce(t.missing,0) FROM {PLAYLIST_JOIN}
+            WHERE p.playlist=? ORDER BY p.position,p.id""", (key,))
+
+    @staticmethod
+    def playlist_entry(playlist, key, position):
+        return (playlist, key, None, position) if key > 0 else (playlist, None, -key, position)
 
     def playlist_add(self, playlist, track_ids):
         if not track_ids:
@@ -764,8 +806,8 @@ class Catalog:
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             position = db.execute("SELECT coalesce(max(position)+1,0) FROM playlist_tracks WHERE playlist=?", (playlist,)).fetchone()[0]
-            db.executemany("INSERT INTO playlist_tracks(playlist,track,position) VALUES(?,?,?)",
-                           ((playlist, key, position + index) for index, key in enumerate(track_ids)))
+            db.executemany(PLAYLIST_INSERT,
+                           (self.playlist_entry(playlist, key, position + index) for index, key in enumerate(track_ids)))
             db.execute("DELETE FROM playlist_undo WHERE playlist=?", (playlist,))
 
     def playlist_reorder(self, playlist, item_ids, remove=(), *, expected=None):
@@ -789,7 +831,7 @@ class Catalog:
 
     @staticmethod
     def playlist_order(db, playlist):
-        return db.execute("SELECT id,track FROM playlist_tracks WHERE playlist=? ORDER BY position,id",
+        return db.execute("SELECT id,coalesce(track,-station) FROM playlist_tracks WHERE playlist=? ORDER BY position,id",
                           (playlist,)).fetchall()
 
     def can_undo_playlist(self, playlist):
@@ -806,12 +848,13 @@ class Catalog:
             kept = dict(actual)
             removed = {track for key, track in original if key not in kept}
             for track in removed:
-                if not db.execute("SELECT 1 FROM tracks WHERE id=?", (track,)).fetchone():
+                table = "radio_stations" if track < 0 else "tracks"
+                if not db.execute(f"SELECT 1 FROM {table} WHERE id=?", (abs(track),)).fetchone():
                     return False
             db.executemany("UPDATE playlist_tracks SET position=? WHERE playlist=? AND id=?",
                            ((position, playlist, key) for position, (key, _) in enumerate(original) if key in kept))
-            db.executemany("INSERT INTO playlist_tracks(playlist,track,position) VALUES(?,?,?)",
-                           ((playlist, track, position) for position, (key, track) in enumerate(original) if key not in kept))
+            db.executemany(PLAYLIST_INSERT, (self.playlist_entry(playlist, track, position)
+                           for position, (key, track) in enumerate(original) if key not in kept))
             db.execute("DELETE FROM playlist_undo WHERE playlist=?", (playlist,))
             return True
 
@@ -831,7 +874,8 @@ class Catalog:
     def rate(self, track_id, rating):
         if type(rating) is not int or not 0 <= rating <= 5:
             raise ValueError("Rating must be from zero to five.")
-        self.write("UPDATE tracks SET rating=? WHERE id=?", (rating, track_id))
+        table = "radio_stations" if track_id < 0 else "tracks"
+        self.write(f"UPDATE {table} SET rating=? WHERE id=?", (rating, abs(track_id)))
 
     def replaygain(self, track_id):
         rows = self.query("""SELECT r.track_gain,r.track_peak,r.album_gain,r.album_peak,r.album_key

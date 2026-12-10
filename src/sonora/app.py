@@ -28,6 +28,7 @@ from .i18n import apply_popup_language, translate
 from .library import OFFLINE, PAGE, RULES, Catalog, clock, parse_search, path_range, read_playlist, scan
 from .loudness import analyze, fallback_gain
 from .lyrics import load_lyrics, parse_lyrics
+from .lyric_view import LyricsView
 from .playback import AudioEngine, PlayQueue
 from .settings import SettingsPage
 from .tags import FIELDS, MULTIPLE, REPLAYGAIN_FORMATS, apply_tags, prepare_tags, validate_tags
@@ -40,7 +41,7 @@ from .waveform import WaveformLoader
 
 NAV = (
     ("Home", "home"), ("Songs", "music"), ("Albums", "albums"), ("Artists", "artist"),
-    ("Genres", "genre"), ("Folders", "folder"), ("Favorites", "heart"), ("Listening history", "history"),
+    ("Genres", "genre"), ("Folders", "folder"), ("Explore", "explore"), ("Favorites", "heart"), ("Listening history", "history"),
 )
 DEFAULT_DSP = dict(replaygain=False, album_gain=False, bands=[0] * 10, preamp=0, balance=0,
                    spectrum=False, spectrum_bands=32)
@@ -259,6 +260,10 @@ class Window(QMainWindow):
         return control
 
     def build(self):
+        if getattr(self, "explore_page", None):
+            self.explore_page.hide()
+            self.explore_page.deleteLater()
+        self.explore_page = None
         if self.equalizer_popup:
             self.equalizer_popup.close()
             self.equalizer_popup.deleteLater()
@@ -538,9 +543,20 @@ class Window(QMainWindow):
         self.album_cover = None
         self.feature_play = None
         self.page_lyrics = None
+        if self.explore_page and self.page_layout.indexOf(self.explore_page) >= 0:
+            self.page_layout.removeWidget(self.explore_page)
+            self.explore_page.hide()
         self.empty(self.page_layout)
         view, detail = self.selection
-        if view == "Home":
+        if view == "Explore":
+            from .explore import ExplorePage
+
+            if self.explore_page is None:
+                self.explore_page = ExplorePage(self)
+            self.page_layout.addWidget(self.explore_page, 1)
+            self.explore_page.show()
+            self.explore_page.refresh_local()
+        elif view == "Home":
             self.home(self.scroll_body())
         elif view == "Listening history":
             self.history_page(self.scroll_body())
@@ -563,7 +579,8 @@ class Window(QMainWindow):
             self.update_inspector()
 
     def home(self, layout):
-        count, albums = self.db.query("SELECT count(*),count(DISTINCT CASE WHEN album<>'' THEN album END) FROM tracks WHERE missing=0")[0]
+        count, albums = self.db.query("""SELECT count(*),count(DISTINCT CASE WHEN album<>'' THEN album END)
+            FROM tracks WHERE missing=0 AND server_id=''""")[0]
         tracks_label = self.text("track" if count == 1 else "tracks")
         albums_label = self.text("album" if albums == 1 else "albums")
         self.heading(layout, "Your library", subtitle=f"{count:,} {tracks_label}  ·  {albums:,} {albums_label}")
@@ -982,6 +999,13 @@ class Window(QMainWindow):
             self.heading(layout, "Track unavailable")
             layout.addStretch()
             return
+        if track.live:
+            self.heading(layout, track.title, subtitle="Live Internet radio")
+            layout.addWidget(button(self.text("Play"), lambda: self.play_track(track.id), style="primary"))
+            layout.addWidget(button(self.text("Rate track"), lambda: self.rate_track(track), style="flat"))
+            layout.addWidget(button(self.text("Save station"), lambda: self.save_radio_station(track.id), style="flat"))
+            layout.addStretch()
+            return
         files = "  ·  ".join(value for value in (track.credit, track.album, track.year, clock(track.duration),
                                                   track.server_name) if value)
         hero = self.detail_hero(layout, track.title, files, "TRACK", track)
@@ -1015,18 +1039,10 @@ class Window(QMainWindow):
         self.heading(layout, "Lyrics")
         lyrics = self.track_lyrics(track)
         if lyrics:
-            listing = QListWidget()
-            listing.setObjectName("trackLyrics")
-            listing.setWordWrap(True)
-            listing.setMinimumHeight(min(9, len(lyrics)) * 38 + 10)
+            listing = LyricsView(lyrics, self.motion_enabled)
+            listing.setAccessibleName(self.text("Lyrics"))
+            listing.setMinimumHeight(min(8, len(lyrics)) * (listing.fontMetrics().height() + 16) + 6)
             self.page_lyrics = listing
-            for timestamp, line in lyrics:
-                item = QListWidgetItem(line)
-                font = listing.font()
-                font.setPointSizeF(12.5)
-                item.setFont(font)
-                item.setData(Qt.ItemDataRole.UserRole, timestamp)
-                listing.addItem(item)
             if not track.missing:
                 listing.itemActivated.connect(lambda item: self.seek_track_detail(track, item.data(Qt.ItemDataRole.UserRole)))
             layout.addWidget(listing)
@@ -1140,8 +1156,11 @@ class Window(QMainWindow):
             not track.missing)
         menu.addAction(self.text("Track details"), lambda: self.navigate("Track", track.id))
         menu.addAction(self.text("Rate track…"), lambda: self.rate_track(track))
-        menu.addAction(self.text("Choose track artwork…"), lambda: self.choose_cover("tracks", track.id))
-        menu.addAction(self.text("Restore original artwork"), lambda: self.apply_cover("tracks", track.id, ""))
+        if track.live:
+            menu.addAction(self.text("Remove from saved stations"), lambda: self.unsave_station(track.id))
+        else:
+            menu.addAction(self.text("Choose track artwork…"), lambda: self.choose_cover("tracks", track.id))
+            menu.addAction(self.text("Restore original artwork"), lambda: self.apply_cover("tracks", track.id, ""))
         menu.addAction(self.text("Play next"), lambda: self.enqueue(ids, True))
         menu.addAction(self.text("Add to queue"), lambda: self.enqueue(ids))
         menu.addSeparator()
@@ -1227,6 +1246,11 @@ class Window(QMainWindow):
         row.setSpacing(6)
         self.transport_grid = row
         self.transport_mode = None
+        self.transport_top = QWidget(frame)
+        self.transport_bottom = QWidget(frame)
+        for band in (self.transport_top, self.transport_bottom):
+            stack(band, horizontal=True, spacing=6)
+            band.hide()
 
         playback_row = QWidget()
         playback_buttons = stack(playback_row, horizontal=True, spacing=2)
@@ -1266,11 +1290,11 @@ class Window(QMainWindow):
         identity_row = stack(identity, horizontal=True, spacing=8)
         self.track_icon = self.art.widget(size=min(55, self.ui_size(46)))
         identity_row.addWidget(self.track_icon)
-        titles = self.transport_spectrum = Spectrum(self.colors()["tint"], self.colors()["line"], mirrored=True)
+        titles = self.transport_spectrum = Spectrum(self.colors()["tint"], self.colors()["line"], mirrored=True, motion_enabled=self.motion_enabled)
         flow = stack(titles, margins=(3, 0, 3, 0), spacing=1)
         flow.addStretch()
         self.song_title = button("", self.open_current_details, style="trackLink")
-        self.song_credit = label("", "muted")
+        self.song_credit = ElidedLabel("", "muted")
         for title in (self.song_title, self.song_credit):
             title.setMinimumWidth(0)
             title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -1324,23 +1348,40 @@ class Window(QMainWindow):
     def update_transport_layout(self):
         compact = self.width() < max(940, self.ui_size(1000))
         narrow = self.width() < max(590, self.ui_size(675))
-        if (compact, narrow) != self.transport_mode:
-            self.transport_mode = (compact, narrow)
+        tight = self.width() < max(510, self.ui_size(340))
+        if (compact, narrow, tight) != self.transport_mode:
+            self.transport_mode = (compact, narrow, tight)
             row = self.transport_grid
-            for group in (self.player_controls, self.player_timeline, self.player_identity, self.player_tools):
+            groups = (self.player_controls, self.player_timeline, self.player_identity, self.player_tools)
+            bands = (self.transport_top, self.transport_bottom)
+            for group in (*groups, *bands):
                 row.removeWidget(group)
-            row.addWidget(self.player_controls, 0, 0, Qt.AlignmentFlag.AlignVCenter)
-            row.addWidget(self.player_timeline, 0, 1, 1, 3 if compact else 1)
-            row.addWidget(self.player_identity, int(compact), 0 if compact else 2, 1, 2 if compact else 1)
-            row.addWidget(self.player_tools, int(compact), 2 if compact else 3, 1, 2 if compact else 1)
-            for column, weight in enumerate((0, 3 if compact else 4, 0 if compact else 2, 0)):
+                for band in bands:
+                    band.layout().removeWidget(group)
+            if compact:
+                for pos, band in enumerate(bands):
+                    row.addWidget(band, pos, 0, 1, 4)
+                    band.layout().addWidget(groups[2 * pos], int(pos == 1))
+                    band.layout().addWidget(groups[2 * pos + 1], int(pos == 0))
+            else:
+                for column, group in enumerate(groups):
+                    row.addWidget(group, 0, column, Qt.AlignmentFlag.AlignVCenter)
+            for band in bands:
+                band.setVisible(compact)
+            for column, weight in enumerate((0, 4, 2, 0)):
                 row.setColumnStretch(column, weight)
             for entry in self.player_extras:
                 if entry not in (self.format_button, self.equalizer_button, self.output_button, self.volume_controls):
                     entry.setVisible(not narrow)
             self.format_button.setVisible(bool(self.current) and not narrow)
             self.player_more.setVisible(narrow)
-            self.volume_bar.setFixedWidth(min(108, self.ui_size(58 if narrow else 82)))
+            self.volume_bar.setFixedWidth(min(44, self.ui_size(50)) if tight else min(108, self.ui_size(58 if narrow else 82)))
+            self.player_identity.setMinimumWidth(min(115 if tight else 135, self.ui_size(112)))
+            self.track_icon.set_square(min(34, self.ui_size(38)) if tight else min(55, self.ui_size(46)))
+            for control, edge in ((self.favorite, 32), (self.equalizer_button, 29), (self.output_button, 29),
+                                  (self.volume_button, 29), (self.player_more, 32), (self.fullscreen_button, 29)):
+                size = min(self.ui_size(edge), 29 if tight else round(edge * 1.20))
+                control.setFixedSize(size, size)
 
     def player_menu(self):
         menu = PlayerMenu(self)
@@ -1375,7 +1416,7 @@ class Window(QMainWindow):
             artist = " · ".join(filter(None, (self.text("Live"), *self.radio_now)))
         if track and track.server_name:
             artist = f"{artist} · {track.server_name}"
-        self.song_credit.setText(artist)
+        self.song_credit.set_full_text(artist)
         self.song_credit.setToolTip(artist if track else "")
         self.track_icon.set_cover(track.artwork if track else "", (track.album or track.title) if track else "")
         self.transport_panel.set_tint(colors["tint"])
@@ -1408,9 +1449,9 @@ class Window(QMainWindow):
             self.seekbar.setRange(0, min(track.duration, 2_147_483_647) if track else 0)
             self.seekbar.setEnabled(self.can_seek())
         maximum = self.text("Live") if track and track.live else clock(track.duration if track else 0)
-        time_width = self.elapsed.fontMetrics().horizontalAdvance("−" + maximum)
-        self.elapsed.setFixedWidth(time_width)
-        self.remaining.setFixedWidth(time_width)
+        for readout in (self.elapsed, self.remaining):
+            readout.ensurePolished()
+            readout.setFixedWidth(readout.fontMetrics().horizontalAdvance("−" + maximum) + 2)
         self.waveforms.select(track if track and not track.streamed and self.settings.get("waveform", True) else None)
         self.refresh_clock()
         self.sync_windows_media(force=True)
@@ -1563,7 +1604,7 @@ class Window(QMainWindow):
             self.output_label.setWordWrap(True)
             inside.addWidget(self.output_label)
             if self.dsp["spectrum"] and "spectrum" in self.engine.filters:
-                self.spectrum = Spectrum(self.colors()["accent"], self.colors()["line"])
+                self.spectrum = Spectrum(self.colors()["accent"], self.colors()["line"], motion_enabled=self.motion_enabled)
                 self.spectrum.setAccessibleName(self.text("Spectrum analyzer"))
                 self.spectrum.setFixedHeight(56)
                 self.spectrum.update_levels(self.levels if self.is_playing else ())
@@ -1714,12 +1755,8 @@ class Window(QMainWindow):
             self.inspect_layout.addWidget(hint)
             self.inspect_layout.addStretch()
             return
-        self.lyric_list = QListWidget()
-        self.lyric_list.setWordWrap(True)
-        for timestamp, text in self.lyrics:
-            item = QListWidgetItem(text)
-            item.setData(Qt.ItemDataRole.UserRole, timestamp)
-            self.lyric_list.addItem(item)
+        self.lyric_list = LyricsView(self.lyrics, self.motion_enabled)
+        self.lyric_list.setAccessibleName(self.text("Lyrics"))
         self.lyric_list.itemActivated.connect(
             lambda item: self.seek(item.data(Qt.ItemDataRole.UserRole)) if item.data(Qt.ItemDataRole.UserRole) is not None else None)
         self.inspect_layout.addWidget(self.lyric_list, 1)
@@ -2010,8 +2047,8 @@ class Window(QMainWindow):
                 row = bisect.bisect_right(self.lyrics, self.position, key=lambda line: line[0]) - 1
                 detail = self.page_lyrics if self.selection == ("Track", self.current.id) else None
                 for listing in (self.lyric_list, detail):
-                    if listing and row != listing.currentRow():
-                        listing.setCurrentRow(row)
+                    if listing:
+                        listing.set_active(row)
         self.sync_windows_media()
         if self.mpris:
             self.mpris.sync()
@@ -2286,9 +2323,6 @@ class Window(QMainWindow):
 
     def save_queue_as_playlist(self):
         ids = ([self.current.id] if self.current else []) + self.queue.upcoming
-        if any(key < 0 for key in ids):
-            self.notify("A playlist containing radio stations is not supported yet. The queue is still saved.")
-            return
         if ids:
             self.create_playlist(ids=ids)
 
@@ -2477,20 +2511,10 @@ class Window(QMainWindow):
         self.set_mode("" if self.mode == "Focus" else "Focus")
 
     def import_menu(self):
-        from .audius import discover_audius
-        from .radio import discover_radio, radio_bookmarks, saved_stations
-
         menu = PlayerMenu(self)
         menu.addAction(self.text("Play file…"), self.pick_play_file)
-        menu.addAction(self.text("Open stream URL…"), self.open_radio)
-        menu.addAction(self.text("Saved stations…"), lambda: saved_stations(self))
-        menu.addAction(self.text("Find Internet radio…"), lambda: discover_radio(self))
-        menu.addAction(self.text("Radio bookmarks…"), lambda: radio_bookmarks(self))
         menu.addAction(self.text("Add audio files…"), self.pick_files)
         menu.addAction(self.text("Add a music folder…"), self.pick_folder)
-        menu.addAction(self.text("Connect music server…"), lambda: self.open_music_servers(connect=True))
-        menu.addAction(self.text("Music servers…"), self.open_music_servers)
-        menu.addAction(self.text("Discover on Audius…"), lambda: discover_audius(self))
         menu.addAction(self.text("Import playlist…"), self.import_playlist)
         menu.addSeparator()
         menu.addAction(self.text("Rescan music folders"), self.rescan)
@@ -2503,9 +2527,8 @@ class Window(QMainWindow):
         menu.exec(self.cursor().pos())
 
     def open_music_servers(self, *, connect=False, server_id="", album_id=""):
-        from .server_browser import browse_servers
-
-        browse_servers(self, connect=connect, server_id=server_id, album_id=album_id)
+        self.navigate("Explore")
+        self.explore_page.open_server(connect=connect, server_id=server_id, album_id=album_id)
 
     def open_track_album(self, track):
         if track.server_id:
@@ -2652,8 +2675,10 @@ class Window(QMainWindow):
     def resolve_radio(self, url="", *, refresh=False):
         from threading import Event
 
-        from .online import OnlineClient
+        from .online import online_client
         from .radio import station_url, stream_candidates
+
+        client = online_client(self) if refresh else None
 
         result = SimpleQueue()
         self.radio_pending = result
@@ -2667,7 +2692,7 @@ class Window(QMainWindow):
         def resolve():
             try:
                 if refresh:
-                    url_value = station_url(OnlineClient().station_stream(directory_id, Event()))
+                    url_value = station_url(client.station_stream(directory_id, Event()))
                 else:
                     url_value = url
                 remaining = [address for address in stream_candidates(url_value, inspect=inspect) if address not in tried]
@@ -2729,6 +2754,12 @@ class Window(QMainWindow):
         self.db.station(track.path, " ".join(value.split())[:150] or track.title, saved=True)
         self.reload_current()
         self.notify("Station saved.")
+
+    def unsave_station(self, key):
+        self.db.write("UPDATE radio_stations SET saved=0,favorite=0 WHERE id=?", (-key,))
+        self.reload_current()
+        if self.explore_page:
+            self.explore_page.refresh_local()
 
     def bookmark_radio(self):
         if self.current and self.current.live and self.radio_now[0]:
@@ -3276,7 +3307,7 @@ class Window(QMainWindow):
         if not path:
             return
         entries = self.db.tracks(playlist=key, limit=-1)
-        tracks = [track for track in entries if not track.streamed]
+        tracks = [track for track in entries if not track.server_id]
         if not tracks and entries:
             self.notify(self.text("This playlist has no local file entries to export."))
             return
@@ -3284,10 +3315,11 @@ class Window(QMainWindow):
         if export.suffix.lower() == ".pls":
             content = ["[playlist]"]
             for i, track in enumerate(tracks, 1):
-                content.extend([f"File{i}={Path(track.path).as_uri()}", f"Length{i}={track.duration // 1000}"])
+                uri = track.path if track.live else Path(track.path).as_uri()
+                content.extend([f"File{i}={uri}", f"Length{i}={-1 if track.live else track.duration // 1000}"])
             content.extend([f"NumberOfEntries={len(tracks)}", "Version=2"])
         else:
-            content = ["#EXTM3U"] + [Path(track.path).as_uri() for track in tracks]
+            content = ["#EXTM3U"] + [track.path if track.live else Path(track.path).as_uri() for track in tracks]
         try:
             export.write_text("\n".join(content) + "\n", encoding="utf-8")
             cue_notice = " CUE entries reference their source files." if any(track.cue_path for track in tracks) else ""

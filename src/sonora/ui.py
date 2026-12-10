@@ -7,6 +7,7 @@ import re
 from collections import OrderedDict
 from functools import lru_cache
 from pathlib import Path
+from time import monotonic
 
 from PySide6.QtCore import QAbstractTableModel, QEvent, QEasingCurve, QMimeData, QModelIndex, QObject, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QBrush, QColor, QDrag, QFont, QFontDatabase, QGuiApplication, QIcon, QImage, QImageReader, QKeySequence, QLinearGradient, QPalette, QRadialGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRegion
@@ -48,11 +49,17 @@ class WheelScroll(QObject):
         target = max(self.bar.minimum(), min(self.bar.maximum(), target - round(delta.y() * 0.58)))
         if target == current:
             return False
+        self.move_to(target)
+        return True
+
+    def move_to(self, target, *, duration=115):
         self.animation.stop()
-        self.animation.setStartValue(current)
+        target = max(self.bar.minimum(), min(self.bar.maximum(), target))
+        self.animation.setDuration(duration)
+        self.animation.setStartValue(self.bar.value())
         self.animation.setEndValue(target)
         self.animation.start()
-        return True
+
 
 THEMES = {
     "Dark": dict(bg="#101112", rail="#151718", panel="#1b1d1e", raised="#242728", hover="#303334",
@@ -151,6 +158,7 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QWidget#body, QWidget#content, QScrollArea {{ background:transparent; }}
     QFrame#tools {{ background:transparent; border-bottom:1px solid {soft_line}; }}
     QFrame#tabs {{ background:{c['rail']}; border:1px solid {soft_line}; border-radius:12px; }}
+    QFrame#glassPanel {{ background:transparent; border:1px solid {soft_line}; border-radius:15px; }}
     QFrame#surface, QListWidget, QDialog {{ background:{c['panel']}; }}
     QFrame#rule {{ background:{c['line']}; max-height:1px; }}
     QLabel#muted, QLabel#caption {{ color:{c['dim']}; }}
@@ -446,6 +454,7 @@ LINES = {
     "history": [[(12,7),(12,12),(16,15)],[(2,5),(2,10),(7,10)]],
     "up": [[(5,14),(12,7),(19,14)]],
     "down": [[(5,10),(12,17),(19,10)]],
+    "explore": [[(12, 2), (22, 12), (12, 22), (2, 12), (12, 2)], [(15, 9), (13, 13), (9, 15), (11, 11), (15, 9)]],
     "more": [],
     "artist": [],
 }
@@ -519,6 +528,11 @@ class ElidedLabel(QLabel):
         self.setToolTip(value)
         self.setAccessibleName(value)
 
+    def set_full_text(self, text):
+        self.full_text = text
+        self.setAccessibleName(text)
+        self.setText(self.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, self.width()))
+
     def resizeEvent(self, event):
         self.setText(self.fontMetrics().elidedText(self.full_text, Qt.TextElideMode.ElideRight, self.width()))
         super().resizeEvent(event)
@@ -530,8 +544,9 @@ class NavButton(QPushButton):
         options = QStyleOptionButton()
         self.initStyleOption(options)
         allowance = self.iconSize().width() + 6 if not self.icon().isNull() else 0
+        padding = 2 if self.objectName() == "trackLink" else 20
         options.text = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight,
-                                                    max(0, self.width() - allowance - 20))
+                                                    max(0, self.width() - allowance - padding))
         painter.drawControl(QStyle.ControlElement.CE_PushButton, options)
 
 
@@ -1009,6 +1024,43 @@ class CoverLabel(QLabel):
         return result
 
 
+class ActionGrid(QWidget):
+    """Keep groups of text controls usable on narrow and enlarged layouts."""
+
+    def __init__(self, controls, *, columns=3):
+        super().__init__()
+        self.controls = controls
+        self.maximum_columns = min(len(controls), columns)
+        self.columns = 0
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setSpacing(5)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        self.reflow(self.maximum_columns)
+
+    def minimumSizeHint(self):
+        return QSize(0, self.grid.minimumSize().height())
+
+    def reflow(self, columns):
+        if self.columns == columns:
+            return
+        for control in self.controls:
+            self.grid.removeWidget(control)
+        for index, control in enumerate(self.controls):
+            self.grid.addWidget(control, index // columns, index % columns)
+        self.columns = columns
+        self.updateGeometry()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        for columns in range(self.maximum_columns, 0, -1):
+            sizes = [max(control.sizeHint().width() for control in self.controls[index::columns])
+                     for index in range(columns)]
+            if columns == 1 or sum(sizes) + (columns - 1) * self.grid.spacing() <= event.size().width():
+                self.reflow(columns)
+                break
+
+
 class AlbumGrid(QWidget):
     def __init__(self, tiles, preferred):
         super().__init__()
@@ -1239,34 +1291,75 @@ class TransportSlider(QSlider):
             painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 6, 6)
 
 
+def spectrum_levels(values):
+    """Map both displays to the same bounded dB reference and smooth neighboring bands."""
+    peaks = tuple(max(0., min(1., (float(value) + 74) / 62)) for value in values)
+    return tuple((peaks[max(0, i - 1)] + 6 * peak + peaks[min(i + 1, len(peaks) - 1)]) / 8
+                 for i, peak in enumerate(peaks))
+
+
 class Spectrum(QWidget):
-    def __init__(self, accent, base, *, mirrored=False):
+    def __init__(self, accent, base, *, mirrored=False, motion_enabled=lambda: True):
         super().__init__()
         self.accent = QColor(accent)
         self.base = QColor(base)
         self.mirrored = mirrored
+        self.motion_enabled = motion_enabled
         self.levels = ()
+        self.display_levels = ()
+        self.start_levels = self.target_levels = ()
+        self.last_draw = 0.
+        self.interpolation = QVariantAnimation(self)
+        self.interpolation.setDuration(100)
+        self.interpolation.setStartValue(0.)
+        self.interpolation.setEndValue(1.)
+        self.interpolation.valueChanged.connect(self.blend_levels)
 
     def update_levels(self, values):
         if values == self.levels:
             return
         self.levels = values
-        if self.isVisible():
-            self.update()
+        self.interpolation.stop()
+        self.target_levels = spectrum_levels(values)
+        if not self.isVisible() or not self.motion_enabled() or not values:
+            self.display_levels = self.target_levels
+            if self.isVisible():
+                self.update()
+            return
+        if len(self.display_levels) == len(self.target_levels):
+            self.start_levels = self.display_levels
+        else:
+            self.start_levels = (0.,) * len(self.target_levels)
+        self.display_levels = self.start_levels
+        self.interpolation.start()
+
+    def blend_levels(self, progress):
+        now = monotonic()
+        if progress < 1 and now - self.last_draw < .032:
+            return
+        self.display_levels = tuple(start + (target - start) * progress
+                                    for start, target in zip(self.start_levels, self.target_levels))
+        self.last_draw = now
+        self.update()
+
+    def hideEvent(self, event):
+        self.interpolation.stop()
+        self.display_levels = self.target_levels
+        super().hideEvent(event)
 
     def paintEvent(self, event):
-        if self.mirrored and not self.levels:
+        if self.mirrored and not self.display_levels:
             return
         painter = QPainter(self)
         if self.mirrored:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             x_center, y_center = self.width() / 2, self.height() / 2
-            count = min(16, len(self.levels))
+            count = min(16, len(self.display_levels))
             step = x_center / count
             for index in range(count):
-                start, end = index * len(self.levels) // count, (index + 1) * len(self.levels) // count
-                peak = max(self.levels[start:end])
-                height = max(0, min(1, (72 + float(peak)) / 64)) * (y_center * .84)
+                start, end = index * len(self.display_levels) // count, (index + 1) * len(self.display_levels) // count
+                peak = max(self.display_levels[start:end])
+                height = peak * (y_center * .84)
                 if height <= 1:
                     continue
                 color = QColor(self.accent)
@@ -1280,9 +1373,9 @@ class Spectrum(QWidget):
         painter.drawLine(0, self.height() - 1, self.width(), self.height() - 1)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(self.accent)
-        for index, value in enumerate(self.levels):
-            step = self.width() / len(self.levels)
-            height = max(1, (80 + max(-80, min(0, float(value)))) / 80 * (self.height() - 1))
+        for index, value in enumerate(self.display_levels):
+            step = self.width() / len(self.display_levels)
+            height = value * (self.height() - 1)
             painter.drawRect(QRectF(index * step, self.height() - height, max(1, step - 2), height))
         painter.end()
 
@@ -1429,7 +1522,7 @@ class TrackModel(QAbstractTableModel):
     columns = ("#", "TITLE", "ARTIST", "ALBUM", "TIME")
 
     def __init__(self, reader, artwork, colored, *, limit=None, active=None, translate=lambda text: text,
-                 album_view=False):
+                 album_view=False, show_track_credit=True):
         super().__init__()
         self.reader = reader
         self.artwork = artwork
@@ -1438,6 +1531,7 @@ class TrackModel(QAbstractTableModel):
         self.active = active
         self.translate = translate
         self.album_view = album_view
+        self.show_track_credit = show_track_credit
         self.pages = OrderedDict()
         if limit is not None:
             first = self.reader(0, limit)
@@ -1513,7 +1607,7 @@ class TrackModel(QAbstractTableModel):
                 case 3:
                     return track.album or self.translate("Unknown album")
                 case 4:
-                    return clock(track.duration)
+                    return self.translate("Live") if track.live else clock(track.duration)
         if role == Qt.ItemDataRole.DecorationRole and col == 1:
             return self.artwork.get(track.artwork, track.album or track.title, 29)
         if role == Qt.ItemDataRole.ForegroundRole:
@@ -1563,7 +1657,9 @@ class TrackTable(QTableView):
         clip.addRoundedRect(QRectF(self.rect()), 10, 10)
         self.setMask(QRegion(clip.toFillPolygon().toPolygon()))
         width = self.viewport().width()
-        for column, hidden in ((3, self.model().album_view or width < 630), (2, width < 340)):
+        model = self.model()
+        for column, hidden in ((3, not model.show_track_credit or model.album_view or width < 630),
+                               (2, not model.show_track_credit or width < 340)):
             if self.isColumnHidden(column) != hidden:
                 self.setColumnHidden(column, hidden)
         self.horizontalHeader().resizeSection(2, round(width * (.23 if width >= 630 else .32)))

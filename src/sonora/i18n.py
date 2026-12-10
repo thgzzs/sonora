@@ -5,6 +5,22 @@ from PySide6.QtCore import QCoreApplication, QTranslator
 LANGUAGES = {"en": "English", "pt-BR": "Português (Brasil)"}
 
 PORTUGUESE = {
+    "Explore": "Explorar",
+    "Radio": "Rádio",
+    "Find stations": "Buscar estações",
+    "Search station name, e.g. Groove Salad": "Buscar pelo nome da estação, como Groove Salad",
+    "Station filters": "Filtros de estações",
+    "Play SomaFM Groove Salad": "Reproduzir SomaFM Groove Salad",
+    "Enter a station name or filter.": "Digite um nome de estação ou filtro.",
+    "Finding radio stations…": "Buscando estações de rádio…",
+    "Search results": "Resultados da busca",
+    "No stations matched. Try a different name.": "Nenhuma estação encontrada. Tente outro nome.",
+    "Saved stations appear here. Try a search or open a direct stream URL.":
+        "As estações salvas aparecem aqui. Busque uma estação ou abra um endereço direto.",
+    "Browse server": "Explorar servidor",
+    "Open your own library from a Navidrome music server.":
+        "Abra a sua biblioteca em um servidor de música Navidrome.",
+    "More actions": "Mais ações",
     "This Audius track is unavailable for public playback.":
         "Esta faixa do Audius não está disponível para reprodução pública.",
     "Audius is busy. Try again later or choose Next.": "O Audius está ocupado. Tente mais tarde ou escolha Próxima.",

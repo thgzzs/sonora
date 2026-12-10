@@ -21,6 +21,12 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python tools/benchmark.py \
 
 The test suite compared decoded PCM with the known reference bytes at a GStreamer software sink. A second test transferred two consecutive copies using the gapless pipeline and verified both complete PCM sequences. Qt workflow tests checked enrollment of two local tracks, search, transport activation with Enter, queue, favorites, playlist persistence, position seeking, and restart with paused session restore. The spectrum test also checked that actual audio produced 32 measured bands. A separate check routed playback successively to two named ALSA null PCMs using the device-selection adapter. The device discovery interface used test entries for that check. These checks cover the software path. Physical devices, exclusive mode, audible transitions, graphics frame rate, and true cold-boot startup were unavailable in the sandbox.
 
+## Explore and playback visuals in 0.6.0
+
+On the same Linux development session, 16 alternating first-paint runs per revision measured 201.3 ms median on main (`2bb0b08`) and 200.4 ms on the Explore candidate. Median initial RSS was 87.8 and 88.0 MiB respectively. The app opened its empty local library with Qt offscreen in fresh processes and warm OS file caches.
+
+For spectrum redraws, play the same long FLAC through a clocked software sink with Sonora's Playing inspector visible, both spectrum displays enabled, and waveform analysis disabled. Across two 14-second samples each, process CPU time was 314–331 ms on main, 460–500 ms with interpolated spectra at Qt's full animation cadence, and 371–381 ms with the shipped redraw limit. Playback advanced about 14 seconds in all six runs. These samples measure the software renderer and do not establish Windows GPU or battery behavior.
+
 ## Audacious comparison
 
 With both players set to an ALSA null PCM and reading the same FLAC, the median of three headless runs was 0.19 s wall time, 201 ms combined process CPU time, and 31.7 MiB peak RSS for the Sonora/GStreamer harness. Audacious 4.4.2 was 0.03 s wall time, 29.3 ms CPU time, and 16.8 MiB peak RSS. The null PCM consumes data without a physical audio clock. This measurement is useful for the cost of process startup and uncapped decoding and does not measure normal playback efficiency or an equivalent desktop experience.

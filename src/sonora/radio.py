@@ -106,54 +106,6 @@ def ask_station(host, *, saved=False):
     return host.db.station(url, name, saved=saved)
 
 
-def saved_stations(host):
-    dialog = QDialog(host)
-    dialog.setWindowTitle(host.text("Saved stations"))
-    dialog.resize(520, 345)
-    layout = stack(dialog, margins=15, spacing=8)
-    layout.addWidget(label(host.text("Stations play live until you stop them or choose Next."), "muted"))
-    listing = QListWidget()
-    layout.addWidget(listing, 1)
-    actions = stack(horizontal=True, spacing=6)
-    layout.addLayout(actions)
-
-    def refresh():
-        listing.clear()
-        for track in host.db.stations():
-            item = QListWidgetItem(("★  " if track.favorite else "") + track.title)
-            item.setData(Qt.ItemDataRole.UserRole, track.id)
-            listing.addItem(item)
-        if listing.count():
-            listing.setCurrentRow(0)
-
-    def add():
-        if ask_station(host, saved=True) is not None:
-            refresh()
-
-    def use(queued=False):
-        if item := listing.currentItem():
-            key = item.data(Qt.ItemDataRole.UserRole)
-            if queued:
-                host.insert_in_queue([key], len(host.queue.upcoming))
-            else:
-                host.play_track(key)
-            dialog.accept()
-
-    def remove():
-        if item := listing.currentItem():
-            host.db.write("UPDATE radio_stations SET saved=0,favorite=0 WHERE id=?",
-                          (-item.data(Qt.ItemDataRole.UserRole),))
-            host.reload_current()
-            refresh()
-
-    for title, action in (("Play", use), ("Add to queue", lambda: use(True)), ("Add station…", add),
-                          ("Remove from saved stations", remove)):
-        actions.addWidget(button(host.text(title), action, style="flat"))
-    listing.itemActivated.connect(lambda _: use())
-    refresh()
-    dialog.exec()
-
-
 def radio_bookmarks(host):
     dialog = QDialog(host)
     dialog.setWindowTitle(host.text("Radio bookmarks"))
@@ -169,51 +121,15 @@ def radio_bookmarks(host):
     dialog.exec()
 
 
-def discover_radio(host):
-    from .lookup import choose, fetch
-    from .online import OnlineClient
-
-    dialog = QDialog(host)
-    dialog.setWindowTitle(host.text("Find Internet radio"))
-    layout = stack(dialog, margins=15, spacing=8)
-    form = QFormLayout()
-    layout.addLayout(form)
-    inputs = {}
-    for key, caption in (("name", "Station name"), ("country", "Country"), ("language", "Language"), ("tag", "Genre")):
-        entry = QLineEdit()
-        entry.setMaxLength(100)
-        form.addRow(host.text(caption), entry)
-        inputs[key] = entry
-    options = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
-    options.addButton(host.text("Search Radio Browser"), QDialogButtonBox.ButtonRole.AcceptRole)
-    options.accepted.connect(dialog.accept)
-    options.rejected.connect(dialog.reject)
-    layout.addWidget(options)
-    if dialog.exec() != QDialog.DialogCode.Accepted:
-        return
-    if not hasattr(host, "online_client"):
-        host.online_client = OnlineClient()
-    criteria = {key: option.text() for key, option in inputs.items()}
-    results = fetch(host, "Radio Browser", lambda stop: host.online_client.stations(criteria, stop))
-    if results is None:
-        return
-    selected = choose(host, "Choose a station to play", [row[2] for row in results])
-    if selected is None:
-        return
-    key, name, _, links = results[selected]
-    valid = []
+def catalog_station(catalog, result):
+    key, name, _, links = result
+    addresses = []
     for link in links:
         try:
-            valid.append(station_url(link))
+            addresses.append(station_url(link))
         except ValueError:
             continue
-    if not valid:
-        value = fetch(host, "Radio Browser", lambda stop: host.online_client.station_stream(key, stop))
-        if not value:
-            return
-        try:
-            valid = [station_url(value)]
-        except ValueError as exc:
-            host.notify(str(exc))
-            return
-    host.play_track(host.db.station(valid[0], name, directory_id=key, alternate=valid[1] if len(valid) > 1 else ""))
+    if addresses:
+        return catalog.station(addresses[0], name, directory_id=key,
+                               alternate=addresses[1] if len(addresses) > 1 else "")
+    return None

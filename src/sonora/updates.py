@@ -261,6 +261,9 @@ def install_on_exit(root, directory, data_directory):
 
 
 OFFLINE_NOTES = (
+    Release("0.6.0", "Explore brings Audius, radio, and Navidrome into the player. Lyrics wrap and fade "
+                    "in both views. Both spectrum displays share a level scale. Radio stations can join "
+                    "local tracks in playlists. The Windows portable player includes verified updates."),
     Release("0.5.0", "Redesigned transport, Focus mode, equalizer, and desktop settings. Added Windows media "
                     "controls and taskbar buttons, CUE and ReplayGain workflows, and Linux MPRIS."),
     Release("0.4.1", "Integrated Windows window controls and improved full-screen restoration."),
