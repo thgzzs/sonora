@@ -33,7 +33,7 @@ class ExplorePage(QScrollArea):
         tabs = QFrame()
         tabs.setObjectName("tabs")
         tabs.setMaximumWidth(host.ui_size(485))
-        stack(tabs, margins=3).addWidget(ActionGrid(list(self.tabs.values())))
+        stack(tabs, margins=3).addWidget(ActionGrid(list(self.tabs.values()), columns=len(self.tabs)))
         layout.addWidget(tabs)
         self.deck = QStackedWidget()
         self.deck.setObjectName("exploreDeck")
