@@ -101,7 +101,7 @@ def download(url, stopped, limit, *, output=None, open_url=None):
                 else:
                     chunks.extend(block)
     except OSError:
-        raise LookupError("Could not download from Sonora’s GitHub releases.") from None
+        raise LookupError("Could not download from the GitHub releases.") from None
     raise LookupError("Update canceled.")
 
 
@@ -136,7 +136,7 @@ def published_releases(stopped, open_url=None):
         notes = row.get("body") or ""
         releases.append(Release(version_text, notes[:25_000] if isinstance(notes, str) else "", asset_url if digest else "", digest))
     if not releases:
-        raise LookupError("GitHub did not return any stable Sonora releases.")
+        raise LookupError("GitHub did not return any stable releases.")
     return sorted(releases, key=lambda release: version_key(release.version), reverse=True)
 
 
@@ -183,7 +183,7 @@ def extract_update(archive_path, destination, stopped):
                         output.write(data)
     root = destination / "Sonora"
     if not (root / "Sonora.exe").is_file() or not (root / "runtime/bin/pythonw.exe").is_file():
-        raise LookupError("The update archive is missing the Sonora launcher or runtime.")
+        raise LookupError("The update archive is missing the launcher or runtime.")
 
 
 def stage_update(release, root, stopped, open_url=None):
@@ -221,7 +221,7 @@ $replaced = @()
 $moved = @()
 try {
     $launcher = Get-Process -Id ([int]$env:SONORA_LAUNCHER_PID) -ErrorAction SilentlyContinue
-    if ($launcher -and !$launcher.WaitForExit(30000)) { throw 'The existing Sonora process is still open.' }
+    if ($launcher -and !$launcher.WaitForExit(30000)) { throw 'The existing player process is still open.' }
     New-Item -ItemType Directory -Path $backup | Out-Null
     foreach ($name in $files) {
         Move-Item -LiteralPath (Join-Path $root $name) -Destination (Join-Path $backup $name)
@@ -231,7 +231,7 @@ try {
         Move-Item -LiteralPath (Join-Path $source $name) -Destination (Join-Path $root $name)
         $replaced += $name
     }
-    'Sonora update installed.' | Set-Content -LiteralPath $log -Encoding UTF8
+    'Stoctave update installed.' | Set-Content -LiteralPath $log -Encoding UTF8
 } catch {
     $reason = $_.Exception.Message
     try {
@@ -241,9 +241,9 @@ try {
         foreach ($name in $moved) {
             Move-Item -LiteralPath (Join-Path $backup $name) -Destination (Join-Path $root $name)
         }
-        "Sonora update failed. The previous version was kept. $reason" | Set-Content -LiteralPath $log -Encoding UTF8
+        "Stoctave update failed. The previous version was kept. $reason" | Set-Content -LiteralPath $log -Encoding UTF8
     } catch {
-        "Sonora update could not restore its files. They are preserved in $stage. $reason" | Set-Content -LiteralPath $log -Encoding UTF8
+        "Stoctave update could not restore its files. They are preserved in $stage. $reason" | Set-Content -LiteralPath $log -Encoding UTF8
         exit 1
     }
 }
@@ -272,7 +272,7 @@ def install_on_exit(root, directory, data_directory):
 
 
 OFFLINE_NOTES = (
-    Release("0.7.0", "Development preview. Sonora becomes Stoctave. Explore gains source selection, "
+    Release("0.7.0", "Development preview. Explore gains source selection, "
                     "with portable playlists, attached lyrics, and an updated music server connector.", preview=True),
     Release("0.6.1", "Search online from the main search bar. Discover searches Audius and queues tracks "
                     "without starting playback. Radio plays directly and has a connection check. Album views, "
@@ -284,5 +284,5 @@ OFFLINE_NOTES = (
                     "controls and taskbar buttons, CUE and ReplayGain workflows, and Linux MPRIS."),
     Release("0.4.1", "Integrated Windows window controls and improved full-screen restoration."),
     Release("0.4.0", "Added the waveform timeline, persistent playback controls, and a refreshed visual identity."),
-    Release("0.3.0", "Packaged Sonora for Windows and Debian and published the initial desktop player."),
+    Release("0.3.0", "Published the initial Windows and Debian desktop packages."),
 )

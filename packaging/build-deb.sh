@@ -24,6 +24,7 @@ cat > "$stage/usr/bin/sonora" <<'LAUNCHER'
 exec /usr/bin/python3 -m sonora "$@"
 LAUNCHER
 chmod 0755 "$stage/usr/bin/sonora"
+ln -s sonora "$stage/usr/bin/stoctave"
 cat > "$stage/DEBIAN/control" <<CONTROL
 Package: sonora
 Version: $version

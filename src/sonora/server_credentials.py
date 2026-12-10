@@ -25,7 +25,7 @@ def linux_password(target, password):
     tool = shutil.which("secret-tool")
     if tool is None:
         return None
-    arguments = ["lookup"] if password is None else ["store", "--label=Sonora music server"]
+    arguments = ["lookup"] if password is None else ["store", "--label=Stoctave music server"]
     result = subprocess.run([tool, *arguments, "application", "Sonora", "account", target],
                             input="" if password is None else password, encoding="utf-8",
                             capture_output=True, timeout=4, check=False)

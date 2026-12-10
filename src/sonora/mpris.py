@@ -111,7 +111,7 @@ class Mpris(QObject):
     def handle_method(self, connection, sender, path, interface, method, arguments, invocation):
         del connection, sender, path, interface
         if self.closing.is_set():
-            invocation.return_dbus_error(f"{ROOT}.Unavailable", "Sonora is closing")
+            invocation.return_dbus_error(f"{ROOT}.Unavailable", "Stoctave is closing")
             return
         args = arguments.unpack()
         if method == "OpenUri":

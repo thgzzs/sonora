@@ -2,8 +2,8 @@
 from pathlib import Path
 from struct import pack
 
-from PySide6.QtCore import QBuffer, QIODevice, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QImage, QPainter
+from PySide6.QtCore import QBuffer, QIODevice, QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QImage, QPainter, QPen, QRadialGradient
 
 from sonora.brand import paint_app_icon, paint_mark
 
@@ -56,6 +56,27 @@ def lockup(variant, color):
     (ROOT / "docs/brand" / f"stoctave-{variant}.png").write_bytes(png(canvas))
 
 
+def cover():
+    canvas = image(1200, 800)
+    painter = QPainter(canvas)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    halo = QRadialGradient(QPointF(600, 400), 650)
+    halo.setColorAt(0, QColor("#382a59"))
+    halo.setColorAt(.58, QColor("#1a192d"))
+    halo.setColorAt(1, QColor("#0d0e16"))
+    painter.fillRect(canvas.rect(), halo)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    for radius in range(230, 700, 60):
+        color = QColor("#bba5ff")
+        color.setAlpha(max(8, 38 - (radius - 230) // 16))
+        painter.setPen(QPen(color, 1))
+        painter.drawEllipse(QPointF(600, 400), radius, radius)
+    paint_mark(painter, QRectF(410, 210, 380, 380), QColor("#d7c7ff"))
+    painter.end()
+    if not canvas.save(str(ROOT / "docs/brand/stoctave-cover.webp"), "WEBP", 90):
+        raise OSError("Could not encode the Stoctave cover.")
+
+
 if __name__ == "__main__":
     app = QGuiApplication([])
     QFontDatabase.addApplicationFont(str(ROOT / "src/sonora/fonts/Geist.ttf"))
@@ -63,3 +84,4 @@ if __name__ == "__main__":
     app_icons()
     lockup("light", "#dacaff")
     lockup("dark", "#302051")
+    cover()

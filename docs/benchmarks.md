@@ -8,9 +8,9 @@ Measurements were taken on Debian 13 x86-64 with an AMD EPYC 9V74 host, Python 3
 | Empty-library desktop resident memory after initial draw, median of 7 launches | 82.7 MiB |
 | Indexed exact substring search of 100,000 synthetic rows, median of 31 queries | 0.49 ms |
 | Indexed search at the 95th percentile | 0.86 ms |
-| Headless Sonora engine, 13-second 96 kHz, 24-bit, stereo FLAC, clocked GStreamer null sink | 32.1 MiB peak and median of the second half, 13.18 seconds observed |
+| Headless Stoctave engine, 13-second 96 kHz, 24-bit, stereo FLAC, clocked GStreamer null sink | 32.1 MiB peak and median of the second half, 13.18 seconds observed |
 
-Reproduce with `tools/fixtures.py` and `tools/benchmark.py` from a working Sonora environment:
+Reproduce with `tools/fixtures.py` and `tools/benchmark.py` from a working Stoctave environment:
 
 ```sh
 .venv/bin/pip install Pillow
@@ -25,11 +25,11 @@ The test suite compared decoded PCM with the known reference bytes at a GStreame
 
 On the same Linux development session, 16 alternating first-paint runs per revision measured 201.3 ms median on main (`2bb0b08`) and 200.4 ms on the Explore candidate. Median initial RSS was 87.8 and 88.0 MiB respectively. The app opened its empty local library with Qt offscreen in fresh processes and warm OS file caches.
 
-For spectrum redraws, play the same long FLAC through a clocked software sink with Sonora's Playing inspector visible, both spectrum displays enabled, and waveform analysis disabled. Across two 14-second samples each, process CPU time was 314–331 ms on main, 460–500 ms with interpolated spectra at Qt's full animation cadence, and 371–381 ms with the shipped redraw limit. Playback advanced about 14 seconds in all six runs. These samples measure the software renderer and do not establish Windows GPU or battery behavior.
+For spectrum redraws, play the same long FLAC through a clocked software sink with Stoctave's Playing inspector visible, both spectrum displays enabled, and waveform analysis disabled. Across two 14-second samples each, process CPU time was 314–331 ms on main, 460–500 ms with interpolated spectra at Qt's full animation cadence, and 371–381 ms with the shipped redraw limit. Playback advanced about 14 seconds in all six runs. These samples measure the software renderer and do not establish Windows GPU or battery behavior.
 
 ## Audacious comparison
 
-With both players set to an ALSA null PCM and reading the same FLAC, the median of three headless runs was 0.19 s wall time, 201 ms combined process CPU time, and 31.7 MiB peak RSS for the Sonora/GStreamer harness. Audacious 4.4.2 was 0.03 s wall time, 29.3 ms CPU time, and 16.8 MiB peak RSS. The null PCM consumes data without a physical audio clock. This measurement is useful for the cost of process startup and uncapped decoding and does not measure normal playback efficiency or an equivalent desktop experience.
+With both players set to an ALSA null PCM and reading the same FLAC, the median of three headless runs was 0.19 s wall time, 201 ms combined process CPU time, and 31.7 MiB peak RSS for the Stoctave/GStreamer harness. Audacious 4.4.2 was 0.03 s wall time, 29.3 ms CPU time, and 16.8 MiB peak RSS. The null PCM consumes data without a physical audio clock. This measurement is useful for the cost of process startup and uncapped decoding and does not measure normal playback efficiency or an equivalent desktop experience.
 
 To reproduce, configure Audacious to use ALSA output, point `ALSA_CONFIG_PATH` to a temporary ALSA config with `pcm.!default { type null }`, install the GStreamer ALSA plug-in, and add `--audio-only --alsa --audacious /usr/bin/audacious` to the benchmark command.
 
@@ -127,7 +127,7 @@ The paired audit used the same Debian development host, Qt offscreen and GStream
 
 The candidate started more slowly in both sampled pairs, while steady redraw timing and memory stayed close. The single playback sample does not establish a general CPU improvement. Reproduce with the same `tools/benchmark.py` and `tools/library_benchmark.py` commands above, six fixtures, and `--play-seconds 45`.
 
-For Windows package comparisons, the previous portable payload was 293.5 MiB extracted, 116.4 MiB ZIP, and 73.0 MiB solid 7z. The Windows job records the same numbers for the audio-only build and compares the available FFmpeg audio decoder factories to the full MSYS2 reference. File fixtures also test playback through the staged `Sonora.exe`, including audio from a video-containing MP4. The resulting codec and archive measurements are available in the [Windows workflow](https://github.com/thgzzs/sonora/actions/workflows/windows.yml) logs and size report.
+For Windows package comparisons, the previous portable payload was 293.5 MiB extracted, 116.4 MiB ZIP, and 73.0 MiB solid 7z. The Windows job records the same numbers for the audio-only build and compares the available FFmpeg audio decoder factories to the full MSYS2 reference. File fixtures also test playback through the staged `Stoctave.exe`, including audio from a video-containing MP4. The resulting codec and archive measurements are available in the [Windows workflow](https://github.com/thgzzs/sonora/actions/workflows/windows.yml) logs and size report.
 
 ## Seek line, queue and folder preview
 
@@ -196,7 +196,7 @@ On the same offscreen Debian host, compare 0.5.0 with the library update using 1
 | Playback process CPU | 618 ms | 687 ms |
 | Longest sampled gap in playback progress | 55 ms | 55 ms |
 
-The scroll benchmark moves the scrollbar directly and measures redraw cost. The wheel test separately verifies eased mouse-wheel steps and native trackpad handling. In two eight-second hidden-window runs per revision, Sonora stopped posting spectrum messages and continued advancing. CPU samples overlapped at 102–106 ms before and 97–129 ms after. They do not establish a CPU saving.
+The scroll benchmark moves the scrollbar directly and measures redraw cost. The wheel test separately verifies eased mouse-wheel steps and native trackpad handling. In two eight-second hidden-window runs per revision, Stoctave stopped posting spectrum messages and continued advancing. CPU samples overlapped at 102–106 ms before and 97–129 ms after. They do not establish a CPU saving.
 
 A five-minute, 96 kHz FLAC took 309–324 ms to decode and store as a peak envelope. Reading the same 320 peaks from the disk cache took 0.15–0.18 ms across three trials. These results cover warm-cache software runs. Native cold startup, large real collections, and external Windows drives and audio devices still need measurement.
 

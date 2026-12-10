@@ -1,6 +1,6 @@
 # Stoctave brand assets
 
-The original S-shaped ribbon surrounds a pulse. The desktop renders the mark with the current theme accent, and the exported lockups pair it with the Stoctave name in Geist.
+The S-shaped ribbon and its central pulse sit inside a slim octagonal frame. The desktop renders the mark with the current theme accent, and the exported lockups pair it with the Stoctave name in Geist.
 
 | Asset | Use |
 | --- | --- |
@@ -8,6 +8,6 @@ The original S-shaped ribbon surrounds a pulse. The desktop renders the mark wit
 | [Indigo lockup](stoctave-dark.png) | Transparent version for light backgrounds |
 | [App icon](../../src/sonora/sonora.png) | 256 px PNG used by the desktop launcher |
 | [Windows icon](../../packaging/sonora.ico) | Seven rendered sizes from 16 to 256 px |
-| [Brand cover](stoctave-cover.webp) | Original frosted-glass S ribbon illustration |
+| [Brand cover](stoctave-cover.webp) | Octagonal ribbon with a soft halo and concentric rings |
 
-Regenerate the lockups and icons with `PYTHONPATH=src python tools/draw_icon.py` from the project root. The mark is defined in [brand.py](../../src/sonora/brand.py).
+Regenerate the lockups, icons, and cover with `PYTHONPATH=src python tools/draw_icon.py` from the project root. The mark is defined in [brand.py](../../src/sonora/brand.py).

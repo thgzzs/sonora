@@ -2,23 +2,25 @@
 
 Your music. Pure and simple.
 
-Stoctave, formerly Sonora, is a desktop music player for local files, radio, and music servers. It uses Qt 6 for the interface, SQLite for its catalog, and GStreamer for audio. It runs on Linux and Windows x64. Local playback requires no account or network connection. Geist and Geist Mono ship with the app.
+Stoctave is a desktop music player for local files, radio, and music servers. It uses Qt 6 for the interface, SQLite for its catalog, and GStreamer for audio. It runs on Linux and Windows x64. Local playback requires no account or network connection. Geist and Geist Mono ship with the app.
 
-![Stoctave library with the playback inspector](docs/sonora-library.webp)
+![Stoctave library with the playback inspector](docs/stoctave-library.webp)
 
-[Sonora 0.6.1 release notes](docs/release-0.6.1.md) · [Development notes](docs/unreleased.md) · [Explore](docs/sonora-explore.webp) · [Radio](docs/stoctave-radio.webp) · [Lyrics](docs/sonora-lyrics.webp) · [Light theme](docs/sonora-light.webp) · [Focus mode](docs/sonora-focus.webp) · [Equalizer](docs/sonora-equalizer.webp) · [About](docs/stoctave-about.webp) · [Brand assets](docs/brand/README.md)
+[0.6.1 release notes](docs/release-0.6.1.md) · [Development notes](docs/unreleased.md) · [Explore](docs/stoctave-explore.webp) · [Radio](docs/stoctave-radio.webp) · [Lyrics](docs/stoctave-lyrics.webp) · [Light theme](docs/stoctave-light.webp) · [Focus mode](docs/stoctave-focus.webp) · [Equalizer](docs/stoctave-equalizer.webp) · [About](docs/stoctave-about.webp) · [Brand assets](docs/brand/README.md)
 
 ## Run on Windows x64
 
-Download the Windows x64 ZIP or the smaller 7z archive from the [latest release](https://github.com/thgzzs/stoctave-player/releases/latest). Extract it and open `Sonora/Sonora.exe`. Leave the `runtime` folder next to it. Both downloads contain the same bundled Python, Qt, and GStreamer runtime. If you’re upgrading from Sonora 0.6.1, see the [one-time manual upgrade](docs/windows.md#upgrade-from-sonora-061).
+Download the Windows x64 ZIP or the smaller 7z archive from the [latest release](https://github.com/thgzzs/stoctave-player/releases/latest). Extract the archive and open the bundled executable with its `runtime` folder alongside it. See [Windows packaging](docs/windows.md) for installation details and the [one-time manual upgrade from 0.6.1](docs/windows.md#upgrade-from-061).
 
 ## Install on Debian 13
 
-Build the Debian package from a checkout with `./packaging/build-deb.sh`, then install it with:
+Build and install the Debian package from a checkout.
 
 ```sh
-sudo apt install ./dist/sonora_0.7.0_all.deb
-sonora
+output=$(mktemp -d)
+./packaging/build-deb.sh "$output"
+sudo apt install "$output"/*_all.deb
+stoctave
 ```
 
 The package declares desktop and GStreamer dependencies. Install the appropriate GStreamer output plug-in for your system. The optional `gstreamer1.0-libav` package enables additional decoders, such as the FFmpeg APE and WMA decoders. Decoder availability depends on your distribution.
@@ -33,7 +35,7 @@ sudo apt install python3-venv python3-gi gir1.2-gstreamer-1.0 gir1.2-gst-plugins
   gstreamer1.0-libav gstreamer1.0-pulseaudio ffmpeg
 /usr/bin/python3 -m venv --system-site-packages .venv
 .venv/bin/pip install -e .
-.venv/bin/python -m sonora
+.venv/bin/stoctave
 ```
 
 Use the system Python when creating the environment so it can see the distribution’s PyGObject bindings. Use `--data-dir /path/to/data` to run with an isolated library. Audio files and music folders passed on the command line are indexed locally. Files passed directly also start playback.
@@ -64,6 +66,6 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -v
 ./packaging/build-deb.sh
 ```
 
-FFmpeg generates the integration test music and is optional at runtime. The screenshots were captured from the Qt application with generated recordings and artwork. Those recordings are absent from shipping builds. [First launch](docs/sonora-first-launch.webp) · [Song and lyrics](docs/sonora-track.webp) · [Playlist](docs/sonora-playlist.webp) · [Album and queue](docs/sonora-album-queue.webp) · [Compact view](docs/sonora-compact.webp) · [Portrait layout](docs/sonora-portrait.webp)
+FFmpeg generates the integration test music and is optional at runtime. The screenshots were captured from the Qt application with generated recordings and artwork. Those recordings are absent from shipping builds. [First launch](docs/stoctave-first-launch.webp) · [Song and lyrics](docs/stoctave-track.webp) · [Playlist](docs/stoctave-playlist.webp) · [Album and queue](docs/stoctave-album-queue.webp) · [Compact view](docs/stoctave-compact.webp) · [Portrait layout](docs/stoctave-portrait.webp)
 
 See [architecture](docs/architecture.md), [benchmarks](docs/benchmarks.md), [remaining work](docs/limitations.md), and [contributing](CONTRIBUTING.md). Stoctave is licensed under [GPL-3.0-or-later](LICENSE).
