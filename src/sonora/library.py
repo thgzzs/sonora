@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterable
 from contextlib import closing
 from dataclasses import dataclass, fields
 from difflib import SequenceMatcher, get_close_matches
-from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
+from pathlib import Path, PureWindowsPath
 from urllib.parse import quote
 
 import mutagen
@@ -113,8 +113,9 @@ class FolderRelinkMatch:
 
 @dataclass(frozen=True, slots=True)
 class FolderRelinkPreview:
-    original: PurePath
+    original: str
     replacement: Path
+    original_range: tuple[str, str]
     matches: tuple[FolderRelinkMatch, ...]
     checks: tuple[tuple[Path, tuple[int, ...]], ...]
     missing: int
@@ -158,8 +159,7 @@ def file_digest(path, info, stopped):
     return None
 
 
-def path_range(path):
-    separator = "\\" if isinstance(path, PureWindowsPath) else "/" if isinstance(path, PurePosixPath) else os.sep
+def path_range(path, separator=os.sep):
     prefix = str(path).rstrip(separator) + separator
     return prefix, prefix[:-1] + chr(ord(separator) + 1)
 
@@ -1035,14 +1035,23 @@ class Catalog:
                 FROM tracks WHERE server_id='' ORDER BY id""")
             return update_availability(db, rows, status, stopped)
 
-    def prepare_root_relink(self, original, replacement, stopped):
-        original = original if isinstance(original, PurePath) else Path(original)
+    def prepare_root_relink(self, original, replacement, stopped, *, portable=False):
+        original_key = str(original)
+        if portable:
+            from .portable import foreign_path
+
+            original = foreign_path(original_key, allow_root=True)
+            separator = "\\" if isinstance(original, PureWindowsPath) and "\\" in original_key else "/"
+        else:
+            original = Path(original)
+            original_key = str(original)
+            separator = os.sep
         replacement = Path(replacement).resolve(strict=True)
         source_type = type(original)
         if (not replacement.is_dir() or original == replacement or original in replacement.parents
                 or replacement in original.parents):
             raise ValueError("Choose a different folder outside the original location.")
-        low, high = path_range(original)
+        low, high = path_range(original_key, separator)
         missing = review = 0
         matches = []
         checks = {}
@@ -1110,7 +1119,7 @@ class Catalog:
                         if cue_snapshot is not None:
                             checks[cue_target] = cue_snapshot
         return None if stopped() else FolderRelinkPreview(
-            original, replacement, tuple(matches), tuple(checks.items()), missing, review)
+            original_key, replacement, (low, high), tuple(matches), tuple(checks.items()), missing, review)
 
     def apply_root_relink(self, preview, stopped):
         skipped = preview.missing + preview.review
@@ -1138,8 +1147,8 @@ class Catalog:
                 if changed != 1:
                     raise ValueError("The library changed after preview. Review the folder again.")
             db.execute("INSERT OR IGNORE INTO roots(path) VALUES(?)", (str(preview.replacement),))
-            if not db.execute("SELECT 1 FROM tracks WHERE path>? AND path<? LIMIT 1", path_range(preview.original)).fetchone():
-                db.execute("DELETE FROM roots WHERE path=?", (str(preview.original),))
+            if not db.execute("SELECT 1 FROM tracks WHERE path>? AND path<? LIMIT 1", preview.original_range).fetchone():
+                db.execute("DELETE FROM roots WHERE path=?", (preview.original,))
             if stopped():
                 db.rollback()
                 return 0, skipped, True

@@ -8,7 +8,6 @@ from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
 from .library import ART_LIMIT, AVAILABLE, Catalog, path_status
-from .portable import foreign_path
 
 
 class RestoreCanceled(ValueError):
@@ -30,7 +29,7 @@ class StagedBackup:
                 self.catalog.query("SELECT path FROM roots ORDER BY path")]
 
     def map_root(self, original, replacement, stopped):
-        preview = self.catalog.prepare_root_relink(foreign_path(original, allow_root=True), replacement, stopped)
+        preview = self.catalog.prepare_root_relink(original, replacement, stopped, portable=True)
         check_cancel(stopped)
         return self.catalog.apply_root_relink(preview, stopped)
 
