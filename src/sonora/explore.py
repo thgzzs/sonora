@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFormLayout, QFrame, QGridLayout, QLineEdit, QStackedWidget, QWidget
+from PySide6.QtWidgets import QFormLayout, QFrame, QGridLayout, QLineEdit, QScrollArea, QStackedWidget, QWidget
 
 from .audius import Audius, PROFILE
 from .lookup import InlineLookup
@@ -14,14 +14,20 @@ from .ui import ActionGrid, ChoiceBox, TrackModel, WheelScroll, button, chosen, 
 STATION_SAMPLE = "https://somafm.com/groovesalad130.pls"
 
 
-class ExplorePage(QWidget):
+class ExplorePage(QScrollArea):
     def __init__(self, host):
         super().__init__(host)
         self.host = host
         self.pages = {}
         self.tabs = {}
-        layout = stack(self, margins=(14, 15, 14, 6), spacing=14)
-        host.heading(layout, "Explore", subtitle="Discover music, radio stations, and connected libraries.")
+        self.setWidgetResizable(True)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        WheelScroll(self, host.motion_enabled)
+        body = QWidget()
+        body.setObjectName("content")
+        self.setWidget(body)
+        layout = stack(body, margins=(14, 15, 14, 6), spacing=14)
+        host.heading(layout, "Explore", subtitle="")
         for name in ("Audius", "Radio", "Music servers"):
             self.tabs[name] = button(host.text(name), lambda _checked=False, name=name: self.switch(name), style="tab")
         tabs = QFrame()
@@ -112,6 +118,7 @@ class RadioPage(QWidget):
         self.layout.addWidget(self.status)
         results = QWidget()
         self.results = stack(results, spacing=3)
+        results.setMinimumHeight(host.ui_size(116))
         self.layout.addWidget(results, 1)
         self.cancel = button(host.text("Cancel"), self.cancel_search, style="flat")
         self.cancel.hide()

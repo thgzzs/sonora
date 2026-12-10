@@ -6,7 +6,6 @@ LANGUAGES = {"en": "English", "pt-BR": "Português (Brasil)"}
 
 PORTUGUESE = {
     "Explore": "Explorar",
-    "Discover music, radio stations, and connected libraries.": "Descubra músicas, estações de rádio e bibliotecas conectadas.",
     "Radio": "Rádio",
     "Find stations": "Buscar estações",
     "Search station name, e.g. Groove Salad": "Buscar pelo nome da estação, como Groove Salad",

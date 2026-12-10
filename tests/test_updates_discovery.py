@@ -176,6 +176,7 @@ class UpdatesDiscoveryTests(unittest.TestCase):
         Gst.init(None)
         with tempfile.TemporaryDirectory() as directory:
             db = Catalog(directory)
+            db.configure("preferences", {"scale": 155, "reduce_motion": True})
             station = db.station("https://radio.example/live", "My station", saved=True)
             window = Window(db, AudioEngine(Gst.ElementFactory.make("fakesink")))
             try:
@@ -210,6 +211,10 @@ class UpdatesDiscoveryTests(unittest.TestCase):
                 self.assertIs(window.explore_page, explore)
                 self.assertEqual(explore.deck.currentWidget(), radio)
                 self.assertEqual(radio.tracks[0].rating, 4)
+                window.resize(455, 380)
+                app.processEvents()
+                self.assertGreater(explore.verticalScrollBar().maximum(), 0)
+                self.assertGreater(radio.listing.height(), radio.listing.horizontalHeader().height())
             finally:
                 window.quit_player()
                 app.processEvents()

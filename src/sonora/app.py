@@ -1246,6 +1246,11 @@ class Window(QMainWindow):
         row.setSpacing(6)
         self.transport_grid = row
         self.transport_mode = None
+        self.transport_top = QWidget(frame)
+        self.transport_bottom = QWidget(frame)
+        for band in (self.transport_top, self.transport_bottom):
+            stack(band, horizontal=True, spacing=6)
+            band.hide()
 
         playback_row = QWidget()
         playback_buttons = stack(playback_row, horizontal=True, spacing=2)
@@ -1289,7 +1294,7 @@ class Window(QMainWindow):
         flow = stack(titles, margins=(3, 0, 3, 0), spacing=1)
         flow.addStretch()
         self.song_title = button("", self.open_current_details, style="trackLink")
-        self.song_credit = label("", "muted")
+        self.song_credit = ElidedLabel("", "muted")
         for title in (self.song_title, self.song_credit):
             title.setMinimumWidth(0)
             title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -1343,23 +1348,40 @@ class Window(QMainWindow):
     def update_transport_layout(self):
         compact = self.width() < max(940, self.ui_size(1000))
         narrow = self.width() < max(590, self.ui_size(675))
-        if (compact, narrow) != self.transport_mode:
-            self.transport_mode = (compact, narrow)
+        tight = self.width() < max(510, self.ui_size(340))
+        if (compact, narrow, tight) != self.transport_mode:
+            self.transport_mode = (compact, narrow, tight)
             row = self.transport_grid
-            for group in (self.player_controls, self.player_timeline, self.player_identity, self.player_tools):
+            groups = (self.player_controls, self.player_timeline, self.player_identity, self.player_tools)
+            bands = (self.transport_top, self.transport_bottom)
+            for group in (*groups, *bands):
                 row.removeWidget(group)
-            row.addWidget(self.player_controls, 0, 0, Qt.AlignmentFlag.AlignVCenter)
-            row.addWidget(self.player_timeline, 0, 1, 1, 3 if compact else 1)
-            row.addWidget(self.player_identity, int(compact), 0 if compact else 2, 1, 2 if compact else 1)
-            row.addWidget(self.player_tools, int(compact), 2 if compact else 3, 1, 2 if compact else 1)
-            for column, weight in enumerate((0, 3 if compact else 4, 0 if compact else 2, 0)):
+                for band in bands:
+                    band.layout().removeWidget(group)
+            if compact:
+                for pos, band in enumerate(bands):
+                    row.addWidget(band, pos, 0, 1, 4)
+                    band.layout().addWidget(groups[2 * pos], int(pos == 1))
+                    band.layout().addWidget(groups[2 * pos + 1], int(pos == 0))
+            else:
+                for column, group in enumerate(groups):
+                    row.addWidget(group, 0, column, Qt.AlignmentFlag.AlignVCenter)
+            for band in bands:
+                band.setVisible(compact)
+            for column, weight in enumerate((0, 4, 2, 0)):
                 row.setColumnStretch(column, weight)
             for entry in self.player_extras:
                 if entry not in (self.format_button, self.equalizer_button, self.output_button, self.volume_controls):
                     entry.setVisible(not narrow)
             self.format_button.setVisible(bool(self.current) and not narrow)
             self.player_more.setVisible(narrow)
-            self.volume_bar.setFixedWidth(min(108, self.ui_size(58 if narrow else 82)))
+            self.volume_bar.setFixedWidth(min(44, self.ui_size(50)) if tight else min(108, self.ui_size(58 if narrow else 82)))
+            self.player_identity.setMinimumWidth(min(115 if tight else 135, self.ui_size(112)))
+            self.track_icon.set_square(min(34, self.ui_size(38)) if tight else min(55, self.ui_size(46)))
+            for control, edge in ((self.favorite, 32), (self.equalizer_button, 29), (self.output_button, 29),
+                                  (self.volume_button, 29), (self.player_more, 32), (self.fullscreen_button, 29)):
+                size = min(self.ui_size(edge), 29 if tight else round(edge * 1.20))
+                control.setFixedSize(size, size)
 
     def player_menu(self):
         menu = PlayerMenu(self)
@@ -1394,7 +1416,7 @@ class Window(QMainWindow):
             artist = " · ".join(filter(None, (self.text("Live"), *self.radio_now)))
         if track and track.server_name:
             artist = f"{artist} · {track.server_name}"
-        self.song_credit.setText(artist)
+        self.song_credit.set_full_text(artist)
         self.song_credit.setToolTip(artist if track else "")
         self.track_icon.set_cover(track.artwork if track else "", (track.album or track.title) if track else "")
         self.transport_panel.set_tint(colors["tint"])
@@ -1427,9 +1449,9 @@ class Window(QMainWindow):
             self.seekbar.setRange(0, min(track.duration, 2_147_483_647) if track else 0)
             self.seekbar.setEnabled(self.can_seek())
         maximum = self.text("Live") if track and track.live else clock(track.duration if track else 0)
-        time_width = self.elapsed.fontMetrics().horizontalAdvance("−" + maximum)
-        self.elapsed.setFixedWidth(time_width)
-        self.remaining.setFixedWidth(time_width)
+        for readout in (self.elapsed, self.remaining):
+            readout.ensurePolished()
+            readout.setFixedWidth(readout.fontMetrics().horizontalAdvance("−" + maximum) + 2)
         self.waveforms.select(track if track and not track.streamed and self.settings.get("waveform", True) else None)
         self.refresh_clock()
         self.sync_windows_media(force=True)

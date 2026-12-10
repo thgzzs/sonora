@@ -528,6 +528,11 @@ class ElidedLabel(QLabel):
         self.setToolTip(value)
         self.setAccessibleName(value)
 
+    def set_full_text(self, text):
+        self.full_text = text
+        self.setAccessibleName(text)
+        self.setText(self.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, self.width()))
+
     def resizeEvent(self, event):
         self.setText(self.fontMetrics().elidedText(self.full_text, Qt.TextElideMode.ElideRight, self.width()))
         super().resizeEvent(event)
@@ -539,8 +544,9 @@ class NavButton(QPushButton):
         options = QStyleOptionButton()
         self.initStyleOption(options)
         allowance = self.iconSize().width() + 6 if not self.icon().isNull() else 0
+        padding = 2 if self.objectName() == "trackLink" else 20
         options.text = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight,
-                                                    max(0, self.width() - allowance - 20))
+                                                    max(0, self.width() - allowance - padding))
         painter.drawControl(QStyle.ControlElement.CE_PushButton, options)
 
 

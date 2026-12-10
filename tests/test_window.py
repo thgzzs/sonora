@@ -123,11 +123,16 @@ class WindowTests(unittest.TestCase):
                     self.assertLessEqual(max(point.y() for point in centers) - min(point.y() for point in centers), 1)
                     for width in (455, 520, 760, 1024, 1400):
                         window.resize(width, 520)
-                        self.qt.processEvents()
+                        QTest.qWait(35)
                         player = window.player_view
                         for widget in (*ordered, window.volume_bar, window.volume_readout):
                             box = QRect(widget.mapTo(player, QPoint()), widget.size())
                             self.assertTrue(player.rect().contains(box), (width, widget.accessibleName(), box))
+                        for group in (ordered[:8], (*ordered[8:-1], window.volume_bar,
+                                                     window.volume_readout, ordered[-1])):
+                            bounds = [QRect(widget.mapTo(player, QPoint()), widget.size()) for widget in group]
+                            for left, right in zip(bounds, bounds[1:]):
+                                self.assertLess(left.right(), right.left(), (scale, width, left, right))
                         eq, output = window.equalizer_button, window.output_button
                         self.assertTrue(eq.isVisible() and output.isVisible())
                         self.assertEqual(eq.geometry().right() + 1 + eq.parentWidget().layout().spacing(),
