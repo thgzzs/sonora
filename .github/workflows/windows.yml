@@ -250,6 +250,33 @@ jobs:
           } finally {
             if (!$launcher.HasExited) { Stop-Process -Id $launcher.Id }
           }
+      - name: Verify the published 0.6.1 profile upgrade
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'legacy-0.6.1.zip'
+          curl.exe --fail --location --retry 2 --max-time 75 --output $archive 'https://github.com/thgzzs/stoctave-player/releases/download/v0.6.1/Sonora-0.6.1-Windows-x64.zip'
+          if ($LASTEXITCODE -ne 0) { throw "Could not download the reference release" }
+          $digest = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($digest -ne '1e06bfe5e3ad99fedf542e97ab5fcb78e75b8b4d6e702cd0adfa7b0d638a564e') { throw "Reference release digest mismatch" }
+          Expand-Archive -Path $archive -DestinationPath dist/legacy-0.6.1
+          $profile = Join-Path $env:RUNNER_TEMP 'stoctave-legacy-profile'
+          function Invoke-ProfileCheck($Location, $Action) {
+            $base = (Resolve-Path $Location).Path
+            $env:PATH = "$base\runtime\bin;$env:SystemRoot\System32;$env:SystemRoot"
+            $env:PYTHONHOME = "$base\runtime"
+            $env:QT_PLUGIN_PATH = "$base\runtime\share\qt6\plugins"
+            $env:GI_TYPELIB_PATH = "$base\runtime\lib\girepository-1.0"
+            $env:GIO_EXTRA_MODULES = "$base\runtime\lib\gio\modules"
+            $env:GST_PLUGIN_SYSTEM_PATH_1_0 = "$base\runtime\lib\gstreamer-1.0"
+            $env:GST_PLUGIN_SCANNER_1_0 = "$base\runtime\libexec\gstreamer-1.0\gst-plugin-scanner.exe"
+            $env:GST_REGISTRY_1_0 = Join-Path $env:RUNNER_TEMP "stoctave-upgrade-$Action.bin"
+            Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
+            & "$base\runtime\bin\python.exe" packaging/verify_profile_upgrade.py $Action $profile dist/audio-tests/fixture.wav
+            if ($LASTEXITCODE -ne 0) { throw "Profile upgrade check failed during $Action" }
+          }
+          Invoke-ProfileCheck 'dist/legacy-0.6.1/Sonora' 'seed'
+          Invoke-ProfileCheck 'dist/verify-package/Sonora' 'verify'
       - name: Compare Windows offline and audio performance
         timeout-minutes: 4
         continue-on-error: true

@@ -131,6 +131,7 @@ class Window(QMainWindow):
         self.radio_tried = set()
         self.radio_retry_at = self.radio_start_by = None
         self.counted = False
+        self.restoring_backup = False
         self.listenbrainz = None
         self.position = self.saved_position
         self.volume = min(100, max(0, self.settings.get("volume", 74)))
@@ -3294,53 +3295,100 @@ class Window(QMainWindow):
                 QMessageBox.warning(self, self.text("Backup failed"), str(error))
 
     def restore_backup(self, parent):
-        import shutil
-        import sqlite3
-        import tempfile
-        from contextlib import closing
-        from zipfile import BadZipFile, ZipFile
+        from sqlite3 import DatabaseError
+
+        from .backup import stage_archive
+        from .lookup import fetch
+
         if self.scan_thread is not None or self.maintenance is not None:
             QMessageBox.information(parent, self.text("Music scan running"), self.text("Wait for the music scan to finish before restoring a backup."))
             return
         path, _ = QFileDialog.getOpenFileName(parent, self.text("Restore library backup"), "", self.text("Stoctave backup (*.zip)"))
         if not path:
             return
-        try:
-            with tempfile.TemporaryDirectory() as directory, ZipFile(path) as archive:
-                database = Path(directory) / "library.sqlite3"
-                with archive.open("library.sqlite3") as source, database.open("wb") as destination:
-                    shutil.copyfileobj(source, destination)
-                with closing(sqlite3.connect(database)) as source:
-                    if source.execute("PRAGMA integrity_check").fetchone() != ("ok",):
-                        raise ValueError("The backup database is damaged.")
-                    names = {name for (name,) in source.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-                    if not {"tracks", "playlists", "playlist_tracks", "roots", "settings"} <= names:
-                        raise ValueError("This file does not contain a Stoctave library.")
-                    tracks = source.execute("SELECT count(*) FROM tracks").fetchone()[0]
-                    playlists = source.execute("SELECT count(*) FROM playlists").fetchone()[0]
-                    folders = [name for name, in source.execute("SELECT path FROM roots ORDER BY path LIMIT 100")]
-                    review = QMessageBox(parent)
-                    review.setWindowTitle(self.text("Restore library backup"))
-                    review.setTextFormat(Qt.TextFormat.PlainText)
-                    review.setText(self.text("This backup contains {tracks:,} tracks and {playlists:,} playlists.")
-                                   .format(tracks=tracks, playlists=playlists))
-                    review.setInformativeText(self.text("Replace the current library index, playlists and settings with this backup?"))
-                    if folders:
-                        review.setDetailedText("\n".join(folders))
-                    review.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
-                    review.setDefaultButton(QMessageBox.StandardButton.Cancel)
-                    if review.exec() != QMessageBox.StandardButton.Yes:
-                        return
-                    for item in archive.infolist():
-                        if re.fullmatch(r"artwork/[a-f0-9]{64}", item.filename) and item.file_size <= 8_388_608:
-                            with archive.open(item) as artwork, (self.db.directory / item.filename).open("wb") as destination:
-                                shutil.copyfileobj(artwork, destination)
-                    with closing(self.db.connect()) as current:
-                        source.backup(current)
-                self.db.initialize()
-        except (OSError, ValueError, KeyError, BadZipFile, sqlite3.Error) as error:
-            QMessageBox.warning(parent, self.text("Restore failed"), str(error))
+
+        def inspect(stop):
+            stage = stage_archive(path, self.db.directory, stop.is_set)
+            return stage, stage.roots()
+
+        loaded = fetch(self, "Library backup", inspect, timeout=120, message="Validating backup and staging artwork…")
+        if loaded is None:
             return
+        stage, roots = loaded
+        tracks = stage.catalog.query("SELECT count(*) FROM tracks")[0][0]
+        playlists = stage.catalog.query("SELECT count(*) FROM playlists")[0][0]
+        servers = stage.catalog.music_servers()
+        remaining = {root: available for root, available in roots}
+        notes = []
+        while True:
+            roots_text = [f"{self.text('Available' if available else 'Unavailable')} · {root}" for root, available in remaining.items()]
+            servers_text = [f"{self.text('Sign in if needed')} · {server.name}" for server in servers]
+            review = QMessageBox(parent)
+            review.setWindowTitle(self.text("Restore library backup"))
+            review.setTextFormat(Qt.TextFormat.PlainText)
+            review.setText(self.text("This backup contains {tracks:,} tracks and {playlists:,} playlists.")
+                           .format(tracks=tracks, playlists=playlists))
+            review.setInformativeText(self.text("Replace the current library index, playlists and settings with this backup?"))
+            if roots_text or servers_text or notes:
+                review.setDetailedText("\n".join(roots_text + servers_text + notes))
+            review.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
+            review.setDefaultButton(QMessageBox.StandardButton.Cancel)
+            map_folder = review.addButton(self.text("Map a folder…"), QMessageBox.ButtonRole.ActionRole)
+            map_folder.setEnabled(bool(remaining))
+            review.exec()
+            if review.clickedButton() == review.button(QMessageBox.StandardButton.Yes):
+                break
+            if review.clickedButton() != map_folder:
+                return
+            choices = sorted(remaining, key=lambda item: (remaining[item], item.casefold()))
+            original, selected = QInputDialog.getItem(parent, self.text("Map a folder"), self.text("Folder from backup"), choices, 0, False)
+            if not selected:
+                continue
+            replacement = QFileDialog.getExistingDirectory(parent, self.text("Choose the folder on this computer"))
+            if not replacement:
+                continue
+
+            def remap(stop):
+                try:
+                    result = stage.map_root(original, replacement, stop.is_set)
+                    return result, stage.roots()
+                except DatabaseError as error:
+                    raise ValueError(str(error)) from None
+
+            if changed := fetch(self, "Library backup", remap, timeout=120, message="Checking replacement files…"):
+                (mapped, skipped, canceled), new_roots = changed
+                if not canceled:
+                    remaining = dict(new_roots)
+                    notes.append(self.text("{mapped} files mapped · {skipped} left at their original locations")
+                                 .format(mapped=mapped, skipped=skipped))
+        if self.scan_thread is not None or self.maintenance is not None:
+            self.notify("Wait for music maintenance to finish before restoring a backup.")
+            return
+        self.restoring_backup = True
+        self.audio_timer.stop()
+        self.rescan_timer.stop()
+        if self.listenbrainz:
+            self.listenbrainz.stop()
+
+        def apply(stopped, _progress):
+            try:
+                return stage.apply(self.db, stopped), ""
+            except (OSError, ValueError, DatabaseError) as error:
+                return False, str(error)
+
+        def finish(result):
+            self.restoring_backup = False
+            self.audio_timer.start()
+            self.rescan_timer.start()
+            restored, error = result
+            if not restored:
+                QMessageBox.warning(parent, self.text("Restore failed"), error)
+                return
+            self.finish_backup_restore(parent)
+
+        self.run_library_job(apply, "Restoring library backup…", finish)
+
+    def finish_backup_restore(self, parent):
         self.server_pending = self.server_connect_by = None
         self.server_passwords.clear()
         self.server_clients.clear()
@@ -3584,6 +3632,8 @@ class Window(QMainWindow):
             menu.addAction(self.text("Reorder or remove tracks…"), lambda: self.edit_order(key, name))
             menu.addAction(self.text("Undo last saved playlist edit"), lambda: self.undo_playlist(key)).setEnabled(
                 self.db.can_undo_playlist(key))
+            menu.addAction(self.text("Redo last saved playlist edit"), lambda: self.undo_playlist(key, redo=True)).setEnabled(
+                self.db.can_undo_playlist(key, redo=True))
         menu.addAction(self.text("Duplicate"), duplicate)
         menu.addAction(self.text("Export…"), lambda: self.export_playlist(key, name))
         menu.addAction(self.text("Export portable playlist"), lambda: export_portable(self, key, name))
@@ -3680,12 +3730,12 @@ class Window(QMainWindow):
             else:
                 self.notify("The playlist changed while it was being edited.")
 
-    def undo_playlist(self, key):
-        if self.db.undo_playlist(key):
+    def undo_playlist(self, key, *, redo=False):
+        if self.db.undo_playlist(key, redo=redo):
             self.render()
-            self.notify("Saved playlist edit undone.")
+            self.notify("Saved playlist edit redone." if redo else "Saved playlist edit undone.")
         else:
-            self.notify("The saved playlist edit could not be undone.")
+            self.notify("The saved playlist edit could not be redone." if redo else "The saved playlist edit could not be undone.")
 
     def edit_tags(self, tracks):
         if any(track.cue_path for track in tracks):
@@ -4061,6 +4111,8 @@ class Window(QMainWindow):
             self.shortcut_keys.append(shortcut)
 
     def save_state(self):
+        if self.restoring_backup:
+            return
         settings = dict(self.settings)
         if not self.mode and self.rail.isVisible() and self.inspector.isVisible():
             settings["panels"] = self.split.sizes()
