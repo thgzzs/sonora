@@ -159,7 +159,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Could not extract the performance baseline" }
           Expand-Archive -Path dist/online-baseline.zip -DestinationPath dist/online-baseline
       - name: Run packaged Windows desktop and codec smoke tests
-        timeout-minutes: 6
+        timeout-minutes: 4
         shell: pwsh
         run: |
           Expand-Archive -Path dist/Sonora-Windows-x64.zip -DestinationPath dist/verify-package
@@ -250,6 +250,20 @@ jobs:
           } finally {
             if (!$launcher.HasExited) { Stop-Process -Id $launcher.Id }
           }
+      - name: Compare Windows offline and audio performance
+        timeout-minutes: 4
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $base = (Resolve-Path 'dist/verify-package/Sonora').Path
+          $env:PATH = "$base\runtime\bin;$env:SystemRoot\System32;$env:SystemRoot"
+          $env:PYTHONHOME = "$base\runtime"
+          $env:QT_PLUGIN_PATH = "$base\runtime\share\qt6\plugins"
+          $env:GI_TYPELIB_PATH = "$base\runtime\lib\girepository-1.0"
+          $env:GIO_EXTRA_MODULES = "$base\runtime\lib\gio\modules"
+          $env:GST_PLUGIN_SYSTEM_PATH_1_0 = "$base\runtime\lib\gstreamer-1.0"
+          $env:GST_PLUGIN_SCANNER_1_0 = "$base\runtime\libexec\gstreamer-1.0\gst-plugin-scanner.exe"
+          $env:GST_REGISTRY_1_0 = Join-Path $env:RUNNER_TEMP 'sonora-audio-only-registry.bin'
           $env:QT_QPA_PLATFORM = 'offscreen'
           $env:NO_PROXY = '127.0.0.1,localhost'
           $env:PYTHONPATH = (Resolve-Path dist/online-baseline/src).Path

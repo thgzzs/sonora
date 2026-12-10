@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import json
 import os
 import statistics
@@ -39,26 +40,20 @@ def resident_mib():
 
 
 def first_audio(engine, sink, load):
-    from threading import Event
-
-    handoff = Event()
-    fired = []
-
-    def receive(*_):
-        if not handoff.is_set():
-            fired.append(perf_counter())
-            handoff.set()
-
-    sink.set_property("signal-handoffs", True)
-    callback = sink.connect("handoff", receive)
+    started = perf_counter()
     try:
-        started = perf_counter()
-        if not load() or not handoff.wait(8):
-            raise RuntimeError("The first audio buffer did not reach the software sink")
-        return round((fired[0] - started) * 1000, 2)
+        if not load():
+            raise RuntimeError("Could not start the benchmark audio source")
+        while perf_counter() - started < 8:
+            for event, value in engine.poll():
+                if event == "error":
+                    raise RuntimeError(value)
+            if sink.get_property("last-sample") is not None:
+                return round((perf_counter() - started) * 1000, 2)
+            sleep(.002)
+        raise RuntimeError("The first audio buffer did not reach the software sink")
     finally:
         engine.stop()
-        sink.disconnect(callback)
 
 
 def main():
@@ -75,6 +70,7 @@ def main():
     cli.add_argument("--package", type=Path)
     cli.add_argument("--output", type=Path)
     args = cli.parse_args()
+    faulthandler.dump_traceback_later(90, exit=True)
     fixture = args.fixture.resolve(strict=True)
 
     class AudioFixture(BaseHTTPRequestHandler):
@@ -110,6 +106,7 @@ def main():
             idle.append(resident_mib())
             sleep(.05)
         result["idle_mib"] = round(statistics.median(idle), 2)
+        print("Measured offline first paint and idle memory.", file=sys.stderr, flush=True)
         data = fixture.read_bytes()
         url_samples = []
         local = []
@@ -123,6 +120,7 @@ def main():
             server.shutdown()
             worker.join()
         result["first_audio_ms"] = {"local": statistics.median(local), "loopback_http": statistics.median(url_samples)}
+        print("Measured local and loopback audio.", file=sys.stderr, flush=True)
         window.quit_player()
         app.processEvents()
         result["search"] = search(root / "large", args.rows)
@@ -136,6 +134,7 @@ def main():
     if args.output:
         args.output.write_text(body + "\n", encoding="utf-8")
     print(body)
+    faulthandler.cancel_dump_traceback_later()
 
 
 if __name__ == "__main__":

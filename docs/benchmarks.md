@@ -209,12 +209,12 @@ Three baseline and three candidate runs were alternated on the same Linux host. 
 
 | Measurement | Baseline `06ea9b0` | Consolidation |
 | --- | ---: | ---: |
-| Debian archive | 289,872 bytes | 298,300 bytes |
-| Offline first paint, median | 185.6 ms | 201.6 ms |
-| Idle memory, median | 91.56 MiB | 91.57 MiB |
-| Local first audio buffer, median | 2.50 ms | 2.57 ms |
-| Loopback HTTP first audio buffer, median | 3.19 ms | 3.33 ms |
-| 100,000-track scroll redraw p95, median across runs | 25.84 ms | 27.59 ms |
-| Indexed search p95, median across runs | 0.73 ms | 0.76 ms |
+| Debian archive | 289,856 bytes | 298,672 bytes |
+| Offline first paint, median | 177.5 ms | 179.6 ms |
+| Idle memory, median | 91.55 MiB | 91.61 MiB |
+| Local first audio buffer, median | 4.61 ms | 2.57 ms |
+| Loopback HTTP first audio buffer, median | 4.80 ms | 4.72 ms |
+| 100,000-track scroll redraw p95, median across runs | 24.70 ms | 25.05 ms |
+| Indexed search p95, median across runs | 0.80 ms | 0.98 ms |
 
-Candidate startup varied from 171 to 534 ms. The new integrations load on demand, and the disabled ListenBrainz path creates no worker or timer. This sample has too much startup variation to establish a regression or improvement. The Windows workflow records the same workload separately, using the packaged runtime for both revisions. Its compact artifact also contains the ZIP size report.
+Candidate startup varied from 178 to 790 ms. The new integrations load on demand, and the disabled ListenBrainz path creates no worker or timer. First audio is sampled at a two-millisecond interval. These samples do not establish a timing improvement or regression. The Windows workflow runs the same workload separately from its package tests, using the packaged runtime for both revisions. Its compact artifact also contains the ZIP size report.
