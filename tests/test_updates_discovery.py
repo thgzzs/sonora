@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from threading import Event
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 from zipfile import ZipFile
 
@@ -168,7 +168,7 @@ class UpdatesDiscoveryTests(unittest.TestCase):
 
     def test_explore_keeps_radio_and_audius_in_the_main_window(self):
         from time import monotonic, sleep
-        from PySide6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication, QPushButton
         from sonora.app import Window
         from sonora.playback import AudioEngine, Gst
 
@@ -185,12 +185,13 @@ class UpdatesDiscoveryTests(unittest.TestCase):
                 window.navigate("Explore")
                 explore = window.explore_page
                 self.assertTrue(explore.isVisible())
-                audio = explore.pages["Audius"]
+                audio = explore.pages["Discover"]
                 audio.client.client.open_url = response(json.dumps({"data": [
                     {"id": "example", "title": "First result", "user": {"name": "Artist"}}
                 ]}).encode())
-                audio.query.setText("first")
-                audio.search_button.click()
+                window.search.setText("first")
+                self.assertTrue(window.online_search.isVisible())
+                window.online_search.click()
                 deadline = monotonic() + 3
                 while audio.loading and monotonic() < deadline:
                     app.processEvents()
@@ -198,9 +199,26 @@ class UpdatesDiscoveryTests(unittest.TestCase):
                 self.assertFalse(audio.loading)
                 self.assertEqual(audio.tracks[0].title, "First result")
                 self.assertIs(audio.window(), window)
+                self.assertFalse(window.online_search.isVisible())
+                song = audio.tracks[0].id
+                window.show_inspector("Queue")
+                with patch.object(window, "start_server_track") as start:
+                    for name in ("Add to queue", "Play next"):
+                        next(control for control in audio.findChildren(QPushButton) if control.text() == name).click()
+                    self.assertEqual(window.queue.upcoming, [song, song])
+                    self.assertEqual(db.setting("session")["upcoming"], [song, song])
+                    self.assertIsNone(window.current)
+                    start.assert_not_called()
+                    window.toggle_play()
+                    start.assert_called_once()
+                    self.assertEqual(window.current.id, song)
                 explore.tabs["Radio"].click()
                 radio = explore.pages["Radio"]
                 self.assertEqual([track.id for track in radio.tracks], [station])
+                self.assertNotIn("Add to queue", [control.text() for control in radio.findChildren(QPushButton)])
+                window.enqueue([station])
+                window.insert_in_queue([station], 0)
+                self.assertEqual(window.queue.upcoming, [song])
                 db.rate(station, 4)
                 playlist = db.write("INSERT INTO playlists(name) VALUES ('Mixed')")
                 db.playlist_add(playlist, [audio.tracks[0].id, station, station])

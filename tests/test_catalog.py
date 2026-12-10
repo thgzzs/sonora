@@ -26,7 +26,7 @@ class CatalogTests(unittest.TestCase):
 
     def test_substring_search_update_and_grouping(self):
         self.assertEqual([t.id for t in self.db.tracks(search="fter Hall")], [self.first])
-        self.assertEqual([t.id for t in self.db.tracks(search="ge")], [self.second])
+        self.assertEqual([t.id for t in self.db.tracks(search="title:ge")], [self.second])
         self.assertEqual(len(self.db.tracks(group=("folder", str(Path(self.tmp.name) / "Music" / "Seasons")))), 2)
         self.db.write("UPDATE tracks SET title='Changed' WHERE id=?", (self.first,))
         self.assertFalse(self.db.tracks(search="Afterhours"))
@@ -46,6 +46,24 @@ class CatalogTests(unittest.TestCase):
         self.db.mark_played(self.first)
         self.db.mark_played(self.second)
         self.assertEqual([track.id for track, _ in self.db.listening_history()], [self.second, self.first, self.second])
+
+    def test_history_removal_preserves_other_plays_and_library_data(self):
+        self.db.mark_played(self.first)
+        self.db.mark_played(self.second)
+        self.db.mark_played(self.first)
+        self.db.rate(self.first, 5)
+        playlist = self.db.write("INSERT INTO playlists(name) VALUES ('Saved')")
+        self.db.playlist_add(playlist, [self.first, self.second])
+        latest, other, earlier = self.db.history_events()
+        self.db.remove_history_events([latest[0], latest[0]])
+        self.assertEqual([event_id for event_id, _, _ in self.db.history_events()], [other[0], earlier[0]])
+        remaining = self.db.track(self.first)
+        self.assertEqual((remaining.plays, remaining.last_played, remaining.rating), (1, earlier[2], 5))
+        self.db.clear_history()
+        self.assertEqual(self.db.history_events(), [])
+        self.assertEqual(self.db.track(self.first).plays, 0)
+        self.assertEqual(self.db.track(self.first).rating, 5)
+        self.assertEqual(self.db.tracks(playlist=playlist, ids=True), [self.first, self.second])
 
     def test_duplicate_scan_and_custom_artwork(self):
         for key in (self.first, self.second):

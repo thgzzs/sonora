@@ -14,7 +14,6 @@ from PySide6.QtWidgets import QApplication
 from sonora.app import Window
 from sonora.library import Catalog
 from sonora.playback import AudioEngine, Gst
-from sonora.explore import STATION_SAMPLE
 
 
 def until(test):
@@ -86,7 +85,7 @@ def main():
         window.show_inspector("Lyrics")
         capture(window, destination / "sonora-lyrics.webp")
         window.toggle_inspector()
-        db.station(STATION_SAMPLE, "SomaFM Groove Salad", saved=True)
+        db.station("https://stream.radioparadise.com/mp3-192", "Radio Paradise", saved=True)
         window.navigate("Explore")
         window.explore_page.switch("Radio")
         capture(window, destination / "sonora-explore.webp")

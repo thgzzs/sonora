@@ -328,6 +328,7 @@ CREATE TABLE IF NOT EXISTS listening_events(
     played_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS listening_recent ON listening_events(played_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS listening_by_track ON listening_events(track, played_at DESC);
 CREATE TABLE IF NOT EXISTS replaygain (
     track INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
     mtime INTEGER NOT NULL, size INTEGER NOT NULL,
@@ -866,10 +867,33 @@ class Catalog:
                 db.execute("INSERT INTO listening_events(track,played_at) VALUES(?,?)", (track_id, now))
 
     def listening_history(self, offset=0, limit=PAGE):
-        rows = self.query(f"""SELECT {TRACK_COLUMNS},e.played_at
+        return [(track, occurred) for _, track, occurred in self.history_events(offset, limit)]
+
+    def history_events(self, offset=0, limit=PAGE):
+        rows = self.query(f"""SELECT e.id,{TRACK_COLUMNS},e.played_at
             FROM listening_events e JOIN tracks t ON t.id=e.track
             ORDER BY e.played_at DESC,e.id DESC LIMIT ? OFFSET ?""", (limit, offset))
-        return [(Track(*row[:-1]), row[-1]) for row in rows]
+        return [(row[0], Track(*row[1:-1]), row[-1]) for row in rows]
+
+    def remove_history_events(self, ids):
+        ids = tuple(set(ids))
+        if not ids:
+            return
+        slots = ",".join("?" for _ in ids)
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            affected = db.execute(f"""SELECT track,count(*),max(played_at) FROM listening_events
+                WHERE id IN ({slots}) GROUP BY track""", ids).fetchall()
+            db.execute(f"DELETE FROM listening_events WHERE id IN ({slots})", ids)
+            db.executemany("""UPDATE tracks SET plays=max(0,plays-?),
+                last_played=CASE WHEN last_played=? THEN coalesce(
+                    (SELECT max(played_at) FROM listening_events WHERE track=tracks.id),0) ELSE last_played END
+                WHERE id=?""", ((count, latest, key) for key, count, latest in affected))
+
+    def clear_history(self):
+        with closing(self.connect()) as db, db:
+            db.execute("DELETE FROM listening_events")
+            db.execute("UPDATE tracks SET plays=0,last_played=0 WHERE plays<>0 OR last_played<>0")
 
     def rate(self, track_id, rating):
         if type(rating) is not int or not 0 <= rating <= 5:

@@ -7,11 +7,9 @@ from PySide6.QtWidgets import QFormLayout, QFrame, QGridLayout, QLineEdit, QScro
 from .audius import Audius, PROFILE
 from .lookup import InlineLookup
 from .online import online_client
-from .radio import ask_station, catalog_station, radio_bookmarks
+from .radio import ask_station, catalog_station, radio_bookmarks, stream_candidates
 from .server_browser import ServerBrowser, server_session, sign_in
-from .ui import ActionGrid, ChoiceBox, TrackModel, WheelScroll, button, chosen, label, stack, table
-
-STATION_SAMPLE = "https://somafm.com/groovesalad130.pls"
+from .ui import CONTENT_MARGINS, ActionGrid, ChoiceBox, TrackModel, WheelScroll, button, chosen, label, stack, table
 
 
 class ExplorePage(QScrollArea):
@@ -26,9 +24,9 @@ class ExplorePage(QScrollArea):
         body = QWidget()
         body.setObjectName("content")
         self.setWidget(body)
-        layout = stack(body, margins=(14, 15, 14, 6), spacing=14)
+        layout = stack(body, margins=CONTENT_MARGINS, spacing=15)
         host.heading(layout, "Explore", subtitle="")
-        for name in ("Audius", "Radio", "Music servers"):
+        for name in ("Discover", "Radio", "Music servers"):
             self.tabs[name] = button(host.text(name), lambda _checked=False, name=name: self.switch(name), style="tab")
         tabs = QFrame()
         tabs.setObjectName("tabs")
@@ -41,11 +39,11 @@ class ExplorePage(QScrollArea):
         panel.setObjectName("glassPanel")
         stack(panel, margins=12).addWidget(self.deck, 1)
         layout.addWidget(panel, 1)
-        self.switch("Audius")
+        self.switch("Discover")
 
     def switch(self, name):
         if name not in self.pages:
-            if name == "Audius":
+            if name == "Discover":
                 self.host.db.save_music_server(PROFILE)
                 page = ServerBrowser(self.host, Audius(online_client(self.host)), "", discovery=True, embedded=True)
             elif name == "Radio":
@@ -63,6 +61,12 @@ class ExplorePage(QScrollArea):
         current = self.deck.currentWidget()
         if current is not None:
             current.refresh_local()
+
+    def search_online(self, query):
+        self.switch("Discover")
+        page = self.pages["Discover"]
+        page.query.setText(query)
+        page.submit_search()
 
     def open_server(self, *, connect=False, server_id="", album_id=""):
         self.switch("Music servers")
@@ -83,7 +87,7 @@ class RadioPage(QWidget):
         self.tracks = []
         self.layout = stack(self, spacing=8)
         self.search = QLineEdit()
-        self.search.setPlaceholderText(host.text("Search station name, e.g. Groove Salad"))
+        self.search.setPlaceholderText(host.text("Search station name"))
         self.search.setAccessibleName(host.text("Station name"))
         self.search.setMaxLength(100)
         self.search.returnPressed.connect(self.search_stations)
@@ -109,7 +113,6 @@ class RadioPage(QWidget):
             ("Station filters", lambda: filters.setVisible(not filters.isVisible())),
             ("Saved stations", self.saved),
             ("Open stream URL…", self.open_stream),
-            ("Play SomaFM Groove Salad", self.play_sample),
             ("Radio bookmarks…", lambda: radio_bookmarks(host)),
         ))
         self.status = label("", "muted")
@@ -125,7 +128,7 @@ class RadioPage(QWidget):
         self.layout.addWidget(self.cancel)
         self.tools((
             ("Play", lambda: self.selected(lambda tracks: host.play_track(tracks[0].id))),
-            ("Add to queue", lambda: self.selected(lambda tracks: host.enqueue([track.id for track in tracks]))),
+            ("Check connection", lambda: self.selected(lambda tracks: self.check_station(tracks[0]))),
             ("Favorite", lambda: self.selected(lambda tracks: host.toggle_favorite(tracks[0].id))),
             ("Rate track", lambda: self.selected(lambda tracks: host.rate_track(tracks[0]))),
             ("More actions", self.more),
@@ -161,6 +164,16 @@ class RadioPage(QWidget):
 
         self.lookup.start(request, finished)
 
+    def check_station(self, track):
+        self.status.setText(self.host.text("Checking the station address…"))
+        self.cancel.show()
+
+        def finished(result, error):
+            self.cancel.hide()
+            self.status.setText(self.host.text(error or "The station responded. Select Play to test its audio."))
+
+        self.lookup.start(lambda _stop: stream_candidates(track.path, probe_only=True), finished)
+
     def cancel_search(self):
         self.lookup.cancel()
         self.cancel.hide()
@@ -176,9 +189,6 @@ class RadioPage(QWidget):
         if key is not None:
             self.host.play_track(key)
             self.saved()
-
-    def play_sample(self):
-        self.host.play_track(self.host.db.station(STATION_SAMPLE, "SomaFM Groove Salad"))
 
     def refresh_local(self):
         if self.keys is None:

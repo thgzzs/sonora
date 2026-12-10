@@ -1,5 +1,7 @@
 """Saved Internet radio stations and song bookmarks."""
 import re
+from socket import gaierror
+from ssl import SSLCertVerificationError
 from urllib.parse import urljoin, urlsplit, urlunsplit
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -33,14 +35,16 @@ class StationRedirect(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, station_url(newurl))
 
 
-def stream_candidates(url, open_url=None, *, inspect=False):
+def stream_candidates(url, open_url=None, *, inspect=False, probe_only=False):
     """Resolve a station playlist, including links without a file extension."""
     is_playlist = urlsplit(url).path.casefold().endswith(PLAYLIST_SUFFIXES)
-    if not is_playlist and not inspect:
+    if not is_playlist and not inspect and not probe_only:
         return [url]
     opener = open_url or build_opener(StationRedirect()).open
+    method = "HEAD" if probe_only else "GET"
+    request = Request(url, headers={"User-Agent": "Sonora music player"}, method=method)
     try:
-        with opener(Request(url, headers={"User-Agent": "Sonora music player"}), timeout=5) as reply:
+        with opener(request, timeout=5) as reply:
             resolved = station_url(reply.geturl())
             content = reply.headers.get_content_type()
             if content == "text/html":
@@ -48,18 +52,30 @@ def stream_candidates(url, open_url=None, *, inspect=False):
             playlist_type = content in ("audio/x-scpls", "audio/x-mpegurl", "audio/mpegurl",
                                         "application/vnd.apple.mpegurl", "application/x-mpegurl",
                                         "application/pls+xml")
-            if not (is_playlist or playlist_type or content == "text/plain"):
+            if probe_only or not (is_playlist or playlist_type or content == "text/plain"):
                 return [resolved]
             data = reply.read(65537)
     except HTTPError as error:
         with error:
+            if probe_only and error.code in (405, 501):
+                return stream_candidates(url, opener, inspect=True)
+            if error.code == 407:
+                raise ValueError("The network proxy requires sign-in for this station.") from None
+            if error.code in (401, 403):
+                raise ValueError(f"The station or network refused access (HTTP {error.code}).") from None
             raise ValueError(f"The station returned HTTP {error.code}.") from None
     except URLError as error:
-        from ssl import SSLCertVerificationError
-
         if isinstance(error.reason, SSLCertVerificationError):
             raise ValueError("The station’s HTTPS certificate could not be verified.") from None
+        if isinstance(error.reason, gaierror):
+            raise ValueError("The station’s hostname could not be resolved.") from None
+        if isinstance(error.reason, TimeoutError):
+            raise ValueError("The station did not respond in time.") from None
+        if isinstance(error.reason, ConnectionRefusedError):
+            raise ValueError("The station server refused the connection.") from None
         raise ValueError("The station server could not be reached.") from None
+    except TimeoutError:
+        raise ValueError("The station did not respond in time.") from None
     if len(data) > 65536:
         raise ValueError("The station playlist is too large.")
     lines = data.decode("utf-8-sig", errors="replace").splitlines()

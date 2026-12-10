@@ -154,6 +154,28 @@ class OnlineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no playable"):
             resolve("https://radio.example/list.m3u", b"#EXTM3U\nfile:///private.wav")
 
+    def test_radio_connection_check_distinguishes_dns_and_timeout(self):
+        from socket import gaierror
+        from urllib.error import URLError
+
+        for reason, message in ((gaierror(), "hostname"), (TimeoutError(), "respond in time"),
+                                (ConnectionRefusedError(), "refused the connection")):
+            with self.subTest(reason=type(reason).__name__):
+                with self.assertRaisesRegex(ValueError, message):
+                    stream_candidates("https://radio.example/stream", Mock(side_effect=URLError(reason)), inspect=True)
+
+    def test_radio_connection_check_does_not_read_the_live_stream(self):
+        response = unittest.mock.MagicMock()
+        response.__enter__.return_value = response
+        response.geturl.return_value = "https://radio.example/stream"
+        response.headers = Message()
+        response.headers["Content-Type"] = "audio/mpeg"
+        opener = Mock(return_value=response)
+        self.assertEqual(stream_candidates(response.geturl.return_value, opener, probe_only=True),
+                         [response.geturl.return_value])
+        self.assertEqual(opener.call_args.args[0].get_method(), "HEAD")
+        response.read.assert_not_called()
+
     def test_directory_address_change_preserves_station_and_bookmarks(self):
         with tempfile.TemporaryDirectory() as directory:
             db = Catalog(directory)
