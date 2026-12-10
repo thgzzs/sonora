@@ -264,7 +264,7 @@ jobs:
           $env:GST_PLUGIN_SYSTEM_PATH_1_0 = "$base\runtime\lib\gstreamer-1.0"
           $env:GST_PLUGIN_SCANNER_1_0 = "$base\runtime\libexec\gstreamer-1.0\gst-plugin-scanner.exe"
           $env:GST_REGISTRY_1_0 = Join-Path $env:RUNNER_TEMP 'sonora-audio-only-registry.bin'
-          $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:QT_QPA_PLATFORM = 'windows'
           $env:NO_PROXY = '127.0.0.1,localhost'
           $env:PYTHONPATH = (Resolve-Path dist/online-baseline/src).Path
           & "$base\runtime\bin\python.exe" tools/online_benchmark.py dist/audio-tests/fixture.wav --output dist/windows-online-baseline.json
