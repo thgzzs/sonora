@@ -203,3 +203,18 @@ A five-minute, 96 kHz FLAC took 309–324 ms to decode and store as a peak envel
 ## Offline startup with online sources available
 
 On the same offscreen Debian host, the median first-paint time across each set of seven warm launches ranged from 186–235 ms on PR #4 and 198–214 ms with optional lookups and radio available. Reversing run order changed the direction of the timing difference. Median startup memory was 85.7 MiB before and 87.0–87.1 MiB after. A saved-radio test verifies that launching the app with a station selected does not start a connection.
+## Issue 11 consolidation
+
+Three baseline and three candidate runs were alternated on the same Linux host. Both revisions used Qt offscreen, the same GStreamer software sink, one generated FLAC, and a 100,000-track catalog. Each run measured first buffer arrival over local storage and loopback HTTP, plus 40 library scroll redraws.
+
+| Measurement | Baseline `06ea9b0` | Consolidation |
+| --- | ---: | ---: |
+| Debian archive | 289,872 bytes | 298,300 bytes |
+| Offline first paint, median | 185.6 ms | 201.6 ms |
+| Idle memory, median | 91.56 MiB | 91.57 MiB |
+| Local first audio buffer, median | 2.50 ms | 2.57 ms |
+| Loopback HTTP first audio buffer, median | 3.19 ms | 3.33 ms |
+| 100,000-track scroll redraw p95, median across runs | 25.84 ms | 27.59 ms |
+| Indexed search p95, median across runs | 0.73 ms | 0.76 ms |
+
+Candidate startup varied from 171 to 534 ms. The new integrations load on demand, and the disabled ListenBrainz path creates no worker or timer. This sample has too much startup variation to establish a regression or improvement. The Windows workflow records the same workload separately, using the packaged runtime for both revisions. Its compact artifact also contains the ZIP size report.

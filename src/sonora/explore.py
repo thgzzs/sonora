@@ -28,7 +28,7 @@ class ExplorePage(QScrollArea):
         self.setWidget(body)
         layout = stack(body, margins=CONTENT_MARGINS, spacing=15)
         host.heading(layout, "Explore", subtitle="")
-        for name in ("Discover", "Radio", "Music servers"):
+        for name in ("Discover", "Radio", "Music servers", "Links"):
             self.tabs[name] = button(host.text(name), lambda _checked=False, name=name: self.switch(name), style="tab")
         tabs = QFrame()
         tabs.setObjectName("tabs")
@@ -64,8 +64,12 @@ class ExplorePage(QScrollArea):
                 self.sources[PROFILE.id] = page
             elif name == "Radio":
                 page = RadioPage(self.host)
-            else:
+            elif name == "Music servers":
                 page = ServersPage(self.host)
+            else:
+                from .discovery_extras_ui import LinksPage
+
+                page = LinksPage(self.host)
             self.pages[name] = page
             self.deck.addWidget(page)
         for other, control in self.tabs.items():
@@ -168,6 +172,7 @@ class RadioPage(QWidget):
             ("Saved stations", self.saved),
             ("Open stream URL…", self.open_stream),
             ("Radio bookmarks…", lambda: radio_bookmarks(host)),
+            ("Station library…", self.station_library),
         ))
         self.status = label("", "muted")
         self.status.setTextFormat(Qt.TextFormat.PlainText)
@@ -244,6 +249,84 @@ class RadioPage(QWidget):
             self.host.play_track(key)
             self.saved()
 
+    def station_library(self):
+        from PySide6.QtWidgets import QInputDialog
+        from .ui import PlayerMenu
+
+        host = self.host
+        menu = PlayerMenu(self)
+
+        def rename(tracks):
+            track = tracks[0]
+            name, accepted = QInputDialog.getText(self, host.text("Rename station"), host.text("Station name"),
+                                                  text=track.title)
+            if accepted and (name := name.strip()[:150]):
+                host.db.write("UPDATE radio_stations SET name=? WHERE id=?", (name, -track.id))
+                host.reload_current()
+                self.refresh_local()
+
+        def remove(tracks):
+            for track in tracks:
+                host.db.write("UPDATE radio_stations SET saved=0 WHERE id=?", (-track.id,))
+            self.saved()
+
+        menu.addAction(host.text("Import station list…"), self.import_station_list)
+        menu.addAction(host.text("Export saved stations…"), self.export_station_list)
+        for name, action in (("Rename station…", rename), ("Remove from saved stations", remove)):
+            item = menu.addAction(host.text(name), lambda _checked=False, call=action: self.selected(call))
+            item.setEnabled(self.listing is not None)
+        from PySide6.QtGui import QCursor
+
+        menu.exec(QCursor.pos())
+
+    def import_station_list(self):
+        from PySide6.QtWidgets import QFileDialog, QMessageBox
+        from .station_list import import_stations, read_stations
+
+        host = self.host
+        path, _ = QFileDialog.getOpenFileName(self, host.text("Import station list"), "",
+                                              host.text("Stoctave station list (*.stations.json)"))
+        if not path:
+            return
+
+        def preview(rows):
+            if not rows:
+                host.notify("This station list is empty.")
+                return
+            sample = "\n".join(row["title"] for row in rows[:12])
+            message = host.text("Add {count} station(s) to the saved library? Existing stations will be kept.").format(count=len(rows))
+            if QMessageBox.question(self, host.text("Import station list"), f"{message}\n\n{sample}") != QMessageBox.StandardButton.Yes:
+                return
+
+            def finish(count):
+                if count is not None:
+                    self.saved()
+                    host.notify(host.text("Saved {count} station(s).").format(count=count))
+
+            host.run_library_job(lambda stop, _: import_stations(host.db, rows, stop), "Importing stations…", finish)
+
+        host.run_library_job(lambda _stop, _report: read_stations(path), "Checking station list…", preview)
+
+    def export_station_list(self):
+        from PySide6.QtWidgets import QFileDialog
+        from .station_list import export_stations
+
+        host = self.host
+        path, _ = QFileDialog.getSaveFileName(self, host.text("Export saved stations"), "radio.stations.json",
+                                              host.text("Stoctave station list (*.stations.json)"))
+        if not path:
+            return
+        if not path.casefold().endswith(".stations.json"):
+            path += ".stations.json"
+
+        def finish(result):
+            if result is not None:
+                saved, skipped = result
+                host.notify(host.text("Exported {count} station(s). Omitted {skipped} without shareable addresses.").format(
+                    count=saved, skipped=skipped))
+
+        host.run_library_job(lambda stop, _: export_stations(host.db, path, stop), "Exporting stations…", finish)
+
     def refresh_local(self):
         if self.keys is None:
             tracks = self.host.db.stations()
@@ -303,11 +386,13 @@ class ServersPage(QWidget):
         self.browse = button(host.text("Browse server"), lambda: self.open_profile(self.select.currentData()), style="primary")
         tools.addWidget(self.browse, 1, 0)
         tools.addWidget(button(host.text("Connect music server…"), self.connect_server, style="flat"), 1, 1)
+        self.playlists = button(host.text("Import server playlist…"), self.import_playlist, style="flat")
+        tools.addWidget(self.playlists, 2, 0, 1, 2)
         self.layout.addLayout(tools)
         self.body = QWidget()
         self.contents = stack(self.body, spacing=5)
         self.layout.addWidget(self.body, 1)
-        hint = label(host.text("Open your own library from a Navidrome music server."), "muted")
+        hint = label(host.text("Browse your own library on an OpenSubsonic music server."), "muted")
         hint.setWordWrap(True)
         self.contents.addWidget(hint)
         self.contents.addStretch(1)
@@ -321,6 +406,15 @@ class ServersPage(QWidget):
         if key:
             self.select.setCurrentIndex(max(0, self.select.findData(key)))
         self.browse.setEnabled(self.select.count() > 0)
+        self.playlists.setEnabled(self.select.count() > 0)
+
+    def import_playlist(self):
+        from .server_playlist_ui import import_playlist
+
+        key = self.select.currentData()
+        profile = self.host.db.resolve_music_server(key) if key else None
+        if profile is not None and (client := server_session(self.host, profile)):
+            import_playlist(self.host, client)
 
     def open_profile(self, key, album_id=""):
         profile = next((profile for profile in self.host.db.music_servers() if profile.id == key), None)

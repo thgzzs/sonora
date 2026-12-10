@@ -336,6 +336,14 @@ CREATE TABLE IF NOT EXISTS listening_events(
 );
 CREATE INDEX IF NOT EXISTS listening_recent ON listening_events(played_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS listening_by_track ON listening_events(track, played_at DESC);
+CREATE TABLE IF NOT EXISTS listenbrainz_pending(
+    event INTEGER PRIMARY KEY REFERENCES listening_events(id) ON DELETE CASCADE,
+    account TEXT NOT NULL, payload TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0, next_attempt INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS external_bookmarks(
+    id INTEGER PRIMARY KEY, provider TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL UNIQUE
+);
 CREATE TABLE IF NOT EXISTS replaygain (
     track INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
     mtime INTEGER NOT NULL, size INTEGER NOT NULL,
@@ -904,7 +912,8 @@ class Catalog:
         with closing(self.connect()) as db, db:
             found = db.execute("UPDATE tracks SET plays=plays+1,last_played=? WHERE id=?", (now, track_id))
             if found.rowcount:
-                db.execute("INSERT INTO listening_events(track,played_at) VALUES(?,?)", (track_id, now))
+                return db.execute("INSERT INTO listening_events(track,played_at) VALUES(?,?)", (track_id, now)).lastrowid
+        return None
 
     def listening_history(self, offset=0, limit=PAGE):
         return [(track, occurred) for _, track, occurred in self.history_events(offset, limit)]

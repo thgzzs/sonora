@@ -5,6 +5,7 @@ import hashlib
 import json
 import secrets
 from http.client import HTTPException
+from itertools import islice
 from time import monotonic
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit, urlunsplit
@@ -60,7 +61,9 @@ class Subsonic:
         self.opener = opener
         self.version = API_VERSIONS[0]
         self.ready = False
+        self.server_type = ""
         self.extensions = {}
+        self.artist_index_mode = False
 
     def url(self, endpoint, *, api=None, **fields):
         params = dict(v=api or self.version, c="Sonora", f="json", **fields)
@@ -69,16 +72,16 @@ class Subsonic:
             token = hashlib.md5((self.password + salt).encode(), usedforsecurity=False).hexdigest()
             params.update(u=self.profile.username, t=token, s=salt)
         address = server_url(self.profile.url)
-        return f"{address}/rest/{endpoint}.view?{urlencode(params)}"
+        return f"{address}/rest/{endpoint}.view?{urlencode(params, doseq=True)}"
 
     def stream(self, key):
         return self.url("stream", id=key, format="raw")
 
-    def request(self, endpoint, canceled, *, cover=False, **fields):
+    def request(self, endpoint, canceled, *, cover=False, form=False, **fields):
         deadline = monotonic() + 12
         candidates = list(API_VERSIONS[API_VERSIONS.index(self.version):])
         for position, api in enumerate(candidates):
-            reply = self.read(endpoint, canceled, deadline, api=api, cover=cover, **fields)
+            reply = self.read(endpoint, canceled, deadline, api=api, cover=cover, form=form, **fields)
             if cover or reply.get("status") == "ok":
                 if endpoint != "getOpenSubsonicExtensions" and API_VERSIONS.index(api) > API_VERSIONS.index(self.version):
                     self.version = api
@@ -101,7 +104,8 @@ class Subsonic:
 
     def probe(self, canceled, *, extensions=False):
         if not self.ready:
-            self.request("ping", canceled)
+            reply = self.request("ping", canceled)
+            self.server_type = remote_text(reply, "type").casefold()
             self.ready = True
         if extensions:
             try:
@@ -115,14 +119,20 @@ class Subsonic:
                                    and isinstance(item.get("name"), str) and isinstance(item.get("versions"), list)}
         return self.extensions
 
-    def read(self, endpoint, canceled, deadline, *, api, cover=False, **fields):
+    def read(self, endpoint, canceled, deadline, *, api, cover=False, form=False, **fields):
         limit = 1024 * 1024 if cover else 8 * 1024 * 1024
         if canceled.is_set():
             raise LookupError("Music server request canceled.")
         remaining = deadline - monotonic()
         if remaining <= 0:
             raise LookupError("The music server did not respond in time.")
-        request = Request(self.url(endpoint, api=api, **fields), headers={"User-Agent": APP_AGENT})
+        url = self.url(endpoint, api=api, **fields)
+        if form:
+            parts = urlsplit(url)
+            request = Request(urlunsplit(parts._replace(query="")), data=parts.query.encode("ascii"),
+                              headers={"User-Agent": APP_AGENT, "Content-Type": "application/x-www-form-urlencoded"})
+        else:
+            request = Request(url, headers={"User-Agent": APP_AGENT})
         try:
             open_url = self.opener or build_opener(NoRedirect()).open
             with open_url(request, timeout=min(6, remaining)) as response:
@@ -170,9 +180,20 @@ class Subsonic:
                                 songCount=count, songOffset=offset)
             return server_items(page.get("searchResult3"), "song")
         if category == "Artists":
-            page = self.request("search3", canceled, query=query, artistCount=count, artistOffset=offset,
-                                albumCount=0, songCount=0)
-            return server_items(page.get("searchResult3"), "artist")
+            if query or not self.artist_index_mode:
+                page = self.request("search3", canceled, query=query, artistCount=count, artistOffset=offset,
+                                    albumCount=0, songCount=0)
+                matches = server_items(page.get("searchResult3"), "artist")
+                if matches or query or offset:
+                    return matches
+            # Some legacy servers require a nonempty search3 query, even for their artist index.
+            reply = self.request("getArtists", canceled).get("artists")
+            groups = reply.get("index") if isinstance(reply, dict) else None
+            if not isinstance(groups, list):
+                return []
+            self.artist_index_mode = True
+            artist_index = (item for group in groups for item in server_items(group, "artist"))
+            return list(islice(artist_index, offset, offset + count))
         if category == "Artist":
             page = self.request("getArtist", canceled, id=key)
             return server_items(page.get("artist"), "album")[offset:offset + count]

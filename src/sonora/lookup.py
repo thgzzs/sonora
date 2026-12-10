@@ -136,12 +136,47 @@ def online_menu(host, anchor, track, album=None):
     menu.addAction(host.text("Retry MusicBrainz lookup…"), lambda: lookup(host, track, album, "details", retry=True))
     menu.addAction(host.text("Find cover…"), lambda: lookup(host, track, album, "cover"))
     if album is None:
+        menu.addAction(host.text("Identify this file…"), lambda: identify_file(host, track))
         menu.addAction(host.text("Find lyrics…"), lambda: lookup(host, track, None, "lyrics"))
         menu.addAction(host.text("Write library details to file…"), lambda: write_details(host, track))
     menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
 
 
-def lookup(host, track, album, kind, *, retry=False):
+def identify_file(host, track):
+    from shutil import which
+    from PySide6.QtWidgets import QInputDialog, QLineEdit
+    from .fingerprint import matches
+
+    helper = which("fpcalc")
+    if not helper or track.cue_path:
+        host.notify("Using tag search. File identification requires fpcalc and a standalone audio file.")
+        lookup(host, track, None, "details")
+        return
+    key, accepted = QInputDialog.getText(
+        host, host.text("Identify this file"), host.text(
+            "Enter an AcoustID application key to send this file’s audio fingerprint and duration. The key is used once. "
+            "Leave it blank to search MusicBrainz by tags."),
+        QLineEdit.EchoMode.Password)
+    if not accepted:
+        return
+    if not key.strip():
+        lookup(host, track, None, "details")
+        return
+    if len(key) > 128:
+        host.notify("The AcoustID application key is too long.")
+        return
+    client = online_client(host)
+    options = fetch(host, "AcoustID", lambda stop: matches(
+        client, helper, track.source_path or track.path, key.strip(), stop), timeout=38,
+        message="Identifying this audio file…")
+    if options is None:
+        return
+    selected = choose(host, "Choose a recording", [caption for _, caption in options])
+    if selected is not None:
+        lookup(host, track, None, "details", identified=options[selected][0])
+
+
+def lookup(host, track, album, kind, *, retry=False, identified=None):
     from hashlib import sha256
 
     client = online_client(host)
@@ -155,6 +190,8 @@ def lookup(host, track, album, kind, *, retry=False):
         key = sha256(client.recording_url(track).encode()).hexdigest()
 
         def recordings(stop):
+            if identified:
+                return client.recording_releases(identified, track, stop)
             if retry:
                 host.db.write("DELETE FROM musicbrainz_misses WHERE query=?", (key,))
             elif days and host.db.musicbrainz_miss(key):
