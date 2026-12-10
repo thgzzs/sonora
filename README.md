@@ -6,7 +6,7 @@ Sonora is a native desktop player for a local music collection. It uses Qt 6 for
 
 ![Sonora library with the playback inspector](docs/sonora-library.webp)
 
-[0.6.0 release notes](docs/release-0.6.0.md) · [Explore](docs/sonora-explore.webp) · [Lyrics](docs/sonora-lyrics.webp) · [Light theme](docs/sonora-light.webp) · [Focus mode](docs/sonora-focus.webp) · [Equalizer](docs/sonora-equalizer.webp) · [Brand assets](docs/brand/README.md)
+[0.6.1 release notes](docs/release-0.6.1.md) · [Explore](docs/sonora-explore.webp) · [Lyrics](docs/sonora-lyrics.webp) · [Light theme](docs/sonora-light.webp) · [Focus mode](docs/sonora-focus.webp) · [Equalizer](docs/sonora-equalizer.webp) · [Brand assets](docs/brand/README.md)
 
 ## Run on Windows x64
 
@@ -17,7 +17,7 @@ Download the Windows x64 ZIP or the smaller 7z archive from the [latest release]
 Build the Debian package from a checkout with `./packaging/build-deb.sh`, then install it with:
 
 ```sh
-sudo apt install ./dist/sonora_0.6.0_all.deb
+sudo apt install ./dist/sonora_0.6.1_all.deb
 sonora
 ```
 

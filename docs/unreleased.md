@@ -1,6 +1,6 @@
 # Development notes
 
-## Desktop revision after 0.6.0
+## Desktop revision in 0.6.1
 
 - The main search bar offers **Search online** after you enter a query. **Explore → Discover** searches Audius. Queue edits keep online track references and wait for playback before opening a stream.
 - Albums use a shared heading and view toggle for artwork and album lists. Artwork tiles fill with a blurred copy of their cover. Favorites show a filled heart, while buttons reserve the focus outline for keyboard navigation.
