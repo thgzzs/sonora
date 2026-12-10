@@ -165,8 +165,7 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QLabel#muted, QLabel#caption {{ color:{c['dim']}; }}
     QLabel#caption {{ font-size:11px; font-weight:700; }}
     QLabel#accent {{ color:{c['accent']}; font-size:11px; font-weight:700; }}
-    QLabel#wordmark {{ font-family:'Geist'; font-size:23px; font-weight:600; }}
-    QLabel#wordmarkDetail {{ font-family:'Geist'; font-size:9px; font-weight:690; color:{c['dim']}; }}
+    QLabel#wordmark {{ font-family:'Geist'; font-size:25px; font-weight:600; }}
     QLabel#heading {{ font-size:30px; font-weight:760; }}
     QLabel#featureTitle {{ font-size:22px; font-weight:740; }}
     QLabel#lyric {{ font-size:17px; font-weight:650; }}

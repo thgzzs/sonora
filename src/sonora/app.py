@@ -1,4 +1,4 @@
-"""Native Stoctave Player application and interaction controller."""
+"""Native Stoctave application and interaction controller."""
 from __future__ import annotations
 
 import argparse
@@ -300,11 +300,7 @@ class Window(QMainWindow):
         logo = label()
         logo.setPixmap(brand_pixmap(self.ui_size(29), self.devicePixelRatioF(), self.colors()["accent"]))
         row.addWidget(logo)
-        wordmark = QWidget()
-        title = stack(wordmark, spacing=0)
-        title.addWidget(label("stoctave", "wordmark"))
-        title.addWidget(label("PLAYER", "wordmarkDetail"))
-        row.addWidget(wordmark)
+        row.addWidget(label(APP_NAME.lower(), "wordmark"))
         row.addStretch()
         self.close_navigation = self.control("Close navigation", "close", self.toggle_sidebar)
         self.close_navigation.hide()
@@ -1501,7 +1497,7 @@ class Window(QMainWindow):
         menu.addAction(self.text("Lyrics"), lambda: self.show_inspector("Lyrics"))
         menu.addAction(self.text("Focus view"), lambda: self.set_mode("Focus"))
         menu.addSeparator()
-        menu.addAction(self.text("Quit Stoctave Player"), self.quit_player)
+        menu.addAction(self.text("Quit Stoctave"), self.quit_player)
         menu.exec(self.player_more.mapToGlobal(self.player_more.rect().bottomLeft()))
 
     def open_current_details(self):
@@ -2046,7 +2042,7 @@ class Window(QMainWindow):
             except (ValueError, OSError):
                 result.put(None)
 
-        Thread(target=check, name="Stoctave Player release check", daemon=True).start()
+        Thread(target=check, name="Stoctave release check", daemon=True).start()
 
     def poll_updates(self):
         if self.update_pending is None:
@@ -2063,7 +2059,7 @@ class Window(QMainWindow):
             if self.settings_view:
                 self.settings_view.show_releases(releases)
             if version_key(releases[0].version) > version_key(installed_version()):
-                self.notify(self.text("Stoctave Player {version} is available in Settings → About.").format(
+                self.notify(self.text("Stoctave {version} is available in Settings → About.").format(
                     version=releases[0].version))
 
     def poll_audio(self):
@@ -2731,7 +2727,7 @@ class Window(QMainWindow):
 
         result = SimpleQueue()
         self.server_pending = result, track, profile, offset
-        Thread(target=lambda: result.put(password_for(profile)), name="Stoctave Player credential store", daemon=True).start()
+        Thread(target=lambda: result.put(password_for(profile)), name="Stoctave credential store", daemon=True).start()
 
     def start_audius_track(self, track, offset):
         from .audius import Audius
@@ -2750,7 +2746,7 @@ class Window(QMainWindow):
             except (OSError, ValueError) as error:
                 result.put(("", str(error)))
 
-        Thread(target=resolve, name="Stoctave Player online stream", daemon=True).start()
+        Thread(target=resolve, name="Stoctave online stream", daemon=True).start()
 
     def open_server_stream(self, track, profile, password, offset):
         from threading import Event
@@ -2859,7 +2855,7 @@ class Window(QMainWindow):
                 reason = str(error) if isinstance(error, ValueError) else "The station server could not be reached."
                 result.put(([], reason))
 
-        Thread(target=resolve, name="Stoctave Player station URL", daemon=True).start()
+        Thread(target=resolve, name="Stoctave station URL", daemon=True).start()
 
     def poll_radio(self):
         if self.radio_pending is None:
@@ -3259,7 +3255,7 @@ class Window(QMainWindow):
         dialog.exec()
 
     def backup(self):
-        path, _ = QFileDialog.getSaveFileName(self, self.text("Export Stoctave Player backup"), "stoctave-library.zip", self.text("Stoctave Player backup (*.zip)"))
+        path, _ = QFileDialog.getSaveFileName(self, self.text("Export Stoctave backup"), "stoctave-library.zip", self.text("Stoctave backup (*.zip)"))
         if path:
             from zipfile import ZIP_DEFLATED, ZipFile
             import tempfile
@@ -3287,7 +3283,7 @@ class Window(QMainWindow):
         if self.scan_thread is not None or self.maintenance is not None:
             QMessageBox.information(parent, self.text("Music scan running"), self.text("Wait for the music scan to finish before restoring a backup."))
             return
-        path, _ = QFileDialog.getOpenFileName(parent, self.text("Restore library backup"), "", self.text("Stoctave Player backup (*.zip)"))
+        path, _ = QFileDialog.getOpenFileName(parent, self.text("Restore library backup"), "", self.text("Stoctave backup (*.zip)"))
         if not path:
             return
         try:
@@ -3300,7 +3296,7 @@ class Window(QMainWindow):
                         raise ValueError("The backup database is damaged.")
                     names = {name for (name,) in source.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                     if not {"tracks", "playlists", "playlist_tracks", "roots", "settings"} <= names:
-                        raise ValueError("This file does not contain a Stoctave Player library.")
+                        raise ValueError("This file does not contain a Stoctave library.")
                     tracks = source.execute("SELECT count(*) FROM tracks").fetchone()[0]
                     playlists = source.execute("SELECT count(*) FROM playlists").fetchone()[0]
                     folders = [name for name, in source.execute("SELECT path FROM roots ORDER BY path LIMIT 100")]
@@ -3957,18 +3953,18 @@ class Window(QMainWindow):
                 self.tray = QSystemTrayIcon(self.windowIcon(), self)
                 self.tray.activated.connect(self.tray_activated)
             menu = PlayerMenu(self)
-            menu.addAction(self.text("Show Stoctave Player"), self.restore_from_tray)
+            menu.addAction(self.text("Show Stoctave"), self.restore_from_tray)
             menu.addSeparator()
             menu.addAction(self.text("Play / pause"), self.toggle_play)
             menu.addAction(self.text("Previous track"), self.previous)
             menu.addAction(self.text("Next track"), self.next)
             menu.addSeparator()
-            menu.addAction(self.text("Quit Stoctave Player"), self.quit_player)
+            menu.addAction(self.text("Quit Stoctave"), self.quit_player)
             previous = self.tray.contextMenu()
             self.tray.setContextMenu(menu)
             if previous:
                 previous.deleteLater()
-            self.tray.setToolTip("Stoctave Player")
+            self.tray.setToolTip("Stoctave")
             self.tray.setIcon(self.windowIcon())
             self.tray.show()
         elif self.tray:
@@ -4120,7 +4116,7 @@ class Window(QMainWindow):
             self.hide()
             if not self.tray_tip_sent:
                 self.tray_tip_sent = True
-                self.tray.showMessage("Stoctave Player", self.text("Stoctave Player is still in the tray. Choose Quit Stoctave Player to close it."),
+                self.tray.showMessage("Stoctave", self.text("Stoctave is still in the tray. Choose Quit Stoctave to close it."),
                                       QSystemTrayIcon.MessageIcon.Information, 4500)
             event.ignore()
             return

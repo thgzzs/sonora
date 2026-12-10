@@ -23,7 +23,7 @@ from sonora.online import LookupError, OnlineClient
 from sonora.updates import INSTALL_SCRIPT, Release, published_releases, stage_update, version_key
 
 
-ASSET = "https://github.com/thgzzs/stoctave-player/releases/download/v0.7.0/Stoctave-Player-0.7.0-Windows-x64.zip"
+ASSET = "https://github.com/thgzzs/stoctave-player/releases/download/v0.7.0/Stoctave-0.7.0-Windows-x64.zip"
 
 
 def response(data):
@@ -36,7 +36,7 @@ class UpdatesDiscoveryTests(unittest.TestCase):
             {"tag_name": "v10.0.0", "prerelease": True},
             {"tag_name": "v0.11.0", "draft": True},
             {"tag_name": "v0.7.0", "body": "Details", "assets": [
-                {"name": "Stoctave-Player-0.7.0-Windows-x64.zip", "browser_download_url": ASSET, "digest": "sha256:" + "a" * 64},
+                {"name": "Stoctave-0.7.0-Windows-x64.zip", "browser_download_url": ASSET, "digest": "sha256:" + "a" * 64},
             ]},
             {"tag_name": "v0.5.0", "body": "Initial release"},
         ]

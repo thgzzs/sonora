@@ -47,7 +47,7 @@ class OnlineTests(unittest.TestCase):
         self.assertEqual(choices[0][2]["recording_id"], RECORDING)
         sent = opener.call_args.args[0]
         self.assertIn("Edition", parse_qs(urlsplit(sent.full_url).query)["query"][0])
-        self.assertIn("StoctavePlayer/", sent.headers["User-agent"])
+        self.assertIn("Stoctave/", sent.headers["User-agent"])
         self.assertEqual(client.recordings(track, Event()), choices)
         self.assertEqual(opener.call_count, 1)
 

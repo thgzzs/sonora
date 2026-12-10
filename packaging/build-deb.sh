@@ -30,11 +30,11 @@ Version: $version
 Section: sound
 Priority: optional
 Architecture: all
-Maintainer: Stoctave Player contributors
+Maintainer: Stoctave contributors
 Depends: python3 (>= 3.11), python3-gi, python3-mutagen, python3-pyside6.qtwidgets (>= 6.8), gir1.2-gstreamer-1.0, gir1.2-gst-plugins-base-1.0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good
 Recommends: gstreamer1.0-plugins-bad, gstreamer1.0-libav, gstreamer1.0-pulseaudio | gstreamer1.0-alsa
-Description: Stoctave Player desktop music player for a local library
- Stoctave Player provides a local SQLite music catalog, artwork-led browsing,
+Description: Stoctave desktop music player for a local library
+ Stoctave provides a local SQLite music catalog, artwork-led browsing,
  playlists and native audio playback through GStreamer.
 CONTROL
 if command -v desktop-file-validate >/dev/null; then

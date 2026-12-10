@@ -8,8 +8,8 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "FileDescription", "Stoctave Player"
-            VALUE "ProductName", "Stoctave Player"
+            VALUE "FileDescription", "Stoctave"
+            VALUE "ProductName", "Stoctave"
             VALUE "OriginalFilename", "Sonora.exe"
         END
     END

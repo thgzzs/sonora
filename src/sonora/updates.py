@@ -118,7 +118,7 @@ def published_releases(stopped, open_url=None):
         if not isinstance(tag, str) or not version_key(tag):
             continue
         version_text = tag.removeprefix("v")
-        names = (f"Stoctave-Player-{version_text}-Windows-x64.zip", f"Sonora-{version_text}-Windows-x64.zip")
+        names = (f"Stoctave-{version_text}-Windows-x64.zip", f"Sonora-{version_text}-Windows-x64.zip")
         allowed = {f"{base}/download/v{version_text}/{name}": name
                    for name in names for base in (RELEASES, FORMER_RELEASES)}
         asset_url = ""
@@ -272,7 +272,7 @@ def install_on_exit(root, directory, data_directory):
 
 
 OFFLINE_NOTES = (
-    Release("0.7.0", "Development preview. Sonora becomes Stoctave Player. Explore gains source selection, "
+    Release("0.7.0", "Development preview. Sonora becomes Stoctave. Explore gains source selection, "
                     "with portable playlists, attached lyrics, and an updated music server connector.", preview=True),
     Release("0.6.1", "Search online from the main search bar. Discover searches Audius and queues tracks "
                     "without starting playback. Radio plays directly and has a connection check. Album views, "

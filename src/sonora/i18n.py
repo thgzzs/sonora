@@ -1,4 +1,4 @@
-"""Offline translations for Stoctave Player's interface. Catalog and settings keys stay stable."""
+"""Offline translations for Stoctave's interface. Catalog and settings keys stay stable."""
 
 from PySide6.QtCore import QCoreApplication, QTranslator
 
@@ -94,9 +94,9 @@ PORTUGUESE = {
         "Esse endereço abre uma página web. Informe o endereço do áudio ou da playlist da estação.",
     "Retry it or choose Next.": "Tente novamente ou escolha Próxima.",
     "About": "Sobre",
-    "Quit Stoctave Player": "Sair do Stoctave Player",
-    "Stoctave Player is still in the tray. Choose Quit Stoctave Player to close it.":
-        "O Stoctave Player continua na área de notificação. Escolha Sair do Stoctave Player para encerrar.",
+    "Quit Stoctave": "Sair do Stoctave",
+    "Stoctave is still in the tray. Choose Quit Stoctave to close it.":
+        "O Stoctave continua na área de notificação. Escolha Sair do Stoctave para encerrar.",
     "Show album covers in the queue": "Mostrar capas dos álbuns na fila",
     "An offline-first desktop music player for local files, radio, and music servers.":
         "Um player de música para computador com foco no uso offline, rádio e servidores de música.",
@@ -107,13 +107,13 @@ PORTUGUESE = {
     "Release notes": "Notas da versão",
     "View release on GitHub": "Ver versão no GitHub",
     "Source and credits": "Código-fonte e créditos",
-    "Stoctave Player {version} is available.": "O Stoctave Player {version} está disponível.",
+    "Stoctave {version} is available.": "O Stoctave {version} está disponível.",
     "You’re on the latest stable version.": "Você está na versão estável mais recente.",
-    "Checking for Stoctave Player updates…": "Procurando atualizações do Stoctave Player…",
-    "Stoctave Player {version} is available in Settings → About.": "O Stoctave Player {version} está disponível em Configurações → Sobre.",
-    "Downloading and verifying the Stoctave Player update…": "Baixando e verificando a atualização do Stoctave Player…",
-    "Close Stoctave Player and install version {version}? Stoctave Player will reopen after the update.":
-        "Fechar o Stoctave Player e instalar a versão {version}? O Stoctave Player reabrirá após a atualização.",
+    "Checking for Stoctave updates…": "Procurando atualizações do Stoctave…",
+    "Stoctave {version} is available in Settings → About.": "O Stoctave {version} está disponível em Configurações → Sobre.",
+    "Downloading and verifying the Stoctave update…": "Baixando e verificando a atualização do Stoctave…",
+    "Close Stoctave and install version {version}? Stoctave will reopen after the update.":
+        "Fechar o Stoctave e instalar a versão {version}? O Stoctave reabrirá após a atualização.",
     "Discover on Audius": "Descobrir no Audius",
     "Discover on Audius…": "Descobrir no Audius…",
     "Search Audius": "Buscar no Audius",
@@ -244,7 +244,7 @@ PORTUGUESE = {
     "TITLE": "TÍTULO", "ARTIST": "ARTISTA", "ALBUM": "ÁLBUM", "TIME": "DURAÇÃO",
     "File missing": "Arquivo ausente", "Location unavailable": "Local indisponível",
     "Minimize window": "Minimizar janela", "Maximize window": "Maximizar janela", "Restore window": "Restaurar janela",
-    "Close window": "Fechar janela", "Send Stoctave Player to the notification area": "Enviar Stoctave Player para a área de notificação",
+    "Close window": "Fechar janela", "Send Stoctave to the notification area": "Enviar Stoctave para a área de notificação",
     "Overview": "Visão geral", "Your library": "Sua biblioteca", "Recently added albums": "Álbuns adicionados recentemente",
     "Recently played tracks": "Faixas reproduzidas recentemente", "Recently added tracks": "Faixas adicionadas recentemente",
     "View all": "Ver tudo", "View songs": "Ver músicas", "Play all": "Reproduzir tudo", "Artwork view": "Visualização por capas",
@@ -274,7 +274,7 @@ PORTUGUESE = {
     "Drag tracks here. Alt+Up and Alt+Down move the selection. Delete removes it.":
         "Arraste faixas para cá. Alt+Seta para cima ou para baixo move a seleção. Delete remove a seleção.",
     "Repeat queue": "Repetir fila", "Repeat track": "Repetir faixa",
-    "Show Stoctave Player": "Mostrar Stoctave Player", "Quit": "Sair", "Track details": "Detalhes da faixa", "Rate track…": "Avaliar faixa…",
+    "Show Stoctave": "Mostrar Stoctave", "Quit": "Sair", "Track details": "Detalhes da faixa", "Rate track…": "Avaliar faixa…",
     "Play next": "Reproduzir a seguir", "Add to queue": "Adicionar à fila", "Add to playlist": "Adicionar à playlist",
     "Choose track artwork…": "Escolher capa da faixa…", "Restore original artwork": "Restaurar capa original",
     "New playlist…": "Nova playlist…", "Edit file tags…": "Editar tags do arquivo…", "Open containing folder": "Abrir pasta do arquivo",
@@ -329,14 +329,14 @@ PORTUGUESE = {
     "Audio files ({extensions});;All files (*)": "Arquivos de áudio ({extensions});;Todos os arquivos (*)",
     "Audio files ({extensions})": "Arquivos de áudio ({extensions})",
     "Choose the replacement audio file": "Escolher o arquivo de áudio substituto",
-    "Export Stoctave Player backup": "Exportar backup do Stoctave Player", "Restore library backup": "Restaurar backup da biblioteca",
-    "Stoctave Player backup (*.zip)": "Backup do Stoctave Player (*.zip)", "Backup failed": "Falha ao criar o backup",
+    "Export Stoctave backup": "Exportar backup do Stoctave", "Restore library backup": "Restaurar backup da biblioteca",
+    "Stoctave backup (*.zip)": "Backup do Stoctave (*.zip)", "Backup failed": "Falha ao criar o backup",
     "Music scan running": "Verificação de músicas em andamento",
     "Wait for the music scan to finish before restoring a backup.": "Aguarde o fim da verificação antes de restaurar um backup.",
     "Replace the current library index, playlists and settings with this backup?":
         "Substituir o índice da biblioteca, as playlists e as configurações por este backup?",
     "Restore failed": "Falha na restauração", "The backup database is damaged.": "O banco de dados do backup está danificado.",
-    "This file does not contain a Stoctave Player library.": "Este arquivo não contém uma biblioteca do Stoctave Player.",
+    "This file does not contain a Stoctave library.": "Este arquivo não contém uma biblioteca do Stoctave.",
     "New smart playlist…": "Nova playlist inteligente…", "Name": "Nome",
     "Smart playlist rules": "Regras da playlist inteligente", "Value": "Valor",
     "Include tracks that match every rule.": "Incluir faixas que correspondam a todas as regras.",
@@ -372,9 +372,9 @@ def translate(language, text):
 
 QT_PORTUGUESE = {
     "About": "Sobre",
-    "Quit Stoctave Player": "Sair do Stoctave Player",
-    "Stoctave Player is still in the tray. Choose Quit Stoctave Player to close it.":
-        "O Stoctave Player continua na área de notificação. Escolha Sair do Stoctave Player para encerrar.",
+    "Quit Stoctave": "Sair do Stoctave",
+    "Stoctave is still in the tray. Choose Quit Stoctave to close it.":
+        "O Stoctave continua na área de notificação. Escolha Sair do Stoctave para encerrar.",
     "Show album covers in the queue": "Mostrar capas dos álbuns na fila",
     "An offline-first desktop music player for local files, radio, and music servers.":
         "Um player de música para computador com foco no uso offline, rádio e servidores de música.",
@@ -385,13 +385,13 @@ QT_PORTUGUESE = {
     "Release notes": "Notas da versão",
     "View release on GitHub": "Ver versão no GitHub",
     "Source and credits": "Código-fonte e créditos",
-    "Stoctave Player {version} is available.": "O Stoctave Player {version} está disponível.",
+    "Stoctave {version} is available.": "O Stoctave {version} está disponível.",
     "You’re on the latest stable version.": "Você está na versão estável mais recente.",
-    "Checking for Stoctave Player updates…": "Procurando atualizações do Stoctave Player…",
-    "Stoctave Player {version} is available in Settings → About.": "O Stoctave Player {version} está disponível em Configurações → Sobre.",
-    "Downloading and verifying the Stoctave Player update…": "Baixando e verificando a atualização do Stoctave Player…",
-    "Close Stoctave Player and install version {version}? Stoctave Player will reopen after the update.":
-        "Fechar o Stoctave Player e instalar a versão {version}? O Stoctave Player reabrirá após a atualização.",
+    "Checking for Stoctave updates…": "Procurando atualizações do Stoctave…",
+    "Stoctave {version} is available in Settings → About.": "O Stoctave {version} está disponível em Configurações → Sobre.",
+    "Downloading and verifying the Stoctave update…": "Baixando e verificando a atualização do Stoctave…",
+    "Close Stoctave and install version {version}? Stoctave will reopen after the update.":
+        "Fechar o Stoctave e instalar a versão {version}? O Stoctave reabrirá após a atualização.",
     "Discover on Audius": "Descobrir no Audius",
     "Discover on Audius…": "Descobrir no Audius…",
     "Search Audius": "Buscar no Audius",

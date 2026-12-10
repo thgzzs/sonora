@@ -16,7 +16,7 @@ class WindowsMedia:
         self._condition = Condition()
         self._pending = None
         self._closed = False
-        Thread(target=self._run, name="Stoctave Player media session").start()
+        Thread(target=self._run, name="Stoctave media session").start()
 
     def update(self, metadata, state):
         with self._condition:

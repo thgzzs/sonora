@@ -1,4 +1,4 @@
-"""Capture Stoctave Player's Qt window with generated reference recordings."""
+"""Capture Stoctave's Qt window with generated reference recordings."""
 from __future__ import annotations
 
 import argparse
