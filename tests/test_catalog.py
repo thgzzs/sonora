@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from zipfile import ZipFile
 
+from sonora.backup import stage_archive
 from sonora.library import Catalog, clock, read_playlist
 from sonora.playback import PlayQueue
 
@@ -23,6 +26,70 @@ class CatalogTests(unittest.TestCase):
             year,disc,number,duration,codec,rate,depth,channels,bitrate,artwork,added,plays)
             VALUES (?,1,1,?,?,'Seasons','Various Artists','Ambient','2024',1,?,12300,'FLAC',96000,24,2,0,'',1,?)""",
             (path, title, artist, number, plays))
+
+    def test_restore_stages_and_relinks_before_replacing_live_catalog(self):
+        root = Path(self.tmp.name)
+        original = Path(self.db.track(self.first).path).resolve().parent
+        original.mkdir(parents=True)
+        song = original / "track-1.flac"
+        song.write_bytes(b"x")
+        self.db.write("UPDATE tracks SET path=?,mtime=? WHERE id=?", (str(song), song.stat().st_mtime_ns, self.first))
+        self.db.write("UPDATE tracks SET path=? WHERE id=?", (str(original / "track-2.flac"), self.second))
+        self.db.write("INSERT INTO roots(path) VALUES(?)", (str(original),))
+        self.db.rate(self.first, 4)
+        key = self.db.write("INSERT INTO playlists(name) VALUES('Backup')")
+        self.db.playlist_add(key, [self.first, self.first])
+        database = root / "snapshot.sqlite3"
+        self.db.export(database)
+        backup = root / "saved.zip"
+        with ZipFile(backup, "w") as archive:
+            archive.write(database, "library.sqlite3")
+        moved = root.resolve() / "Moved"
+        original.rename(moved)
+        active = Catalog(root / "target")
+        active.configure("preferences", {"theme": "Light"})
+        stage = stage_archive(backup, active.directory, lambda: False)
+        self.addCleanup(stage.directory.cleanup)
+        self.assertEqual(stage.roots(), [(str(original), False)])
+        self.assertEqual(stage.map_root(str(original), str(moved), lambda: False), (1, 1, False))
+        self.assertEqual(active.setting("preferences", {}), {"theme": "Light"})
+        self.assertTrue(stage.apply(active, lambda: False))
+        self.assertEqual(active.track(self.first).path, str(moved / song.name))
+        self.assertEqual(active.track(self.first).rating, 4)
+        self.assertEqual(active.tracks(playlist=key, ids=True), [self.first, self.first])
+
+    def test_damaged_backup_artwork_cannot_touch_current_catalog(self):
+        root = Path(self.tmp.name)
+        database = root / "snapshot.sqlite3"
+        self.db.export(database)
+        backup = root / "invalid.zip"
+        with ZipFile(backup, "w") as archive:
+            archive.write(database, "library.sqlite3")
+            archive.writestr("artwork/" + "a" * 64, b"bad")
+        with self.assertRaisesRegex(ValueError, "damaged artwork"):
+            stage_archive(backup, self.db.directory, lambda: False)
+        self.assertIsNotNone(self.db.track(self.first))
+
+    def test_restore_maps_a_folder_from_another_platform(self):
+        root = Path(self.tmp.name).resolve()
+        moved = root / "Moved"
+        moved.mkdir()
+        song = moved / "track-1.flac"
+        song.write_bytes(b"x")
+        original, separator = ("/offline/music", "/") if os.name == "nt" else ("R:\\Music", "\\")
+        self.db.write("UPDATE tracks SET path=?,mtime=? WHERE id=?",
+                      (original + separator + song.name, song.stat().st_mtime_ns, self.first))
+        self.db.write("INSERT INTO roots(path) VALUES(?)", (original,))
+        database = root / "snapshot.sqlite3"
+        self.db.export(database)
+        backup = root / "foreign.zip"
+        with ZipFile(backup, "w") as archive:
+            archive.write(database, "library.sqlite3")
+        stage = stage_archive(backup, root, lambda: False)
+        self.addCleanup(stage.directory.cleanup)
+        self.assertEqual(stage.roots(), [(original, False)])
+        self.assertEqual(stage.map_root(original, moved, lambda: False), (1, 0, False))
+        self.assertEqual(stage.catalog.track(self.first).path, str(song))
 
     def test_substring_search_update_and_grouping(self):
         self.assertEqual([t.id for t in self.db.tracks(search="fter Hall")], [self.first])
@@ -107,8 +174,11 @@ class CatalogTests(unittest.TestCase):
         third = rows[-1][0]
         self.assertTrue(reopened.playlist_reorder(key, [a, third], remove=[b]))
         reopened.playlist_add(key, [self.second])
-        self.assertFalse(reopened.undo_playlist(key))
+        self.assertTrue(reopened.undo_playlist(key))
+        self.assertEqual(reopened.tracks(playlist=key, ids=True), [self.first, self.first])
+        self.assertTrue(Catalog(self.tmp.name).undo_playlist(key, redo=True))
         self.assertEqual(reopened.tracks(playlist=key, ids=True), [self.first, self.first, self.second])
+        self.assertFalse(reopened.undo_playlist(key, redo=True))
 
     def test_playlist_duplicates_reorder_remove_and_smart(self):
         pid = self.db.write("INSERT INTO playlists(name) VALUES ('Collected')")

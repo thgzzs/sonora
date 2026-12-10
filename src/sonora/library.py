@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterable
 from contextlib import closing
 from dataclasses import dataclass, fields
 from difflib import SequenceMatcher, get_close_matches
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from urllib.parse import quote
 
 import mutagen
@@ -113,7 +113,7 @@ class FolderRelinkMatch:
 
 @dataclass(frozen=True, slots=True)
 class FolderRelinkPreview:
-    original: Path
+    original: PurePath
     replacement: Path
     matches: tuple[FolderRelinkMatch, ...]
     checks: tuple[tuple[Path, tuple[int, ...]], ...]
@@ -159,8 +159,9 @@ def file_digest(path, info, stopped):
 
 
 def path_range(path):
-    prefix = str(path).rstrip(os.sep) + os.sep
-    return prefix, prefix[:-1] + chr(ord(os.sep) + 1)
+    separator = "\\" if isinstance(path, PureWindowsPath) else "/" if isinstance(path, PurePosixPath) else os.sep
+    prefix = str(path).rstrip(separator) + separator
+    return prefix, prefix[:-1] + chr(ord(separator) + 1)
 
 
 def track_values(file, discover, artwork_dir):
@@ -402,6 +403,7 @@ class Catalog:
                                "server_id": "TEXT NOT NULL DEFAULT ''", "remote_id": "TEXT NOT NULL DEFAULT ''",
                                "remote_album": "TEXT NOT NULL DEFAULT ''", "remote_cover": "TEXT NOT NULL DEFAULT ''"},
                     "playlists": {"folder": "TEXT NOT NULL DEFAULT ''", "cover": "TEXT NOT NULL DEFAULT ''"},
+                    "playlist_undo": {"undone": "INTEGER NOT NULL DEFAULT 0"},
                     "online_details": {"recording_id": "TEXT NOT NULL DEFAULT ''", "attached_lyrics": "TEXT NOT NULL DEFAULT ''"},
                     "radio_stations": {"directory_id": "TEXT NOT NULL DEFAULT ''", "alternate": "TEXT NOT NULL DEFAULT ''",
                                        "rating": "INTEGER NOT NULL DEFAULT 0 CHECK(rating BETWEEN 0 AND 5)"},
@@ -794,7 +796,8 @@ class Catalog:
         rows = self.query("""
             SELECT t.id,t.title,t.artist,t.album,t.path
             FROM track_search JOIN tracks t ON t.id=track_search.rowid
-            WHERE track_search MATCH ? AND t.missing=0 AND t.server_id='' LIMIT 120
+            WHERE track_search MATCH ? AND t.missing=0 AND t.server_id=''
+            ORDER BY bm25(track_search,8,5,3,2,0,2), t.id LIMIT 120
         """, (match,))
         ranked = []
         for key, title, artist, album, path in rows:
@@ -850,14 +853,16 @@ class Catalog:
         return (playlist, key, None, position) if key > 0 else (playlist, None, -key, position)
 
     def playlist_add(self, playlist, track_ids):
+        track_ids = tuple(track_ids)
         if not track_ids:
             return
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            original = self.playlist_order(db, playlist)
             position = db.execute("SELECT coalesce(max(position)+1,0) FROM playlist_tracks WHERE playlist=?", (playlist,)).fetchone()[0]
             db.executemany(PLAYLIST_INSERT,
                            (self.playlist_entry(playlist, key, position + index) for index, key in enumerate(track_ids)))
-            db.execute("DELETE FROM playlist_undo WHERE playlist=?", (playlist,))
+            self.save_playlist_edit(db, playlist, original, self.playlist_order(db, playlist))
 
     def playlist_reorder(self, playlist, item_ids, remove=(), *, expected=None):
         with closing(self.connect()) as db, db:
@@ -874,37 +879,50 @@ class Catalog:
             db.executemany("DELETE FROM playlist_tracks WHERE playlist=? AND id=?", ((playlist, key) for key in remove))
             db.executemany("UPDATE playlist_tracks SET position=? WHERE playlist=? AND id=?",
                            ((index, playlist, key) for index, key in enumerate(item_ids)))
-            db.execute("INSERT OR REPLACE INTO playlist_undo VALUES(?,?,?)",
-                       (playlist, json.dumps(original), json.dumps(committed)))
+            self.save_playlist_edit(db, playlist, original, committed)
             return True
+
+    @staticmethod
+    def save_playlist_edit(db, playlist, original, committed):
+        db.execute("INSERT OR REPLACE INTO playlist_undo(playlist,original,committed,undone) VALUES(?,?,?,0)",
+                   (playlist, json.dumps(original), json.dumps(committed)))
 
     @staticmethod
     def playlist_order(db, playlist):
         return db.execute("SELECT id,coalesce(track,-station) FROM playlist_tracks WHERE playlist=? ORDER BY position,id",
                           (playlist,)).fetchall()
 
-    def can_undo_playlist(self, playlist):
-        return bool(self.query("SELECT 1 FROM playlist_undo WHERE playlist=?", (playlist,)))
+    def can_undo_playlist(self, playlist, *, redo=False):
+        return bool(self.query("SELECT 1 FROM playlist_undo WHERE playlist=? AND undone=?", (playlist, int(redo))))
 
-    def undo_playlist(self, playlist):
+    def undo_playlist(self, playlist, *, redo=False):
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            saved = db.execute("SELECT original,committed FROM playlist_undo WHERE playlist=?", (playlist,)).fetchone()
+            saved = db.execute("SELECT original,committed FROM playlist_undo WHERE playlist=? AND undone=?",
+                               (playlist, int(redo))).fetchone()
             actual = self.playlist_order(db, playlist)
-            if not saved or json.dumps(actual) != saved[1]:
+            if not saved or json.dumps(actual) != saved[0 if redo else 1]:
                 return False
-            original = json.loads(saved[0])
+            target = json.loads(saved[1 if redo else 0])
             kept = dict(actual)
-            removed = {track for key, track in original if key not in kept}
-            for track in removed:
+            missing = {track for key, track in target if kept.get(key) != track}
+            for track in missing:
                 table = "radio_stations" if track < 0 else "tracks"
                 if not db.execute(f"SELECT 1 FROM {table} WHERE id=?", (abs(track),)).fetchone():
                     return False
-            db.executemany("UPDATE playlist_tracks SET position=? WHERE playlist=? AND id=?",
-                           ((position, playlist, key) for position, (key, _) in enumerate(original) if key in kept))
-            db.executemany(PLAYLIST_INSERT, (self.playlist_entry(playlist, track, position)
-                           for position, (key, track) in enumerate(original) if key not in kept))
-            db.execute("DELETE FROM playlist_undo WHERE playlist=?", (playlist,))
+            selected = dict(target)
+            db.executemany("DELETE FROM playlist_tracks WHERE playlist=? AND id=?",
+                           ((playlist, key) for key, track in actual if selected.get(key) != track))
+            restored = []
+            for position, (key, track) in enumerate(target):
+                if kept.get(key) == track:
+                    db.execute("UPDATE playlist_tracks SET position=? WHERE playlist=? AND id=?", (position, playlist, key))
+                else:
+                    key = db.execute(PLAYLIST_INSERT, self.playlist_entry(playlist, track, position)).lastrowid
+                restored.append((key, track))
+            column = "committed" if redo else "original"
+            db.execute(f"UPDATE playlist_undo SET {column}=?,undone=? WHERE playlist=?",
+                       (json.dumps(restored), int(not redo), playlist))
             return True
 
     def mark_played(self, track_id):
@@ -1018,7 +1036,9 @@ class Catalog:
             return update_availability(db, rows, status, stopped)
 
     def prepare_root_relink(self, original, replacement, stopped):
-        original, replacement = Path(original), Path(replacement).resolve(strict=True)
+        original = original if isinstance(original, PurePath) else Path(original)
+        replacement = Path(replacement).resolve(strict=True)
+        source_type = type(original)
         if (not replacement.is_dir() or original == replacement or original in replacement.parents
                 or replacement in original.parents):
             raise ValueError("Choose a different folder outside the original location.")
@@ -1041,8 +1061,8 @@ class Catalog:
                         return None
                     after = name
                     try:
-                        target = replacement / Path(source or name).relative_to(original)
-                        cue_target = replacement / Path(cue).relative_to(original) if cue else None
+                        target = replacement.joinpath(*source_type(source or name).relative_to(original).parts)
+                        cue_target = replacement.joinpath(*source_type(cue).relative_to(original).parts) if cue else None
                         if not target.resolve().is_relative_to(replacement):
                             raise ValueError()
                         info = target.stat()
