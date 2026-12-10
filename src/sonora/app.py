@@ -131,6 +131,7 @@ class Window(QMainWindow):
         self.radio_tried = set()
         self.radio_retry_at = self.radio_start_by = None
         self.counted = False
+        self.listenbrainz = None
         self.position = self.saved_position
         self.volume = min(100, max(0, self.settings.get("volume", 74)))
         self.muted = self.settings.get("muted", False)
@@ -1288,6 +1289,13 @@ class Window(QMainWindow):
             self.pager(layout, len(events) > size)
         layout.addStretch()
 
+    def configure_listenbrainz(self, parent):
+        if self.listenbrainz is None:
+            from .listenbrainz_ui import ListenSync
+
+            self.listenbrainz = ListenSync(self)
+        self.listenbrainz.settings(parent)
+
     def remove_listening_plays(self, listing):
         self.db.remove_history_events(item.data(Qt.ItemDataRole.UserRole)[0] for item in listing.selectedItems())
         if self.group_page and not self.db.history_events(self.group_page * 75, 1):
@@ -1902,6 +1910,8 @@ class Window(QMainWindow):
                 self.open_track(ids[offset])
 
     def open_track(self, key, *, playing=True, offset=0, after_eos=False):
+        if self.listenbrainz:
+            self.listenbrainz.reset_track()
         self.queue_dirty = True
         track = self.db.track(key)
         self.radio_retry_at = self.radio_start_by = None
@@ -2130,6 +2140,8 @@ class Window(QMainWindow):
                     self.queue_dirty = True
                     self.current = track
                     self.counted = False
+                    if self.listenbrainz:
+                        self.listenbrainz.reset_track()
                     self.lyrics = self.track_lyrics(track)
                     self.prepare_following()
                     self.update_transport()
@@ -2154,10 +2166,15 @@ class Window(QMainWindow):
                 self.position = current_position
             if (self.is_playing and not self.counted and (not self.current.server_id or self.engine.remote_ready)
                     and self.position >= min(1000, self.current.duration // 2 or 1000)):
-                self.db.mark_played(self.current.id)
+                event = self.db.mark_played(self.current.id)
+                if self.listenbrainz:
+                    self.listenbrainz.event = event
                 self.counted = True
             self.refresh_clock()
             now = time.monotonic()
+            if self.listenbrainz:
+                self.listenbrainz.observe(self.current, self.position, now,
+                    self.is_playing and (not self.current.server_id or self.engine.remote_ready))
             if self.output_label and self.output_label.isVisible() and now - self.signal_polled_at >= .5:
                 self.signal_polled_at = now
                 value = self.engine.signal_format() or "Negotiated sink input unavailable"
@@ -2280,6 +2297,8 @@ class Window(QMainWindow):
 
     def seek(self, position):
         if self.can_seek() and not self.closing:
+            if self.listenbrainz:
+                self.listenbrainz.listen.previous = None
             position = max(0, min(position, self.current.duration))
             previous_position = self.position
             if self.engine.wanted == playback.Gst.State.NULL:
@@ -3515,6 +3534,7 @@ class Window(QMainWindow):
 
     def manage_playlist(self, key):
         from .portable_ui import export_portable
+        from .server_playlist_ui import export_playlist as export_server_playlist
 
         data = self.db.query("SELECT name,rules,folder,cover FROM playlists WHERE id=?", (key,))
         if not data:
@@ -3567,6 +3587,8 @@ class Window(QMainWindow):
         menu.addAction(self.text("Duplicate"), duplicate)
         menu.addAction(self.text("Export…"), lambda: self.export_playlist(key, name))
         menu.addAction(self.text("Export portable playlist"), lambda: export_portable(self, key, name))
+        if self.db.music_servers():
+            menu.addAction(self.text("Copy to music server…"), lambda: export_server_playlist(self, key, name))
         menu.addSeparator()
         menu.addAction(self.text("Delete…"), delete)
         menu.exec(self.cursor().pos())
@@ -4136,6 +4158,8 @@ class Window(QMainWindow):
         self.save_timer.stop()
         self.rescan_timer.stop()
         self.update_timer.stop()
+        if self.listenbrainz:
+            self.listenbrainz.stop()
         self.pending_imports.clear()
         self.scan_callbacks.clear()
         waiting = False

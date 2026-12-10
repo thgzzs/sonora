@@ -1,0 +1,180 @@
+"""Issue #11 tests for optional enrichment, history and format interchange."""
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from threading import Event
+from urllib.parse import parse_qs, urlsplit
+from unittest.mock import Mock, patch
+
+from sonora import discovery_extras, fingerprint, server_playlists, station_list
+from sonora.library import Catalog, MusicServer
+from sonora.listenbrainz import ElapsedListen, ListenBrainz, Rejected, deliver, queue_listen
+from sonora.navidrome import Subsonic
+from sonora.online import LookupError, OnlineClient
+
+RECORDING = "12169e15-ee17-4e29-98d9-099fd7a629e7"
+RELEASE = "c93e17e6-8e4d-47c1-9b94-0eaaa87e4631"
+STATION = "9f6a442e-6372-49b0-9d45-892c57fa0602"
+PROFILE = MusicServer("source", "Home server", "https://music.example", "listener")
+
+
+class RoadmapOnlineTests(unittest.TestCase):
+    def test_acoustid_post_omits_path_and_reuses_musicbrainz_release_preview(self):
+        answers = [
+            {"status": "ok", "results": [{"score": .98, "recordings": [{"id": RECORDING, "title": "Song"}]}]},
+            {"id": RECORDING, "title": "Song", "length": 72000,
+             "releases": [{"id": RELEASE, "title": "Album"}]},
+        ]
+        opener = Mock(side_effect=[io.BytesIO(json.dumps(reply).encode()) for reply in answers])
+        client = OnlineClient(opener)
+        progress = Event()
+        with patch.object(fingerprint, "calculate", return_value=(72, "AQADtFKe4L38LHY76OX")):
+            self.assertEqual(fingerprint.matches(client, "fpcalc", "/music/private.wav", "private-key", progress)[0][0],
+                             RECORDING)
+        request = opener.call_args.args[0]
+        self.assertNotIn("private-key", request.full_url)
+        self.assertNotIn(b"private.wav", request.data)
+        self.assertEqual(parse_qs(request.data.decode())["duration"], ["72"])
+        self.assertFalse(client.cache)
+        track = Mock(album="Album", duration=72000)
+        [(release, _, fields)] = client.recording_releases(RECORDING, track, progress)
+        self.assertEqual((release, fields["recording_id"]), (RELEASE, RECORDING))
+        self.assertEqual(urlsplit(opener.call_args.args[0].full_url).path, "/ws/2/recording/" + RECORDING)
+
+    def test_station_list_round_trip_retains_existing_identity_and_omits_private_urls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            first, second = Catalog(path / "first"), Catalog(path / "second")
+            export = path / "stations.json"
+            first.station("https://radio.example/changed?token=private", "Directory", saved=True, directory_id=STATION)
+            first.station("https://radio.example/manual", "Direct", saved=True)
+            first.station("https://radio.example/private?key=secret", "Private", saved=True)
+            existing = second.station("https://radio.example/old", "My name", directory_id=STATION)
+            self.assertEqual(station_list.export_stations(first, export, lambda: False), (2, 1))
+            self.assertNotIn("secret", export.read_text())
+            self.assertNotIn("token=private", export.read_text())
+            found = station_list.read_stations(export)
+            self.assertEqual(station_list.import_stations(second, found, lambda: False), 2)
+            self.assertIn(existing, [track.id for track in second.stations()])
+            self.assertEqual(second.track(existing).title, "My name")
+            self.assertIsNone(station_list.import_stations(second, found, lambda: True))
+            self.assertEqual(len(second.stations()), 2)
+
+    def test_listen_boundary_skips_jumps_and_preserves_original_start(self):
+        listen = ElapsedListen()
+        for idx, position in enumerate((0, 250, 500, 30_000, 30_250, 30_500)):
+            self.assertEqual(listen.advance(position, (idx + 1) / 4, 100 + idx, 2000), idx == 5)
+        self.assertEqual((listen.started, listen.heard), (101, 1000))
+
+    def test_pending_listens_survive_offline_and_never_cross_accounts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = Catalog(directory)
+            db.save_music_server(PROFILE)
+            track, = db.server_tracks(PROFILE, [{"id": "external-id", "title": "Song", "artist": "Artist"}])
+            db.apply_online_details([track], recording=RECORDING)
+            event = db.mark_played(track.id)
+            queue_listen(db, "primary", event, track, 1000)
+            queue_listen(db, "primary", event, track, 1000)
+            db = Catalog(directory)
+            client = Mock()
+            stop = Event()
+            clock = Mock(return_value=1500)
+            self.assertEqual(deliver(db, "different", "mock-token", client, stop, clock=clock), "")
+            client.submit.assert_not_called()
+            client.submit.side_effect = Rejected("rate limit", status=429, delay=90)
+            self.assertEqual(deliver(db, "primary", "mock-token", client, stop, clock=clock), "retry")
+            payload = client.submit.call_args.args[1]
+            self.assertEqual(payload["listened_at"], 1000)
+            self.assertEqual(payload["track_metadata"]["additional_info"]["recording_mbid"], RECORDING)
+            self.assertNotIn("external-id", json.dumps(payload))
+            self.assertNotIn("music.example", json.dumps(payload))
+            client.submit.reset_mock(side_effect=True)
+            clock.return_value = 1589
+            self.assertEqual(deliver(db, "primary", "mock-token", client, stop, clock=clock), "")
+            clock.return_value = 1590
+            self.assertEqual(deliver(db, "primary", "mock-token", client, stop, clock=clock), "sent")
+            self.assertEqual(client.submit.call_args.args[1], payload)
+            self.assertFalse(db.query("SELECT event FROM listenbrainz_pending"))
+            queue_listen(db, "primary", event, track, 1000)
+            db.remove_history_events([event])
+            self.assertFalse(db.query("SELECT event FROM listenbrainz_pending"))
+            self.assertFalse(db.history_events())
+
+    def test_listenbrainz_uses_authorization_header_and_validates_account(self):
+        opener = Mock(return_value=io.BytesIO(b'{"valid":true,"user_name":"account"}'))
+        self.assertEqual(ListenBrainz(opener).validate("a-private-token", Event()), "account")
+        sent = opener.call_args.args[0]
+        self.assertEqual(sent.headers["Authorization"], "Token a-private-token")
+        self.assertNotIn("a-private-token", sent.full_url)
+
+    def test_recommendations_match_confirmed_recording_without_sending_library_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = Catalog(directory)
+            db.save_music_server(PROFILE)
+            track, = db.server_tracks(PROFILE, [{"id": "song", "title": "Different tag", "artist": "Artist"}])
+            db.apply_online_details([track], recording=RECORDING)
+            service = Mock()
+            service.request.side_effect = [
+                {"playlists": [{"playlist": {"identifier": f"https://listenbrainz.org/playlist/{RELEASE}", "title": "Jams"}}]},
+                {"playlist": {"track": [
+                    {"title": "Song", "creator": "Artist", "identifier": [f"https://musicbrainz.org/recording/{RECORDING}"]},
+                    {"title": "Other", "creator": "Nobody", "identifier": ["https://example.invalid/recording/test"]},
+                ]}},
+            ]
+            stop = Event()
+            self.assertEqual(discovery_extras.created_for("name", stop, service), [(RELEASE, "Jams")])
+            self.assertEqual(discovery_extras.recommendations(RELEASE, db, stop, service), [
+                ("Song", "Artist", RECORDING, track.id), ("Other", "Nobody", "", None)])
+            for call in service.request.call_args_list:
+                self.assertIsNone(call.args[1])
+                self.assertNotIn("Different tag", call.args[0])
+
+    def test_external_bookmarks_accept_only_designated_https_links(self):
+        self.assertEqual(discovery_extras.bookmark("https://artist.bandcamp.com/album/name?private-key=1"),
+                         ("Bandcamp", "https://artist.bandcamp.com/album/name/"))
+        self.assertEqual(discovery_extras.bookmark("https://www.mixcloud.com/artist/mix/"),
+                         ("Mixcloud", "https://www.mixcloud.com/artist/mix/"))
+        for url in ("file:///test", "https://mixcloud.com.example/dj/show", "https://secret@mixcloud.com/dj/show"):
+            with self.assertRaises(LookupError):
+                discovery_extras.bookmark(url)
+
+    def test_playlist_creation_uses_form_post_and_preserves_duplicate_ids(self):
+        def respond(request, **_):
+            endpoint = urlsplit(request.full_url).path.split("/")[-1]
+            if endpoint == "ping.view":
+                result = {"type": "navidrome"}
+            elif endpoint == "getOpenSubsonicExtensions.view":
+                result = {"openSubsonicExtensions": [{"name": "formPost", "versions": [1]}]}
+            elif endpoint == "createPlaylist.view":
+                self.assertEqual(request.get_method(), "POST")
+                self.assertFalse(urlsplit(request.full_url).query)
+                self.assertEqual(parse_qs(request.data.decode())["songId"], ["one", "two", "one"])
+                result = {"playlist": {"id": "new"}}
+            elif endpoint == "getPlaylist.view":
+                result = {"playlist": {"id": "new", "entry": [{"id": key} for key in ("one", "two", "one")]}}
+            return io.BytesIO(json.dumps({"subsonic-response": {"status": "ok", **result}}).encode())
+
+        client = Subsonic(PROFILE, "secret", respond)
+        self.assertEqual(server_playlists.create_snapshot(client, "Snapshot", ["one", "two", "one"], Event()), "new")
+        client.server_type = "other"
+        with self.assertRaisesRegex(LookupError, "verified for Navidrome"):
+            server_playlists.listing(client, Event())
+
+    def test_legacy_empty_artist_search_falls_back_to_the_grouped_artist_index(self):
+        calls = []
+
+        def respond(request, **_):
+            endpoint = urlsplit(request.full_url).path.rsplit("/", 1)[-1]
+            calls.append(endpoint)
+            if endpoint == "search3.view":
+                result = {"searchResult3": {}}
+            else:
+                result = {"artists": {"index": [{"artist": [{"id": "one"}]}, {"artist": [{"id": "two"}]}]}}
+            return io.BytesIO(json.dumps({"subsonic-response": {"status": "ok", **result}}).encode())
+
+        client = Subsonic(PROFILE, "fixture", respond)
+        self.assertEqual(client.browse(Event(), "Artists"), [{"id": "one"}, {"id": "two"}])
+        self.assertEqual(client.browse(Event(), "Artists", 1), [{"id": "two"}])
+        self.assertEqual(calls, ["search3.view", "getArtists.view", "getArtists.view"])

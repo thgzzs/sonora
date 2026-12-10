@@ -149,6 +149,15 @@ jobs:
             })
           }
           $report | ConvertTo-Json -Depth 5 | Tee-Object -FilePath 'dist/package-sizes.json'
+      - name: Prepare the issue 11 performance baseline
+        shell: pwsh
+        run: |
+          $baseline = '06ea9b0d0100d52eba2ee79d6b351f1a36fb1e5d'
+          git fetch --no-tags --depth=1 origin $baseline
+          if ($LASTEXITCODE -ne 0) { throw "Could not fetch the performance baseline" }
+          git archive --format=zip --output=dist/online-baseline.zip $baseline src
+          if ($LASTEXITCODE -ne 0) { throw "Could not extract the performance baseline" }
+          Expand-Archive -Path dist/online-baseline.zip -DestinationPath dist/online-baseline
       - name: Run packaged Windows desktop and codec smoke tests
         timeout-minutes: 4
         shell: pwsh
@@ -187,6 +196,10 @@ jobs:
           Remove-Item Env:SONORA_TEST_TLS_CERT, Env:SONORA_TEST_TLS_KEY
           & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_navidrome.py -v
           if ($LASTEXITCODE -ne 0) { throw "Portable music server tests failed" }
+          & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_roadmap_online.py -v
+          if ($LASTEXITCODE -ne 0) { throw "Portable issue 11 checks failed" }
+          & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_portable_playlists.py -v
+          if ($LASTEXITCODE -ne 0) { throw "Portable mixed playlist round trip failed" }
           Remove-Item Env:SONORA_TEST_HTTP
           & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_updates_discovery.py -v
           if ($LASTEXITCODE -ne 0) { throw "Portable update and discovery checks failed" }
@@ -237,6 +250,28 @@ jobs:
           } finally {
             if (!$launcher.HasExited) { Stop-Process -Id $launcher.Id }
           }
+      - name: Compare Windows offline and audio performance
+        timeout-minutes: 4
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $base = (Resolve-Path 'dist/verify-package/Sonora').Path
+          $env:PATH = "$base\runtime\bin;$env:SystemRoot\System32;$env:SystemRoot"
+          $env:PYTHONHOME = "$base\runtime"
+          $env:QT_PLUGIN_PATH = "$base\runtime\share\qt6\plugins"
+          $env:GI_TYPELIB_PATH = "$base\runtime\lib\girepository-1.0"
+          $env:GIO_EXTRA_MODULES = "$base\runtime\lib\gio\modules"
+          $env:GST_PLUGIN_SYSTEM_PATH_1_0 = "$base\runtime\lib\gstreamer-1.0"
+          $env:GST_PLUGIN_SCANNER_1_0 = "$base\runtime\libexec\gstreamer-1.0\gst-plugin-scanner.exe"
+          $env:GST_REGISTRY_1_0 = Join-Path $env:RUNNER_TEMP 'sonora-audio-only-registry.bin'
+          $env:QT_QPA_PLATFORM = 'windows'
+          $env:NO_PROXY = '127.0.0.1,localhost'
+          $env:PYTHONPATH = (Resolve-Path dist/online-baseline/src).Path
+          & "$base\runtime\bin\python.exe" tools/online_benchmark.py dist/audio-tests/fixture.wav --output dist/windows-online-baseline.json
+          if ($LASTEXITCODE -ne 0) { throw "Could not measure the baseline with the portable runtime" }
+          Remove-Item Env:PYTHONPATH
+          & "$base\runtime\bin\python.exe" tools/online_benchmark.py dist/audio-tests/fixture.wav --package dist/Sonora-Windows-x64.zip --output dist/windows-online-current.json
+          if ($LASTEXITCODE -ne 0) { throw "Could not measure the portable build" }
       - uses: actions/upload-artifact@v4
         with:
           name: Sonora-Windows-x64
@@ -249,5 +284,7 @@ jobs:
           path: |
             dist/Sonora-Windows-x64.7z
             dist/package-sizes.json
+            dist/windows-online-baseline.json
+            dist/windows-online-current.json
           if-no-files-found: error
           compression-level: 0

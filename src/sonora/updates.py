@@ -272,8 +272,8 @@ def install_on_exit(root, directory, data_directory):
 
 
 OFFLINE_NOTES = (
-    Release("0.7.0", "Development preview. Explore gains source selection, "
-                    "with portable playlists, attached lyrics, and an updated music server connector.", preview=True),
+    Release("0.7.0", "Development preview. Explore gains source selection, portable playlists, Navidrome playlist "
+                    "transfer, station lists, optional file identification and ListenBrainz.", preview=True),
     Release("0.6.1", "Search online from the main search bar. Discover searches Audius and queues tracks "
                     "without starting playback. Radio plays directly and has a connection check. Album views, "
                     "Settings, and listening history have updated controls."),

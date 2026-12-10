@@ -17,7 +17,8 @@ DIRECTORY = "9f6a442e-6372-49b0-9d45-892c57fa0602"
 class PortablePlaylistTests(unittest.TestCase):
     def test_mixed_playlist_reopens_after_a_move_and_preserves_offline_references(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
+            # The scanner canonicalizes paths. Windows can return a short-name temp directory.
+            root = Path(temporary).resolve()
             source, other = Catalog(root / "old-profile"), Catalog(root / "fresh-profile")
             old = root / "old-folder"
             old.mkdir()
@@ -25,8 +26,9 @@ class PortablePlaylistTests(unittest.TestCase):
             with wave.open(str(media), "wb") as fixture:
                 fixture.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
                 fixture.writeframes(b"\0\0" * 8000)
-            scan(source, [media], playback, lambda *_: None, lambda: False)
-            local = source.file_track_ids(str(media))[0]
+            scanned = scan(source, [media], playback, lambda *_: None, lambda: False)
+            self.assertEqual(scanned[:3], (1, 0, 0), scanned)
+            [local] = source.file_track_ids(str(media))
             source.save_music_server(SERVER)
             source.save_music_server(AUDIUS)
             remote, = source.server_tracks(SERVER, [{"id": "library/song", "title": "Remote"}])
@@ -50,7 +52,8 @@ class PortablePlaylistTests(unittest.TestCase):
             files, unavailable = portable.media_to_scan(document, folders, lambda: False)
             self.assertEqual(unavailable, ())
             self.assertEqual(files, [str(moved / media.name)])
-            scan(other, files, playback, lambda *_: None, lambda: False)
+            rescanned = scan(other, files, playback, lambda *_: None, lambda: False)
+            self.assertEqual(rescanned[:3], (1, 0, 0), rescanned)
             imported = portable.import_playlist(other, document, folders, {}, lambda: False)
             tracks = other.tracks(playlist=imported, limit=-1)
             self.assertEqual([track.id for track in tracks], [tracks[i].id for i in (0, 1, 0, 3, 4, 1)])

@@ -16,7 +16,8 @@ from .identity import APP_AGENT
 
 RADIO_BROWSER = "https://all.api.radio-browser.info"
 RADIO_FALLBACK = "https://de1.api.radio-browser.info"
-INTERVAL = {"MusicBrainz": 1.1, "Cover Art Archive": 1.1, "LRCLIB": 1.1, "Radio Browser": 1.1, "Audius": 1.0}
+INTERVAL = {"MusicBrainz": 1.1, "Cover Art Archive": 1.1, "LRCLIB": 1.1, "Radio Browser": 1.1, "Audius": 1.0,
+            "AcoustID": 1.0}
 HOSTS = {"musicbrainz.org", "coverartarchive.org", "lrclib.net", "archive.org", "de1.api.radio-browser.info", "all.api.radio-browser.info", "api.audius.co"}
 
 
@@ -26,6 +27,8 @@ class LookupError(ValueError):
 
 class ProviderRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if req.data is not None:
+            raise LookupError("The provider redirected a private request.")
         target = urlsplit(newurl)
         archive = target.hostname == "archive.org" or (target.hostname or "").endswith(".archive.org")
         if not (target.hostname in HOSTS or archive) or target.scheme not in ("http", "https"):
@@ -82,7 +85,8 @@ class OnlineClient:
                 _, (_, evicted) = self.cache.popitem(last=False)
                 self.cache_size -= len(evicted)
 
-    def request(self, provider, url, canceled, *, limit=1_048_576, cache=True):
+    def request(self, provider, url, canceled, *, limit=1_048_576, cache=True, body=None):
+        cache = cache and body is None
         deadline = monotonic() + 15
         lock = self.locks[provider]
         while not canceled.is_set() and monotonic() < deadline:
@@ -94,7 +98,7 @@ class OnlineClient:
             if cache and (payload := self.cached(url)) is not None:
                 return payload
             accept = "image/*" if provider == "Cover Art Archive" else "application/json"
-            request = Request(url, headers={"User-Agent": APP_AGENT, "Accept": accept})
+            request = Request(url, data=body, headers={"User-Agent": APP_AGENT, "Accept": accept})
             request_timeout = 7 if provider in ("Audius", "Radio Browser") else 5
             for attempt in range(2):
                 now = monotonic()
@@ -139,9 +143,9 @@ class OnlineClient:
                     raise LookupError("The provider returned more data than the player can preview.")
         raise LookupError("Lookup canceled or timed out.")
 
-    def data(self, provider, url, canceled, *, cache=True):
+    def data(self, provider, url, canceled, *, cache=True, body=None):
         try:
-            return json.loads(self.request(provider, url, canceled, cache=cache))
+            return json.loads(self.request(provider, url, canceled, cache=cache, body=body))
         except (UnicodeError, json.JSONDecodeError):
             raise LookupError(f"{provider} returned an unreadable result.") from None
 
@@ -164,6 +168,12 @@ class OnlineClient:
         if not data["recordings"] and confirmed_miss is not None and not canceled.is_set():
             confirmed_miss()
         return recording_choices(data, track)
+
+    def recording_releases(self, identity, track, canceled):
+        identity = str(UUID(identity))
+        url = f"https://musicbrainz.org/ws/2/recording/{identity}?inc=artist-credits%2Breleases&fmt=json"
+        data = self.data("MusicBrainz", url, canceled)
+        return recording_choices({"recordings": [data]}, track)
 
     def cover(self, release, canceled):
         try:

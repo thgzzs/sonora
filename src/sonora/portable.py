@@ -94,14 +94,7 @@ def read_entry(row):
 
 
 def load_playlist(path):
-    with Path(path).open("rb") as source:
-        raw = source.read(MAX_BYTES + 1)
-    if len(raw) > MAX_BYTES:
-        raise ValueError("The portable playlist exceeds the file size limit.")
-    try:
-        data = json.loads(raw)
-    except (ValueError, UnicodeError, RecursionError):
-        raise ValueError("The portable playlist is not valid JSON.") from None
+    data = read_document(path)
     if (not isinstance(data, dict) or data.get("format") != FORMAT
             or type(data.get("version")) is not int or data["version"] != 1):
         raise ValueError("Choose a version 1 Stoctave playlist.")
@@ -111,8 +104,18 @@ def load_playlist(path):
     return PortablePlaylist(text(data.get("name")) or "Imported playlist", tuple(map(read_entry, rows)))
 
 
+def read_document(path):
+    with Path(path).open("rb") as source:
+        raw = source.read(MAX_BYTES + 1)
+    if len(raw) > MAX_BYTES:
+        raise ValueError("The portable playlist exceeds the file size limit.")
+    try:
+        return json.loads(raw)
+    except (ValueError, UnicodeError, RecursionError):
+        raise ValueError("The portable playlist is not valid JSON.") from None
+
+
 def write_playlist(catalog, key, name, destination, stopped):
-    target = Path(destination)
     entries = []
     for offset in range(0, MAX_ENTRIES + PAGE, PAGE):
         if stopped():
@@ -137,7 +140,12 @@ def write_playlist(catalog, key, name, destination, stopped):
                 raise ValueError("The portable playlist exceeds the entry limit.")
         if len(tracks) < PAGE:
             break
-    blob = json.dumps(dict(format=FORMAT, version=1, name=name[:250], entries=entries), ensure_ascii=False, indent=2)
+    return write_document(destination, dict(format=FORMAT, version=1, name=name[:250], entries=entries), stopped)
+
+
+def write_document(destination, data, stopped):
+    target = Path(destination)
+    blob = json.dumps(data, ensure_ascii=False, indent=2)
     encoded = (blob + "\n").encode("utf-8")
     if len(encoded) > MAX_BYTES:
         raise ValueError("The portable playlist exceeds the file size limit.")
@@ -201,6 +209,7 @@ def add_station(db, entry):
     if directory:
         cataloged = db.execute("SELECT id FROM radio_stations WHERE directory_id=? ORDER BY id LIMIT 1", (directory,)).fetchone()
         if cataloged:
+            db.execute("UPDATE radio_stations SET saved=1 WHERE id=?", cataloged)
             return -cataloged[0]
     if not address:
         token = directory or hashlib.sha256(entry["title"].encode()).hexdigest()

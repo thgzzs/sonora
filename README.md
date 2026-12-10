@@ -56,6 +56,8 @@ Use the system Python when creating the environment so it can see the distributi
 - Type a query in the main search bar and select **Search online**, or open **Explore → Discover**. The source selector defaults to Audius and also lists connected music servers. Queuing keeps a track reference. Stoctave resolves its audio when you play it.
 - **Listening history** supports removing selected plays or clearing all history and play counts. **Settings → Library** links to history, watched folders, and backup controls.
 - Use **Explore → Music servers** to browse a Navidrome collection. Queue its tracks beside local files, or save both in the same Stoctave playlist. Stoctave starts offline and keeps saved track references when the server is unavailable.
+- **Import server playlist** and **Copy to music server** transfer one-way Navidrome snapshots. **Radio → Station library** imports, edits and exports saved stations. **Explore → Links** keeps album and show links and can open public ListenBrainz recommendations.
+- **Identify this file** can use an installed Chromaprint helper and an AcoustID application key. **Settings → Library → ListenBrainz** offers optional listening-history submissions and shows the pending queue.
 
 ## Test and build
 
