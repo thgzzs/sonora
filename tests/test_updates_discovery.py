@@ -82,7 +82,7 @@ class UpdatesDiscoveryTests(unittest.TestCase):
         self.assertEqual(release.asset, older)
 
     @unittest.skipUnless(sys.platform == "win32", "requires Windows PowerShell")
-    def test_windows_installer_replaces_only_runtime_and_launcher(self):
+    def test_windows_installer_replaces_managed_files_and_keeps_user_files(self):
         system = Path(os.environ["SystemRoot"]) / "System32"
         shell = system / "WindowsPowerShell/v1.0/powershell.exe"
         with tempfile.TemporaryDirectory() as directory:
@@ -94,7 +94,10 @@ class UpdatesDiscoveryTests(unittest.TestCase):
             (root / "Stoctave.exe").write_bytes(b"old launcher")
             (root / "runtime" / "old.txt").touch()
             (root / "custom.txt").write_bytes(b"user file")
+            (root / "third-party-packages.txt").write_bytes(b"old notices")
             (stage / "Stoctave" / "runtime" / "new.txt").touch()
+            (stage / "Stoctave" / "third-party-packages.txt").write_bytes(b"new notices")
+            (stage / "Stoctave" / "LICENSE").write_bytes(b"new license")
             shutil.copyfile(system / "where.exe", stage / "Stoctave" / "Stoctave.exe")
             # Wait for the relaunched fixture before the Windows temporary directory is removed.
             script = INSTALL_SCRIPT.replace("Start-Process -FilePath", "Start-Process -Wait -FilePath")
@@ -108,6 +111,8 @@ class UpdatesDiscoveryTests(unittest.TestCase):
             self.assertTrue((root / "runtime" / "new.txt").exists())
             self.assertFalse((root / "runtime" / "old.txt").exists())
             self.assertEqual((root / "custom.txt").read_bytes(), b"user file")
+            self.assertEqual((root / "third-party-packages.txt").read_bytes(), b"new notices")
+            self.assertEqual((root / "LICENSE").read_bytes(), b"new license")
             self.assertIn("update installed", (data / "update-result.txt").read_text(encoding="utf-8-sig"))
 
     def test_audius_pagination_skips_gated_tracks_and_keeps_local_references(self):

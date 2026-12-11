@@ -221,6 +221,10 @@ $log = Join-Path $data 'update-result.txt'
 $source = Join-Path $stage 'Stoctave'
 $backup = Join-Path $stage 'previous'
 $files = @('Stoctave.exe', 'runtime')
+$files += @(
+    'README.txt', 'LICENSE', 'third-party-packages.txt', 'third-party-licenses' |
+        Where-Object { Test-Path -LiteralPath (Join-Path $source $_) }
+)
 $replaced = @()
 $moved = @()
 try {
@@ -228,8 +232,11 @@ try {
     if ($launcher -and !$launcher.WaitForExit(30000)) { throw 'The existing player process is still open.' }
     New-Item -ItemType Directory -Path $backup | Out-Null
     foreach ($name in $files) {
-        Move-Item -LiteralPath (Join-Path $root $name) -Destination (Join-Path $backup $name)
-        $moved += $name
+        $existing = Join-Path $root $name
+        if (Test-Path -LiteralPath $existing) {
+            Move-Item -LiteralPath $existing -Destination (Join-Path $backup $name)
+            $moved += $name
+        }
     }
     foreach ($name in $files) {
         Move-Item -LiteralPath (Join-Path $source $name) -Destination (Join-Path $root $name)
@@ -262,8 +269,8 @@ def install_on_exit(root, directory, data_directory):
     import base64
 
     root, data_directory = root.resolve(), data_directory.resolve()
-    if data_directory.is_relative_to(root / "runtime"):
-        raise LookupError("Move your data directory outside the bundled runtime before updating.")
+    if any(data_directory.is_relative_to(root / name) for name in ("runtime", "third-party-licenses")):
+        raise LookupError("Move your data directory outside the bundled application files before updating.")
     system_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
     powershell = system_root / "System32/WindowsPowerShell/v1.0/powershell.exe"
     environment = os.environ | {
