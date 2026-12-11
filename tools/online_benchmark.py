@@ -60,9 +60,9 @@ def main():
     from PySide6.QtWidgets import QApplication
     from benchmark import search
     from library_benchmark import scroll
-    from sonora.app import Window
-    from sonora.library import Catalog
-    from sonora.playback import AudioEngine, Gst
+    from stoctave.app import Window
+    from stoctave.library import Catalog
+    from stoctave.playback import AudioEngine, Gst
 
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("fixture", type=Path)

@@ -8,26 +8,28 @@ version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' "$root/pyproject.toml")
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT HUP INT TERM
 
-install -d "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/lib/python3/dist-packages/sonora" \
-    "$stage/usr/share/applications" "$stage/usr/share/icons/hicolor/256x256/apps" "$stage/usr/share/doc/sonora"
-install -m 0644 "$root"/src/sonora/*.py "$stage/usr/lib/python3/dist-packages/sonora/"
-printf '%s\n' "$version" > "$stage/usr/lib/python3/dist-packages/sonora/version.txt"
-install -m 0644 "$root/src/sonora/sonora.png" "$stage/usr/lib/python3/dist-packages/sonora/"
-install -d "$stage/usr/lib/python3/dist-packages/sonora/fonts"
-install -m 0644 "$root"/src/sonora/fonts/* "$stage/usr/lib/python3/dist-packages/sonora/fonts/"
-install -m 0644 "$root/src/sonora/sonora.png" "$stage/usr/share/icons/hicolor/256x256/apps/"
-install -m 0644 "$root/packaging/sonora.desktop" "$stage/usr/share/applications/"
-install -m 0644 "$root/LICENSE" "$stage/usr/share/doc/sonora/"
-install -m 0644 "$root/packaging/copyright" "$stage/usr/share/doc/sonora/"
-cat > "$stage/usr/bin/sonora" <<'LAUNCHER'
+install -d "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/lib/python3/dist-packages/stoctave" \
+    "$stage/usr/share/applications" "$stage/usr/share/icons/hicolor/256x256/apps" "$stage/usr/share/doc/stoctave"
+install -m 0644 "$root"/src/stoctave/*.py "$stage/usr/lib/python3/dist-packages/stoctave/"
+printf '%s\n' "$version" > "$stage/usr/lib/python3/dist-packages/stoctave/version.txt"
+install -m 0644 "$root/src/stoctave/stoctave.png" "$stage/usr/lib/python3/dist-packages/stoctave/"
+install -d "$stage/usr/lib/python3/dist-packages/stoctave/fonts"
+install -m 0644 "$root"/src/stoctave/fonts/* "$stage/usr/lib/python3/dist-packages/stoctave/fonts/"
+install -m 0644 "$root/src/stoctave/stoctave.png" "$stage/usr/share/icons/hicolor/256x256/apps/"
+install -m 0644 "$root/packaging/stoctave.desktop" "$stage/usr/share/applications/"
+install -m 0644 "$root/LICENSE" "$stage/usr/share/doc/stoctave/"
+install -m 0644 "$root/packaging/copyright" "$stage/usr/share/doc/stoctave/"
+cat > "$stage/usr/bin/stoctave" <<'LAUNCHER'
 #!/bin/sh
-exec /usr/bin/python3 -m sonora "$@"
+exec /usr/bin/python3 -m stoctave "$@"
 LAUNCHER
-chmod 0755 "$stage/usr/bin/sonora"
-ln -s sonora "$stage/usr/bin/stoctave"
+chmod 0755 "$stage/usr/bin/stoctave"
 cat > "$stage/DEBIAN/control" <<CONTROL
-Package: sonora
+Package: stoctave
 Version: $version
+Conflicts: sonora
+Replaces: sonora
+Provides: sonora (= $version)
 Section: sound
 Priority: optional
 Architecture: all
@@ -39,9 +41,9 @@ Description: Stoctave desktop music player for a local library
  playlists and native audio playback through GStreamer.
 CONTROL
 if command -v desktop-file-validate >/dev/null; then
-    desktop-file-validate "$stage/usr/share/applications/sonora.desktop"
+    desktop-file-validate "$stage/usr/share/applications/stoctave.desktop"
 fi
 if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
     find "$stage" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 fi
-dpkg-deb --root-owner-group --build "$stage" "$out/sonora_${version}_all.deb"
+dpkg-deb --root-owner-group --build "$stage" "$out/stoctave_${version}_all.deb"

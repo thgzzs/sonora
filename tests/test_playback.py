@@ -13,13 +13,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from sonora import playback, waveform
-from sonora.library import MISSING, OFFLINE, Catalog, scan, track_values
-from sonora.playback import AudioEngine, Gst
-from sonora.waveform import PEAKS, decode_peaks
+from stoctave import playback, waveform
+from stoctave.library import MISSING, OFFLINE, Catalog, scan, track_values
+from stoctave.playback import AudioEngine, Gst
+from stoctave.waveform import PEAKS, decode_peaks
 
 
-FFMPEG = os.environ.get("SONORA_TEST_FFMPEG") or shutil.which("ffmpeg")
+FFMPEG = os.environ.get("STOCTAVE_TEST_FFMPEG") or shutil.which("ffmpeg")
 
 
 @unittest.skipUnless(FFMPEG, "ffmpeg is used only to generate test files")
@@ -208,7 +208,7 @@ class PlaybackTests(unittest.TestCase):
         self.assertEqual(decode_peaks(source, 2000, lambda: True), ())
 
     def test_matroska_waveform_while_the_same_file_is_playing(self):
-        filename = os.environ.get("SONORA_TEST_MATROSKA")
+        filename = os.environ.get("STOCTAVE_TEST_MATROSKA")
         path = Path(filename) if filename else self.root / "waveform.mka"
         if not filename:
             subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
@@ -390,7 +390,7 @@ class PlaybackTests(unittest.TestCase):
                 self.assertLessEqual(abs(actual - frames), 2 * 1152)
                 self.assertLess(abs(last - (frames - 41)), 1152)
                 if (name in ("mp3-lame", "opus") or (extension == "m4a" and Gst.version()[:3] >= (1, 28, 9))
-                        or os.environ.get("SONORA_REQUIRE_PCM_TRIM") == "1"):
+                        or os.environ.get("STOCTAVE_REQUIRE_PCM_TRIM") == "1"):
                     self.assertLessEqual(abs(actual - frames), int(extension == "m4a"))
                     self.assertLess(abs(first - 41), 20)
                     self.assertLess(abs(last - (frames - 41)), 20)

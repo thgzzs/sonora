@@ -222,6 +222,11 @@ PORTUGUESE = {
     "Search": "Buscar", "Add files": "Adicionar arquivos", "Play on/off": "Reproduzir ou pausar",
     "Raise volume": "Aumentar volume", "Lower volume": "Diminuir volume", "Show queue": "Mostrar fila",
     "Home": "Início", "Songs": "Músicas", "Albums": "Álbuns", "Artists": "Artistas", "Genres": "Gêneros",
+    "Recently added": "Adicionados recentemente", "Most played": "Mais reproduzidos",
+    "Favorite albums": "Álbuns favoritos", "Browse albums": "Explorar álbuns",
+    "Browse server albums": "Explorar álbuns do servidor",
+    "This view is unavailable on this music server. Choose another view or sign in again to retry.":
+        "Esta visualização não está disponível neste servidor. Escolha outra ou entre novamente para tentar.",
     "Folders": "Pastas", "Favorites": "Favoritas", "Listening history": "Histórico de reprodução",
     "Recently played": "Reproduzidas recentemente", "Duplicates": "Duplicadas", "Missing": "Indisponíveis",
     "COLLECTION": "COLEÇÃO", "PLAYLISTS": "PLAYLISTS", "New playlist": "Nova playlist",
@@ -465,11 +470,11 @@ class PopupTranslator(QTranslator):
 
 def apply_popup_language(language):
     app = QCoreApplication.instance()
-    current = getattr(app, "sonora_popup_translator", None)
+    current = getattr(app, "stoctave_popup_translator", None)
     if language == "pt-BR" and current is None:
-        app.sonora_popup_translator = PopupTranslator(app)
-        app.installTranslator(app.sonora_popup_translator)
+        app.stoctave_popup_translator = PopupTranslator(app)
+        app.installTranslator(app.stoctave_popup_translator)
     elif language != "pt-BR" and current is not None:
         app.removeTranslator(current)
         current.deleteLater()
-        app.sonora_popup_translator = None
+        app.stoctave_popup_translator = None

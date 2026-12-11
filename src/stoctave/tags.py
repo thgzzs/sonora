@@ -114,7 +114,7 @@ def apply_tags(edits, stopped, progress):
             if (edit.location.resolve(strict=True) != edit.path or fingerprint(edit.path) != edit.fingerprint
                     or edit.path.stat().st_nlink > 1):
                 raise ValueError("File changed after the preview. Open a new preview before saving.")
-            fd, name = tempfile.mkstemp(dir=edit.path.parent, prefix=".sonora-tags-", suffix=edit.path.suffix)
+            fd, name = tempfile.mkstemp(dir=edit.path.parent, prefix=".stoctave-tags-", suffix=edit.path.suffix)
             staged = Path(name)
             os.close(fd)
             with edit.path.open("rb") as origin, staged.open("wb") as copy:

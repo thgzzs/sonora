@@ -12,7 +12,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from sonora.library import Catalog
+from stoctave.library import Catalog
 
 
 def rss(pid):
@@ -24,8 +24,8 @@ def rss(pid):
 
 def desktop(path):
     from PySide6.QtWidgets import QApplication
-    from sonora.app import Window
-    from sonora.playback import AudioEngine
+    from stoctave.app import Window
+    from stoctave.playback import AudioEngine
     application = QApplication([])
     application.setStyle("Fusion")
     window = Window(Catalog(path), AudioEngine())
@@ -58,7 +58,7 @@ def search(path, count):
 
 
 def audio(path, alsa=False):
-    from sonora.playback import AudioEngine, Gst
+    from stoctave.playback import AudioEngine, Gst
     Gst.init(None)
     sink = Gst.ElementFactory.make("alsasink" if alsa else "fakesink")
     if sink is None:

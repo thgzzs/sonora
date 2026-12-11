@@ -16,11 +16,11 @@ from threading import Event, Thread
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import Mock, patch
 
-from sonora import playback
-from sonora.library import Catalog, MusicServer, scan
-from sonora.navidrome import SERVER_PAGE, Subsonic, server_url
-from sonora.online import LookupError
-from sonora.playback import AudioEngine, Gst, PlayQueue
+from stoctave import playback
+from stoctave.library import Catalog, MusicServer, scan
+from stoctave.navidrome import SERVER_PAGE, Subsonic, UnsupportedBrowse, server_url
+from stoctave.online import LookupError
+from stoctave.playback import AudioEngine, Gst, PlayQueue
 
 
 SONG = {"id": "song/123", "title": "Night Drive", "artist": "Serein", "albumId": "a1",
@@ -36,6 +36,41 @@ def wav_file(path):
 
 
 class NavidromeTests(unittest.TestCase):
+    def test_album_views_page_server_results_and_pass_genre_names(self):
+        genres = [{"value": f"Genre {index:02d}"} for index in range(SERVER_PAGE + 2)]
+        genres.insert(2, {"value": ""})
+        answers = iter([{"albumList2": {"album": [{"id": "a1"}]}}] * 3 +
+                       [{"genres": {"genre": genres}}, {"albumList2": {"album": [{"id": "a2"}]}}])
+        addresses = []
+
+        def open_url(request, **_options):
+            addresses.append(urlsplit(request.full_url))
+            return io.BytesIO(json.dumps({"subsonic-response": {"status": "ok", **next(answers)}}).encode())
+
+        stop, client = Event(), Subsonic(PROFILE, PASSWORD, open_url)
+        for view in ("Recently added", "Most played", "Favorite albums"):
+            self.assertEqual(client.browse(stop, view, SERVER_PAGE), [{"id": "a1"}])
+        self.assertEqual(client.browse(stop, "Genres", SERVER_PAGE),
+                         [{"id": name, "name": name} for name in ("Genre 40", "Genre 41")])
+        self.assertEqual(client.browse(stop, "Genre", key="Rock & Roll"), [{"id": "a2"}])
+        queries = [parse_qs(address.query) for address in addresses]
+        self.assertEqual([query["type"][0] for query in queries[:3]], ["newest", "frequent", "starred"])
+        self.assertTrue(all(query["size"] == [str(SERVER_PAGE + 1)] and query["offset"] == [str(SERVER_PAGE)]
+                            for query in queries[:3]))
+        self.assertTrue(addresses[3].path.endswith("/getGenres.view"))
+        self.assertEqual(queries[4]["genre"], ["Rock & Roll"])
+
+    def test_unsupported_browse_view_is_disabled_per_profile(self):
+        opener = Mock(side_effect=lambda *_a, **_kw: io.BytesIO(b'{"subsonic-response": '
+                      b'{"status": "failed", "error": {"code": 0, "message": "not implemented"}}}'))
+        client = Subsonic(PROFILE, PASSWORD, opener)
+        for _ in range(2):
+            with self.assertRaisesRegex(UnsupportedBrowse, "unavailable"):
+                client.browse(Event(), "Genres")
+        opener.assert_called_once()
+        self.assertEqual(client.unavailable_views, {"Genres"})
+        self.assertFalse(Subsonic(PROFILE, PASSWORD).unavailable_views)
+
     def test_negotiates_declared_version_and_probes_extensions_without_credentials(self):
         calls = []
 
@@ -150,7 +185,7 @@ class NavidromeTests(unittest.TestCase):
 
     def test_status_preserves_next_local_track_when_password_unavailable(self):
         from PySide6.QtWidgets import QApplication
-        from sonora.app import Window
+        from stoctave.app import Window
 
         application = QApplication.instance() or QApplication([])
         with tempfile.TemporaryDirectory() as directory:
@@ -175,7 +210,7 @@ class NavidromeTests(unittest.TestCase):
                 self.assertFalse(window.engine.remote)
                 self.assertFalse(window.seekbar.isEnabled())
                 with patch.object(window.engine, "supports", return_value=True), patch(
-                        "sonora.server_credentials.password_for", return_value=None) as credential:
+                        "stoctave.server_credentials.password_for", return_value=None) as credential:
                     window.toggle_play()
                     deadline = time.monotonic() + 3
                     while window.is_playing and time.monotonic() < deadline:
@@ -194,8 +229,8 @@ class NavidromeTests(unittest.TestCase):
 
     def test_browser_can_browse_and_queue_a_server_track(self):
         from PySide6.QtWidgets import QApplication, QListWidget, QPushButton
-        from sonora.app import Window
-        from sonora.server_browser import ServerBrowser
+        from stoctave.app import Window
+        from stoctave.server_browser import ServerBrowser
 
         application = QApplication.instance() or QApplication([])
         with tempfile.TemporaryDirectory() as directory:
@@ -233,7 +268,7 @@ class NavidromeTests(unittest.TestCase):
                 window.quit_player()
                 application.processEvents()
 
-    @unittest.skipUnless(os.environ.get("SONORA_TEST_HTTP"), "set SONORA_TEST_HTTP on a native runner")
+    @unittest.skipUnless(os.environ.get("STOCTAVE_TEST_HTTP"), "set STOCTAVE_TEST_HTTP on a native runner")
     def test_authenticated_http_wav_seek_and_failure(self):
         Gst.init(None)
         self.assertTrue(AudioEngine.supports("souphttpsrc"))

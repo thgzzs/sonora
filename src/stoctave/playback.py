@@ -64,7 +64,7 @@ class AudioEngine:
 
     def setup_stream_source(self, pipeline, source):
         if self.live or self.remote:
-            settings = [("timeout", 8), ("retries", 0), ("user-agent", "Sonora music player")]
+            settings = [("timeout", 8), ("retries", 0), ("user-agent", "Stoctave music player")]
             if self.live:
                 settings.append(("iradio-mode", True))
             if self.remote:
@@ -429,7 +429,7 @@ class AudioEngine:
             Gst.util_set_object_arg(splitter, "output-buffer-duration", "1/100")
         chain = None
         if filters or splitter:
-            chain = Gst.Bin.new("sonora-dsp")
+            chain = Gst.Bin.new("stoctave-dsp")
             items = [Gst.ElementFactory.make("audioconvert")]
             if splitter:
                 items.append(splitter)

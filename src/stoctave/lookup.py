@@ -54,7 +54,7 @@ def fetch(host, provider, action, *, timeout=15, message=None):
 
     timer.timeout.connect(finish)
     timer.start(45)
-    Thread(target=work, name=f"Sonora {provider}", daemon=True).start()
+    Thread(target=work, name=f"Stoctave {provider}", daemon=True).start()
     dialog.exec()
     canceled.set()
     timer.stop()
@@ -85,7 +85,7 @@ class InlineLookup(QObject):
                 results.put((None, str(error)))
 
         self.timer.start()
-        Thread(target=work, name="Sonora Explore lookup", daemon=True).start()
+        Thread(target=work, name="Stoctave Explore lookup", daemon=True).start()
 
     def cancel(self, *_):
         if self.pending:

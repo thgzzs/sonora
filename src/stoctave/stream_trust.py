@@ -18,7 +18,7 @@ def windows_bundle(bundled):
     roots = {data for data, kind, trust in trusted if kind == "x509_asn" and data not in denied
              and (trust is True or isinstance(trust, (set, frozenset)) and SERVER_AUTH in trust)}
     previous = Path(bundled).read_bytes() if bundled else b""
-    directory = TemporaryDirectory(prefix="sonora-stream-trust-")
+    directory = TemporaryDirectory(prefix="stoctave-stream-trust-")
     path = Path(directory.name) / "anchors.pem"
     try:
         with path.open("wb") as file:

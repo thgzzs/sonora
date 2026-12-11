@@ -67,9 +67,9 @@ def package(prefix, out, repo, audio_ffmpeg=None):
             for module in ("QtCore", "QtGui", "QtWidgets")
         ):
             install(item)
-    for item in (repo / "src" / "sonora").iterdir():
+    for item in (repo / "src" / "stoctave").iterdir():
         if item.suffix in {".py", ".png"} or item.name == "fonts":
-            install(item, target_lib / "site-packages" / "sonora" / item.name)
+            install(item, target_lib / "site-packages" / "stoctave" / item.name)
     for name in ("python.exe", "pythonw.exe"):
         install(prefix / "bin" / name)
     # GI typelibs load shared libraries at runtime, independently of the PE import table.
@@ -92,7 +92,7 @@ def package(prefix, out, repo, audio_ffmpeg=None):
     scanner = next(path for path in prefix.rglob("gst-plugin-scanner.exe") if path.is_file())
     install(scanner, Path("libexec/gstreamer-1.0") / scanner.name)
     version = tomllib.loads((repo / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
-    (runtime / target_lib / "site-packages" / "sonora" / "version.txt").write_text(version + "\n", encoding="ascii")
+    (runtime / target_lib / "site-packages" / "stoctave" / "version.txt").write_text(version + "\n", encoding="ascii")
 
     platforms = next(item.parent for item in prefix.rglob("qwindows.dll"))
     for group, names in {"platforms": ("qwindows.dll",), "imageformats": ("qjpeg.dll", "qwebp.dll", "qico.dll")}.items():
@@ -108,7 +108,7 @@ def package(prefix, out, repo, audio_ffmpeg=None):
             raise RuntimeError("The audio-only FFmpeg build and GStreamer libav plug-in are required.")
         lookup = {name: source for name, source in lookup.items() if not FFMPEG_DLL.fullmatch(name)} | replacements
     install(prefix / "lib/gio/modules/libgiognutls.dll")
-    install(prefix / "etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", Path("etc/sonora-ca.pem"))
+    install(prefix / "etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", Path("etc/stoctave-ca.pem"))
     linked = set()
     objdump = shutil.which("objdump")
     if not objdump:
@@ -133,7 +133,7 @@ def package(prefix, out, repo, audio_ffmpeg=None):
     if notices.is_dir():
         copy_item(notices, out / "third-party-licenses")
     if audio_ffmpeg:
-        copy_item(audio_ffmpeg / "share/sonora-ffmpeg", out / "third-party-licenses/sonora-ffmpeg")
+        copy_item(audio_ffmpeg / "share/stoctave-ffmpeg", out / "third-party-licenses/stoctave-ffmpeg")
     packages = subprocess.check_output(["pacman", "-Q"], text=True, encoding="utf-8")
     (out / "third-party-packages.txt").write_text(
         "MSYS2 packages in the build environment, including build-time tools.\n"
@@ -141,7 +141,7 @@ def package(prefix, out, repo, audio_ffmpeg=None):
         "Build environment and Stoctave source: https://github.com/thgzzs/stoctave-player\n\n" + packages, encoding="utf-8")
     copy_item(repo / "LICENSE", out / "LICENSE")
     copy_item(repo / "docs" / "windows.md", out / "README.txt")
-    copy_item(repo / "packaging" / "sonora.ico", out.parent / "sonora.ico")
+    copy_item(repo / "packaging" / "stoctave.ico", out.parent / "stoctave.ico")
 
 
 def main():

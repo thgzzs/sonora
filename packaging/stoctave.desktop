@@ -2,7 +2,7 @@
 Name=Stoctave
 Comment=Play and organize your local music
 Exec=stoctave %F
-Icon=sonora
+Icon=stoctave
 Terminal=false
 Type=Application
 Categories=AudioVideo;Audio;Player;

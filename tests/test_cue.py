@@ -7,10 +7,10 @@ import unittest
 import wave
 from pathlib import Path
 
-from sonora import playback
-from sonora.cue import read_cue
-from sonora.library import Catalog, scan
-from sonora.playback import AudioEngine, Gst
+from stoctave import playback
+from stoctave.cue import read_cue
+from stoctave.library import Catalog, scan
+from stoctave.playback import AudioEngine, Gst
 
 
 class CueTests(unittest.TestCase):

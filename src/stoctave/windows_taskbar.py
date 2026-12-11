@@ -26,26 +26,26 @@ class WindowsTaskbar:
         self.close()
         if self.dll is None:
             try:
-                dll = ctypes.WinDLL(str(Path(sys.executable).with_name("sonora-smtc.dll")))
-                dll.sonora_taskbar_open.argtypes = (ctypes.c_void_p,)
-                dll.sonora_taskbar_open.restype = ctypes.c_void_p
-                dll.sonora_taskbar_close.argtypes = (ctypes.c_void_p,)
-                dll.sonora_taskbar_close.restype = None
-                dll.sonora_taskbar_update.argtypes = (ctypes.c_void_p,) + (ctypes.c_int,) * 4 + (ctypes.c_wchar_p,) * 3
-                dll.sonora_taskbar_update.restype = ctypes.c_int
+                dll = ctypes.WinDLL(str(Path(sys.executable).with_name("stoctave-smtc.dll")))
+                dll.stoctave_taskbar_open.argtypes = (ctypes.c_void_p,)
+                dll.stoctave_taskbar_open.restype = ctypes.c_void_p
+                dll.stoctave_taskbar_close.argtypes = (ctypes.c_void_p,)
+                dll.stoctave_taskbar_close.restype = None
+                dll.stoctave_taskbar_update.argtypes = (ctypes.c_void_p,) + (ctypes.c_int,) * 4 + (ctypes.c_wchar_p,) * 3
+                dll.stoctave_taskbar_update.restype = ctypes.c_int
             except (AttributeError, OSError):
                 return
             self.dll = dll
-        self.handle = self.dll.sonora_taskbar_open(hwnd)
+        self.handle = self.dll.stoctave_taskbar_open(hwnd)
 
     def update(self, state, labels):
         snapshot = state + labels
         if self.handle and self.snapshot != snapshot:
-            if self.dll.sonora_taskbar_update(self.handle, *snapshot):
+            if self.dll.stoctave_taskbar_update(self.handle, *snapshot):
                 self.snapshot = snapshot
 
     def close(self):
         if self.handle:
-            self.dll.sonora_taskbar_close(self.handle)
+            self.dll.stoctave_taskbar_close(self.handle)
             self.handle = None
         self.snapshot = None

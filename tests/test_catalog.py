@@ -7,9 +7,9 @@ from contextlib import closing
 from pathlib import Path
 from zipfile import ZipFile
 
-from sonora.backup import stage_archive
-from sonora.library import Catalog, clock, read_playlist
-from sonora.playback import PlayQueue
+from stoctave.backup import stage_archive
+from stoctave.library import Catalog, clock, read_playlist
+from stoctave.playback import PlayQueue
 
 
 class CatalogTests(unittest.TestCase):

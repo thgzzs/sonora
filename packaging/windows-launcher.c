@@ -36,7 +36,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
     SetEnvironmentVariableW(L"GI_TYPELIB_PATH", config);
     swprintf(config, ARRAYSIZE(config), L"%ls\\runtime\\lib\\gio\\modules", root);
     SetEnvironmentVariableW(L"GIO_EXTRA_MODULES", config);
-    swprintf(config, ARRAYSIZE(config), L"%ls\\runtime\\etc\\sonora-ca.pem", root);
+    swprintf(config, ARRAYSIZE(config), L"%ls\\runtime\\etc\\stoctave-ca.pem", root);
     SetEnvironmentVariableW(L"SSL_CERT_FILE", config);
     swprintf(config, ARRAYSIZE(config), L"%ls\\runtime\\lib\\gstreamer-1.0", root);
     SetEnvironmentVariableW(L"GST_PLUGIN_SYSTEM_PATH_1_0", config);
@@ -55,7 +55,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
     size_t size = wcslen(target) + wcslen(arguments) + 24;
     wchar_t *command = malloc(size * sizeof(wchar_t));
     if (!command) return fail(L"Stoctave could not start.");
-    swprintf(command, size, L"\"%ls\" -m sonora %ls", target, arguments);
+    swprintf(command, size, L"\"%ls\" -m stoctave %ls", target, arguments);
     /* Keep the bundled interpreter and its helpers in an unnamed, per-launch job. */
     HANDLE job = CreateJobObjectW(NULL, NULL);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
@@ -74,10 +74,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
     }
     wchar_t value[32];
     swprintf(value, ARRAYSIZE(value), L"%llu", (unsigned long long)(ULONG_PTR)shutdown);
-    SetEnvironmentVariableW(L"SONORA_SHUTDOWN_HANDLE", value);
+    SetEnvironmentVariableW(L"STOCTAVE_SHUTDOWN_HANDLE", value);
     swprintf(value, ARRAYSIZE(value), L"%lu", (unsigned long)GetCurrentProcessId());
-    SetEnvironmentVariableW(L"SONORA_LAUNCHER_PID", value);
-    SetEnvironmentVariableW(L"SONORA_PORTABLE_ROOT", root);
+    SetEnvironmentVariableW(L"STOCTAVE_LAUNCHER_PID", value);
+    SetEnvironmentVariableW(L"STOCTAVE_PORTABLE_ROOT", root);
     STARTUPINFOW startup = {.cb = sizeof(startup)};
     PROCESS_INFORMATION process;
     BOOL launched = CreateProcessW(target, command, NULL, NULL, TRUE, CREATE_SUSPENDED, NULL, NULL, &startup, &process);
@@ -85,7 +85,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
     if (!launched) {
         CloseHandle(shutdown);
         CloseHandle(job);
-        return fail(L"Stoctave could not start. Extract the entire archive before opening Sonora.exe.");
+        return fail(L"Stoctave could not start. Extract the entire archive before opening Stoctave.exe.");
     }
     if (!AssignProcessToJobObject(job, process.hProcess) || ResumeThread(process.hThread) == (DWORD)-1) {
         TerminateProcess(process.hProcess, 1);

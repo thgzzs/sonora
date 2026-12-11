@@ -1,4 +1,4 @@
-1 ICON "dist/sonora.ico"
+1 ICON "dist/stoctave.ico"
 
 1 VERSIONINFO
  FILEOS 0x40004
@@ -10,7 +10,7 @@ BEGIN
         BEGIN
             VALUE "FileDescription", "Stoctave"
             VALUE "ProductName", "Stoctave"
-            VALUE "OriginalFilename", "Sonora.exe"
+            VALUE "OriginalFilename", "Stoctave.exe"
         END
     END
     BLOCK "VarFileInfo"

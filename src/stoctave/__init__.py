@@ -1,0 +1,1 @@
+"""Stoctave desktop music player."""

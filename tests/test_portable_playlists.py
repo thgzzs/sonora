@@ -6,9 +6,9 @@ import unittest
 import wave
 from pathlib import Path
 
-from sonora import playback, portable
-from sonora.audius import PROFILE as AUDIUS
-from sonora.library import Catalog, MusicServer, scan
+from stoctave import playback, portable
+from stoctave.audius import PROFILE as AUDIUS
+from stoctave.library import Catalog, MusicServer, scan
 
 SERVER = MusicServer("original-server", "Home music", "https://music.example.test/rest-base", "private-username")
 DIRECTORY = "9f6a442e-6372-49b0-9d45-892c57fa0602"

@@ -19,7 +19,7 @@ PROPERTIES = "org.freedesktop.DBus.Properties"
 REPEATS = ("None", "Playlist", "Track")
 
 ROOT_PROPERTIES = {"CanQuit": ("b", True), "CanRaise": ("b", True), "HasTrackList": ("b", False),
-                   "Identity": ("s", APP_NAME), "DesktopEntry": ("s", "sonora"),
+                   "Identity": ("s", APP_NAME), "DesktopEntry": ("s", "stoctave"),
                    "SupportedUriSchemes": ("as", ["file"]), "SupportedMimeTypes": ("as", [])}
 PLAYER_PROPERTIES = {
     "PlaybackStatus": "s", "LoopStatus": "s", "Rate": "d", "Shuffle": "b", "Metadata": "a{sv}",
@@ -61,7 +61,7 @@ class Mpris(QObject):
     def __init__(self, window):
         super().__init__(window)
         self.window = window
-        self.name = f"{ROOT}.sonora.instance{os.getpid()}"
+        self.name = f"{ROOT}.stoctave.instance{os.getpid()}"
         self.context = GLib.MainContext.new()
         self.loop = GLib.MainLoop.new(self.context, False)
         self.connection = None
@@ -72,7 +72,7 @@ class Mpris(QObject):
         self.position = 0
         self.sync()
         self.requested.connect(self.dispatch, Qt.ConnectionType.QueuedConnection)
-        Thread(target=self.serve, name="Sonora MPRIS", daemon=True).start()
+        Thread(target=self.serve, name="Stoctave MPRIS", daemon=True).start()
 
     def serve(self):
         self.context.push_thread_default()

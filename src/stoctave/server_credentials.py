@@ -10,6 +10,7 @@ import sys
 
 def password_for(profile, password=None):
     identity = "\0".join((profile.id, profile.url, profile.username)).encode()
+    # Keep the credential-store namespace so existing server passwords remain available.
     target = f"Sonora/MusicServer/{hashlib.sha256(identity).hexdigest()}"
     try:
         if sys.platform == "win32":

@@ -340,7 +340,8 @@ CREATE INDEX IF NOT EXISTS listening_by_track ON listening_events(track, played_
 CREATE TABLE IF NOT EXISTS listenbrainz_pending(
     event INTEGER PRIMARY KEY REFERENCES listening_events(id) ON DELETE CASCADE,
     account TEXT NOT NULL, payload TEXT NOT NULL,
-    attempts INTEGER NOT NULL DEFAULT 0, next_attempt INTEGER NOT NULL DEFAULT 0
+    attempts INTEGER NOT NULL DEFAULT 0, next_attempt INTEGER NOT NULL DEFAULT 0,
+    started_at_ms INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS external_bookmarks(
     id INTEGER PRIMARY KEY, provider TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL UNIQUE
@@ -419,6 +420,15 @@ class Catalog:
                         SELECT id,playlist,track,position FROM previous_playlist_tracks""")
                     db.execute("DROP TABLE previous_playlist_tracks")
                     db.execute("CREATE INDEX playlist_order ON playlist_tracks(playlist,position)")
+                if db.execute("PRAGMA user_version").fetchone()[0] < 1:
+                    if not any(row[1] == "started_at_ms" for row in db.execute("PRAGMA table_info(listenbrainz_pending)")):
+                        db.execute("ALTER TABLE listenbrainz_pending ADD COLUMN started_at_ms INTEGER NOT NULL DEFAULT 0")
+                    # Older rows stored Unix seconds in their frozen submission payload.
+                    db.execute("""UPDATE listenbrainz_pending SET started_at_ms = 1000 * json_extract(payload,'$.listened_at')
+                        WHERE started_at_ms=0 AND CASE WHEN json_valid(payload) THEN
+                        json_type(payload,'$.listened_at')='integer' AND json_extract(payload,'$.listened_at') BETWEEN 1 AND 253402300799
+                        ELSE 0 END""")
+                    db.execute("PRAGMA user_version=1")
                 db.execute("CREATE INDEX IF NOT EXISTS by_size ON tracks(size) WHERE missing=0")
                 db.execute("CREATE INDEX IF NOT EXISTS by_hash ON tracks(content_hash) WHERE content_hash<>'' AND missing=0")
                 db.execute("CREATE INDEX IF NOT EXISTS by_file_key ON tracks(file_key) WHERE file_key<>''")

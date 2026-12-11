@@ -35,7 +35,7 @@ struct Session {
     }
 };
 
-extern "C" __declspec(dllexport) void* sonora_media_open(HWND window) noexcept {
+extern "C" __declspec(dllexport) void* stoctave_media_open(HWND window) noexcept {
     try {
         init_apartment(apartment_type::multi_threaded);
     } catch (...) {
@@ -68,12 +68,12 @@ extern "C" __declspec(dllexport) void* sonora_media_open(HWND window) noexcept {
     }
 }
 
-extern "C" __declspec(dllexport) void sonora_media_close(Session* state) noexcept {
+extern "C" __declspec(dllexport) void stoctave_media_close(Session* state) noexcept {
     delete state;
     uninit_apartment();
 }
 
-extern "C" __declspec(dllexport) void sonora_media_metadata(
+extern "C" __declspec(dllexport) void stoctave_media_metadata(
         Session* state, const wchar_t* title, const wchar_t* artist, const wchar_t* album, const wchar_t* artwork) noexcept {
     try {
         auto updater = state->controls.DisplayUpdater();
@@ -94,7 +94,7 @@ extern "C" __declspec(dllexport) void sonora_media_metadata(
     } catch (...) {}
 }
 
-extern "C" __declspec(dllexport) void sonora_media_state(Session* state, int status, int can_next,
+extern "C" __declspec(dllexport) void stoctave_media_state(Session* state, int status, int can_next,
         std::int64_t duration, std::int64_t position) noexcept {
     try {
         const bool active = status != 0;

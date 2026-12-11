@@ -1,6 +1,6 @@
 import unittest
 
-from sonora.lyrics import parse_lyrics
+from stoctave.lyrics import parse_lyrics
 
 
 class LyricsTests(unittest.TestCase):

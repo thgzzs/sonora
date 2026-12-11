@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import json
 from sqlite3 import DatabaseError
-from threading import Thread
-from time import time
+from threading import Lock, Thread
+from time import time_ns
 
 from PySide6.QtCore import QObject, QTimer
 from PySide6.QtWidgets import QDialog, QInputDialog, QLineEdit, QListWidget, QMessageBox
@@ -20,6 +20,7 @@ class ListenSync(QObject):
         self.host = host
         self.client = ListenBrainz()
         self.upload = InlineLookup(self)
+        self.dispatch_lock = Lock()
         self.timer = QTimer(self, interval=15_000)
         self.timer.timeout.connect(self.flush)
         self.account = self.token = ""
@@ -46,13 +47,13 @@ class ListenSync(QObject):
         if not self.account or not playing:
             self.listen.previous = None
             return
-        if not self.listen.queued and self.listen.advance(position, now, int(time()), track.duration) and self.event:
+        if not self.listen.queued and self.listen.advance(position, now, time_ns() // 1_000_000, track.duration) and self.event:
             self.listen.queued = True
-            catalog, account, event, started = self.host.db, self.account, self.event, self.listen.started
+            catalog, account, event, started_at_ms = self.host.db, self.account, self.event, self.listen.started_at_ms
 
             def store():
                 try:
-                    queue_listen(catalog, account, event, track, started)
+                    queue_listen(catalog, account, event, track, started_at_ms)
                 except (OSError, DatabaseError):
                     # A local database failure cannot interrupt playback.
                     return
@@ -63,13 +64,22 @@ class ListenSync(QObject):
         if not self.token or self.upload.pending is not None:
             return
         account, token = self.account, self.token
+        catalog = self.host.db
+
+        def send(stop):
+            if not self.dispatch_lock.acquire(blocking=False):
+                return ""
+            try:
+                return deliver(catalog, account, token, self.client, stop)
+            finally:
+                self.dispatch_lock.release()
 
         def done(result, error):
             if result == "credentials":
                 self.stop()
                 self.host.notify("ListenBrainz sign-in expired. Reconnect from Listening history.")
 
-        self.upload.start(lambda stop: deliver(self.host.db, account, token, self.client, stop), done)
+        self.upload.start(send, done)
 
     def settings(self, parent):
         host = self.host

@@ -1,28 +1,29 @@
-"""Update the application files in a compatible Sonora Windows x64 runtime ZIP."""
+"""Update the application files in a compatible Stoctave Windows x64 runtime ZIP."""
 from __future__ import annotations
 
 import argparse
 import re
 import shutil
 import struct
+import tomllib
 from pathlib import Path, PurePosixPath
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-PREFIX = re.compile(r"Sonora/runtime/lib/python3\.\d+/site-packages/sonora/")
+PREFIX = re.compile(r"Stoctave/runtime/lib/python3\.\d+/site-packages/stoctave/")
 
 
 def repack(runtime, output):
-    source_dir = ROOT / "src" / "sonora"
+    source_dir = ROOT / "src" / "stoctave"
     with ZipFile(runtime) as installed:
         entries = installed.namelist()
         roots = {match[0] for name in entries if (match := PREFIX.match(name))}
         if len(set(entries)) != len(entries) or any(PurePosixPath(name).is_absolute() or
                 ".." in PurePosixPath(name).parts or "\\" in name or ":" in name for name in entries):
             raise ValueError("The runtime archive contains duplicate or unsupported paths.")
-        if len(roots) != 1 or "Sonora/Sonora.exe" not in entries:
-            raise ValueError("Select an extracted Sonora portable Windows ZIP as the runtime.")
-        launcher = installed.read("Sonora/Sonora.exe")
+        if len(roots) != 1 or "Stoctave/Stoctave.exe" not in entries:
+            raise ValueError("Select an extracted Stoctave portable Windows ZIP as the runtime.")
+        launcher = installed.read("Stoctave/Stoctave.exe")
         if launcher[:2] != b"MZ":
             raise ValueError("The launcher is not a Windows executable.")
         pe = struct.unpack_from("<I", launcher, 0x3c)[0]
@@ -30,14 +31,14 @@ def repack(runtime, output):
             raise ValueError("The launcher is not Windows x64.")
         root = next(iter(roots))
         files = [path for path in source_dir.rglob("*")
-                 if path.is_file() and path.suffix in (".py", ".png", ".ttf", ".txt")]
+                 if path.is_file() and path.name != "version.txt" and path.suffix in (".py", ".png", ".ttf", ".txt")]
         temporary = output.with_suffix(".tmp")
         if output.exists() or temporary.exists():
             raise FileExistsError(f"Choose an unused output path: {output}")
         try:
             with ZipFile(temporary, "x", compression=ZIP_DEFLATED, compresslevel=5) as archive:
                 for item in installed.infolist():
-                    if item.filename.startswith(root) or item.filename == "Sonora/README.txt":
+                    if item.filename.startswith(root) or item.filename in {"Stoctave/README.txt", "Stoctave/RELEASE-NOTES.md"}:
                         continue
                     if item.is_dir():
                         archive.writestr(item, b"")
@@ -46,8 +47,10 @@ def repack(runtime, output):
                             shutil.copyfileobj(source, destination, 256 * 1024)
                 for file in files:
                     archive.write(file, root + file.relative_to(source_dir).as_posix())
-                archive.write(ROOT / "docs" / "release-0.3.0.md", "Sonora/RELEASE-NOTES.md")
-                archive.writestr("Sonora/README.txt", "Extract the entire ZIP, then open Sonora.exe. "
+                version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+                archive.writestr(root + "version.txt", version + "\n")
+                archive.write(ROOT / "docs" / "unreleased.md", "Stoctave/RELEASE-NOTES.md")
+                archive.writestr("Stoctave/README.txt", "Extract the entire ZIP, then open Stoctave.exe. "
                                  "Keep the runtime folder beside it. See RELEASE-NOTES.md for verification details.\n")
             with ZipFile(temporary) as archive:
                 if archive.testzip() is not None:
