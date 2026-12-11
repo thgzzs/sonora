@@ -11,9 +11,9 @@ from PySide6.QtGui import QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from sonora.app import Window
-from sonora.library import Catalog
-from sonora.playback import AudioEngine, Gst
+from stoctave.app import Window
+from stoctave.library import Catalog
+from stoctave.playback import AudioEngine, Gst
 
 
 def until(test):

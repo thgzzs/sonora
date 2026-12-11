@@ -18,14 +18,14 @@ if ! archiver=$(command -v 7zz || command -v 7z); then
     exit 1
 fi
 
-stage=$(mktemp -d -- "$(dirname -- "$output")/.sonora-archive.XXXXXXXX")
+stage=$(mktemp -d -- "$(dirname -- "$output")/.stoctave-archive.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 mkdir "$stage/source" "$stage/roundtrip"
 unzip -q "$original" -d "$stage/source"
-test -f "$stage/source/Sonora/Sonora.exe"
+test -f "$stage/source/Stoctave/Stoctave.exe"
 (
     cd "$stage/source"
-    "$archiver" a -t7z -mx=9 -mmt=2 -md=32m -ms=on -mqs=on -bd "$stage/windows.7z" Sonora
+    "$archiver" a -t7z -mx=9 -mmt=2 -md=32m -ms=on -mqs=on -bd "$stage/windows.7z" Stoctave
 )
 "$archiver" x -y -bd "-o$stage/roundtrip" "$stage/windows.7z"
 diff -qr "$stage/source" "$stage/roundtrip"

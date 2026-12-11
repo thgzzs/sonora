@@ -4243,7 +4243,7 @@ class Window(QMainWindow):
 def signal_portable_shutdown():
     if sys.platform != "win32":
         return
-    handle = os.environ.pop("SONORA_SHUTDOWN_HANDLE", "")
+    handle = os.environ.pop("STOCTAVE_SHUTDOWN_HANDLE", "")
     if handle.isdecimal():
         import ctypes
         from ctypes import wintypes
@@ -4284,7 +4284,7 @@ def smoke_test(app, file):
 
     sink.connect("handoff", count_buffer)
     app.setQuitOnLastWindowClosed(False)
-    with TemporaryDirectory(prefix="sonora-smoke-") as temp:
+    with TemporaryDirectory(prefix="stoctave-smoke-") as temp:
         window = Window(Catalog(temp), AudioEngine(sink))
         window.show()
 
@@ -4310,7 +4310,7 @@ def smoke_test(app, file):
             if exit_status is not None:
                 return
             exit_status = status
-            if status and (report := environ.get("SONORA_SMOKE_REPORT")):
+            if status and (report := environ.get("STOCTAVE_SMOKE_REPORT")):
                 state = window.engine.wanted.value_nick
                 media = window.windows_media
                 info = (f"position={window.position}, max_position={max_position}, "
@@ -4365,7 +4365,7 @@ def smoke_test(app, file):
         reached_playback = False
         max_position = 0
         exit_status = None
-        require_media = sys.platform == "win32" and environ.get("SONORA_REQUIRE_SMTC") == "1"
+        require_media = sys.platform == "win32" and environ.get("STOCTAVE_REQUIRE_SMTC") == "1"
         require_waveform = require_media or file.suffix.casefold() in (".wav", ".flac")
         media_step = 0
         if require_media:
@@ -4394,6 +4394,7 @@ def main(argv=None):
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_DontUseNativeDialogs)
     app = QApplication([sys.argv[0]])
     app.setApplicationName(PROFILE_ID)
+    app.setDesktopFileName("stoctave")
     app.setOrganizationName(PROFILE_ID)
     app.setApplicationDisplayName(APP_NAME)
     app.setStyle("Fusion")

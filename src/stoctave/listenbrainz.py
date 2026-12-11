@@ -78,7 +78,7 @@ def metadata_text(value):
     return value
 
 
-def submission(track, recording, started):
+def submission_metadata(track, recording):
     artist, title = metadata_text(track.artist), metadata_text(track.title)
     if not artist or not title:
         return None
@@ -91,48 +91,59 @@ def submission(track, recording, started):
     except (TypeError, ValueError, AttributeError):
         pass
     metadata["additional_info"] = extras
-    return {"listened_at": started, "track_metadata": metadata}
+    return {"track_metadata": metadata}
 
 
 @dataclass
 class ElapsedListen:
     previous: tuple[int, float] | None = None
     heard: int = 0
-    started: int = 0
+    started_at_ms: int = 0
     queued: bool = False
 
-    def advance(self, position, now, wall, duration):
+    def advance(self, position, now, wall_ms, duration):
         before, self.previous = self.previous, (position, now)
         if not before or self.queued or duration < 1000:
             return False
         moved, elapsed = position - before[0], round(1000 * (now - before[1]))
         if 0 < elapsed <= 1500 and 0 < moved <= elapsed + 120:
             self.heard += min(moved, elapsed)
-            self.started = self.started or wall
+            self.started_at_ms = self.started_at_ms or wall_ms - elapsed
         return self.heard >= min(240_000, duration // 2)
 
 
-def queue_listen(catalog, account, event, track, started):
+def queue_listen(catalog, account, event, track, started_at_ms):
+    if started_at_ms < 1000 or track.live or track.duration < 1000:
+        return
     with closing(catalog.connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute("""SELECT d.recording_id FROM listening_events e
             LEFT JOIN online_details d ON d.track=e.track WHERE e.id=? AND e.track=?""", (event, track.id)).fetchone()
-        if not row or (payload := submission(track, row[0], started)) is None:
+        if not row or (payload := submission_metadata(track, row[0])) is None:
             return
-        db.execute("INSERT OR IGNORE INTO listenbrainz_pending(event,account,payload) VALUES(?,?,?)",
-                   (event, account, json.dumps(payload)))
+        db.execute("""INSERT OR IGNORE INTO listenbrainz_pending(event,account,payload,started_at_ms)
+                   VALUES(?,?,?,?)""", (event, account, json.dumps(payload), started_at_ms))
         db.execute("""DELETE FROM listenbrainz_pending WHERE event IN (
             SELECT event FROM listenbrainz_pending ORDER BY event DESC LIMIT -1 OFFSET ?)""", (CAPACITY,))
 
 
 def deliver(catalog, account, token, client, canceled, *, clock=lambda: int(time())):
-    selection = catalog.query("""SELECT event,payload,attempts FROM listenbrainz_pending
+    selection = catalog.query("""SELECT event,payload,attempts,started_at_ms FROM listenbrainz_pending
         WHERE account=? AND attempts<? AND next_attempt<=? ORDER BY event LIMIT 1""", (account, MAX_FAILURES, clock()))
     if not selection or canceled.is_set():
         return ""
-    event, payload, attempts = selection[0]
+    event, payload, attempts, started_at_ms = selection[0]
     try:
-        client.submit(token, json.loads(payload), canceled)
+        try:
+            entry = json.loads(payload)
+        except ValueError:
+            entry = None
+        if not isinstance(entry, dict):
+            raise Rejected("The listen has an invalid saved payload.", status=400)
+        seconds = started_at_ms // 1000 or entry.get("listened_at", 0)
+        if type(seconds) is not int or not 0 < seconds <= 253402300799:
+            raise Rejected("The listen has an invalid start time.", status=400)
+        client.submit(token, entry | {"listened_at": seconds}, canceled)
     except Rejected as error:
         if error.status in (401, 403):
             return "credentials"
@@ -142,12 +153,14 @@ def deliver(catalog, account, token, client, canceled, *, clock=lambda: int(time
         delay = max(error.delay, min(3600, 15 * (2 ** attempts)))
         # Apply a service cooldown across this account, not just the selected event.
         with closing(catalog.connect()) as db, db:
-            db.execute("UPDATE listenbrainz_pending SET attempts=?,next_attempt=? WHERE event=? AND account=?",
-                       (attempts, clock() + delay, event, account))
+            db.execute("""UPDATE listenbrainz_pending SET attempts=?,next_attempt=?
+                WHERE event=? AND account=? AND started_at_ms=?""",
+                       (attempts, clock() + delay, event, account, started_at_ms))
             if error.status in (429, 503):
                 db.execute("UPDATE listenbrainz_pending SET next_attempt=max(next_attempt,?) WHERE account=?",
                            (clock() + delay, account))
         return "retry"
     else:
-        catalog.write("DELETE FROM listenbrainz_pending WHERE event=? AND account=?", (event, account))
+        catalog.write("DELETE FROM listenbrainz_pending WHERE event=? AND account=? AND started_at_ms=?",
+                      (event, account, started_at_ms))
         return "sent"

@@ -15,6 +15,14 @@ from .online import LookupError, APP_AGENT
 
 SERVER_PAGE = 40
 API_VERSIONS = ("1.16.1", "1.16.0", "1.15.0", "1.14.0", "1.13.0")
+ALBUM_LISTS = {"Albums": "alphabeticalByName", "Recently added": "newest", "Most played": "frequent",
+               "Favorite albums": "starred", "Genre": "byGenre"}
+BROWSE_VIEWS = ("Albums", "Recently added", "Most played", "Favorite albums", "Genres")
+OPTIONAL_VIEWS = frozenset((*BROWSE_VIEWS[1:], "Genre"))
+
+
+class UnsupportedBrowse(LookupError):
+    pass
 
 
 def server_url(value):
@@ -64,9 +72,10 @@ class Subsonic:
         self.server_type = ""
         self.extensions = {}
         self.artist_index_mode = False
+        self.unavailable_views = set()
 
     def url(self, endpoint, *, api=None, **fields):
-        params = dict(v=api or self.version, c="Sonora", f="json", **fields)
+        params = dict(v=api or self.version, c="Stoctave", f="json", **fields)
         if endpoint != "getOpenSubsonicExtensions":
             salt = secrets.token_hex(16)
             token = hashlib.md5((self.password + salt).encode(), usedforsecurity=False).hexdigest()
@@ -99,6 +108,10 @@ class Subsonic:
                 raise LookupError("The music server rejected the sign-in or access to this item.")
             if code == 70:
                 raise LookupError("This item is no longer available on the music server.")
+            message = remote_text(failure, "message", size=200).casefold() if isinstance(failure, dict) else ""
+            if endpoint in ("getAlbumList2", "getGenres") and code == 0 and any(
+                    note in message for note in ("not implemented", "not supported", "unsupported", "unknown method")):
+                raise UnsupportedBrowse("This view is unavailable on this music server.")
             raise LookupError("The music server could not complete the request.")
         raise LookupError("The music server does not support Subsonic 1.13.0 or newer. Upgrade the server to use token sign-in.")
 
@@ -151,6 +164,8 @@ class Subsonic:
             error.close()
             if status in (401, 403):
                 raise LookupError("The music server rejected the sign-in.") from None
+            if endpoint in ("getAlbumList2", "getGenres") and status in (404, 405, 501):
+                raise UnsupportedBrowse("This view is unavailable on this music server.") from None
             if 300 <= status < 400:
                 raise LookupError("Use the music server’s final address. The server redirected this request.") from None
             raise LookupError("The music server could not complete the request.") from None
@@ -172,9 +187,28 @@ class Subsonic:
 
     def browse(self, canceled, category, offset=0, *, key="", query=""):
         count = SERVER_PAGE + 1
-        if category == "Albums":
-            page = self.request("getAlbumList2", canceled, type="alphabeticalByName", size=count, offset=offset)
-            return server_items(page.get("albumList2"), "album")
+        if category in ALBUM_LISTS or category == "Genres":
+            if category in self.unavailable_views:
+                raise UnsupportedBrowse("This view is unavailable on this music server.")
+            try:
+                if category == "Genres":
+                    page = self.request("getGenres", canceled).get("genres")
+                    genres = page.get("genre") if isinstance(page, dict) else None
+                    if not isinstance(genres, list):
+                        return []
+                    names = (value for genre in genres if isinstance(genre, dict)
+                             and (value := remote_text(genre, "value").strip()))
+                    return [{"id": name, "name": name} for name in islice(names, offset, offset + count)]
+                fields = {"genre": key} if category == "Genre" else {}
+                page = self.request("getAlbumList2", canceled, type=ALBUM_LISTS[category],
+                                    size=count, offset=offset, **fields)
+                return server_items(page.get("albumList2"), "album")
+            except UnsupportedBrowse:
+                if category in OPTIONAL_VIEWS:
+                    self.unavailable_views.add(category)
+                    if category == "Genre":
+                        self.unavailable_views.add("Genres")
+                raise
         if category == "Search":
             page = self.request("search3", canceled, query=query, artistCount=0, albumCount=0,
                                 songCount=count, songOffset=offset)

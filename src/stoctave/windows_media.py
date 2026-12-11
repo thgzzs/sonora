@@ -31,18 +31,18 @@ class WindowsMedia:
 
     def _run(self):
         try:
-            dll = ctypes.WinDLL(str(Path(sys.executable).with_name("sonora-smtc.dll")))
-            dll.sonora_media_open.argtypes = (ctypes.c_void_p,)
-            dll.sonora_media_open.restype = ctypes.c_void_p
-            dll.sonora_media_close.argtypes = (ctypes.c_void_p,)
-            dll.sonora_media_close.restype = None
-            dll.sonora_media_metadata.argtypes = (ctypes.c_void_p,) + (ctypes.c_wchar_p,) * 4
-            dll.sonora_media_metadata.restype = None
-            dll.sonora_media_state.argtypes = (
+            dll = ctypes.WinDLL(str(Path(sys.executable).with_name("stoctave-smtc.dll")))
+            dll.stoctave_media_open.argtypes = (ctypes.c_void_p,)
+            dll.stoctave_media_open.restype = ctypes.c_void_p
+            dll.stoctave_media_close.argtypes = (ctypes.c_void_p,)
+            dll.stoctave_media_close.restype = None
+            dll.stoctave_media_metadata.argtypes = (ctypes.c_void_p,) + (ctypes.c_wchar_p,) * 4
+            dll.stoctave_media_metadata.restype = None
+            dll.stoctave_media_state.argtypes = (
                 ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int64, ctypes.c_int64,
             )
-            dll.sonora_media_state.restype = None
-            session = dll.sonora_media_open(self.hwnd)
+            dll.stoctave_media_state.restype = None
+            session = dll.stoctave_media_open(self.hwnd)
         except (AttributeError, OSError):
             self.ready = False
             return
@@ -59,10 +59,10 @@ class WindowsMedia:
                     metadata, state = self._pending
                     self._pending = None
                 if metadata != last_metadata:
-                    dll.sonora_media_metadata(session, *metadata)
+                    dll.stoctave_media_metadata(session, *metadata)
                     last_metadata = metadata
                 if state != last_state:
-                    dll.sonora_media_state(session, *state)
+                    dll.stoctave_media_state(session, *state)
                     last_state = state
         finally:
-            dll.sonora_media_close(session)
+            dll.stoctave_media_close(session)

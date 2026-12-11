@@ -59,7 +59,7 @@ jobs:
         id: audio-cache
         with:
           path: dist/audio-ffmpeg
-          key: sonora-ucrt64-ffmpeg-${{ hashFiles('packaging/build-audio-ffmpeg.sh') }}-${{ steps.codec-reference.outputs.fingerprint }}
+          key: stoctave-ucrt64-ffmpeg-${{ hashFiles('packaging/build-audio-ffmpeg.sh') }}-${{ steps.codec-reference.outputs.fingerprint }}
       - name: Build audio-only FFmpeg DLLs
         if: steps.audio-cache.outputs.cache-hit != 'true'
         timeout-minutes: 22
@@ -75,14 +75,14 @@ jobs:
         shell: msys2 {0}
         run: |
           set -e
-          python packaging/build-windows.py "$(cygpath -w "$MINGW_PREFIX")" dist/Sonora --audio-ffmpeg dist/audio-ffmpeg
-          windres -i packaging/windows-icon.rc -o dist/sonora-icon.o
-          gcc -municode -mwindows -Wall -Wextra -O2 packaging/windows-launcher.c dist/sonora-icon.o -o dist/Sonora/Sonora.exe
+          python packaging/build-windows.py "$(cygpath -w "$MINGW_PREFIX")" dist/Stoctave --audio-ffmpeg dist/audio-ffmpeg
+          windres -i packaging/windows-icon.rc -o dist/stoctave-icon.o
+          gcc -municode -mwindows -Wall -Wextra -O2 packaging/windows-launcher.c dist/stoctave-icon.o -o dist/Stoctave/Stoctave.exe
           mkdir dist/audio-tests
           MSYS2_ARG_CONV_EXCL='*' openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
             -keyout dist/loopback-key.pem -out dist/loopback-cert.pem -subj '/CN=localhost' \
             -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1'
-          printf 'SONORA_TEST_FFMPEG=%s\n' "$(cygpath -w "$(command -v ffmpeg)")" >> "$GITHUB_ENV"
+          printf 'STOCTAVE_TEST_FFMPEG=%s\n' "$(cygpath -w "$(command -v ffmpeg)")" >> "$GITHUB_ENV"
           for spec in flac:flac:48000 mp3:libmp3lame:44100 m4a:aac:44100 ogg:libvorbis:44100 opus:libopus:48000 wav:pcm_s16le:48000 aiff:pcm_s24be:96000; do
             IFS=: read -r extension encoder rate <<< "$spec"
             duration=2
@@ -101,33 +101,33 @@ jobs:
         run: |
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
           if errorlevel 1 exit /b 1
-          cl /nologo /std:c++20 /EHsc /O2 /MT /LD packaging\windows-media.cpp packaging\windows-taskbar.cpp /Fo:dist\ /link /OUT:dist\Sonora\runtime\bin\sonora-smtc.dll windowsapp.lib user32.lib ole32.lib gdi32.lib uuid.lib
+          cl /nologo /std:c++20 /EHsc /O2 /MT /LD packaging\windows-media.cpp packaging\windows-taskbar.cpp /Fo:dist\ /link /OUT:dist\Stoctave\runtime\bin\stoctave-smtc.dll windowsapp.lib user32.lib ole32.lib gdi32.lib uuid.lib
       - name: Build the ZIP, solid 7z and size report
         timeout-minutes: 5
         shell: pwsh
         run: |
           $seven = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
           if (!(Test-Path $seven)) { $seven = (Get-Command 7z -ErrorAction Stop).Source }
-          $base = (Resolve-Path 'dist/Sonora').Path
+          $base = (Resolve-Path 'dist/Stoctave').Path
           $files = @(Get-ChildItem $base -Recurse -File)
-          Compress-Archive -Path dist/Sonora -DestinationPath dist/Sonora-Windows-x64.zip
+          Compress-Archive -Path dist/Stoctave -DestinationPath dist/Stoctave-Windows-x64-portable.zip
           Push-Location dist
           try {
-            & $seven a -t7z -mx=9 -m0=lzma2 -md=32m -ms=on -mmt=4 'Sonora-Windows-x64.7z' 'Sonora'
+            & $seven a -t7z -mx=9 -m0=lzma2 -md=32m -ms=on -mmt=4 'Stoctave-Windows-x64.7z' 'Stoctave'
             if ($LASTEXITCODE -ne 0) { throw "Failed to compress package" }
-            & $seven t 'Sonora-Windows-x64.7z'
+            & $seven t 'Stoctave-Windows-x64.7z'
             if ($LASTEXITCODE -ne 0) { throw "Compact archive failed verification" }
           } finally {
             Pop-Location
           }
-          $archives = Get-ChildItem 'dist/Sonora-Windows-x64.*' -File | ForEach-Object {
+          $archives = Get-ChildItem 'dist/Stoctave-Windows-x64*' -File | ForEach-Object {
             @{ name = $_.Name; bytes = $_.Length; sha256 = (Get-FileHash $_.FullName -Algorithm SHA256).Hash }
           }
           $groups = $files | Group-Object {
             $path = [IO.Path]::GetRelativePath($base, $_.FullName).Replace('\', '/')
             switch -Regex ($path) {
               '^third-party-|^LICENSE$' { 'Dependency notices'; break }
-              '^Sonora\.exe$|site-packages/sonora/|/sonora-smtc\.dll$' { 'Sonora'; break }
+              '^Stoctave\.exe$|site-packages/stoctave/|/stoctave-smtc\.dll$' { 'Stoctave'; break }
               '/(PySide6|shiboken6|qt6)/|/((lib)?shiboken|Qt6|libqt)' { 'Qt and bindings'; break }
               '/(gstreamer-1\.0/|libgst)|/Gst[^/]+\.typelib$' { 'GStreamer'; break }
               '/(avcodec|avformat|avfilter|avutil|swresample|swscale)-\d+\.dll$' { 'FFmpeg'; break }
@@ -152,18 +152,18 @@ jobs:
       - name: Prepare the issue 11 performance baseline
         shell: pwsh
         run: |
-          $baseline = '06ea9b0d0100d52eba2ee79d6b351f1a36fb1e5d'
+          $baseline = '39d548101680d646382da5265415816ea6fd01e3'
           git fetch --no-tags --depth=1 origin $baseline
           if ($LASTEXITCODE -ne 0) { throw "Could not fetch the performance baseline" }
-          git archive --format=zip --output=dist/online-baseline.zip $baseline src
+          git archive --format=zip --output=dist/online-baseline.zip $baseline src tools
           if ($LASTEXITCODE -ne 0) { throw "Could not extract the performance baseline" }
           Expand-Archive -Path dist/online-baseline.zip -DestinationPath dist/online-baseline
       - name: Run packaged Windows desktop and codec smoke tests
         timeout-minutes: 4
         shell: pwsh
         run: |
-          Expand-Archive -Path dist/Sonora-Windows-x64.zip -DestinationPath dist/verify-package
-          $base = (Resolve-Path "dist/verify-package/Sonora").Path
+          Expand-Archive -Path dist/Stoctave-Windows-x64-portable.zip -DestinationPath dist/verify-package
+          $base = (Resolve-Path "dist/verify-package/Stoctave").Path
           $env:PATH = "$base\runtime\bin;$env:SystemRoot\System32;$env:SystemRoot"
           Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
           Remove-Item Env:PYTHONHOME -ErrorAction SilentlyContinue
@@ -171,70 +171,70 @@ jobs:
           $env:QT_PLUGIN_PATH = "$base\runtime\share\qt6\plugins"
           $env:GI_TYPELIB_PATH = "$base\runtime\lib\girepository-1.0"
           $env:GIO_EXTRA_MODULES = "$base\runtime\lib\gio\modules"
-          $env:SSL_CERT_FILE = "$base\runtime\etc\sonora-ca.pem"
+          $env:SSL_CERT_FILE = "$base\runtime\etc\stoctave-ca.pem"
           $env:GST_PLUGIN_SYSTEM_PATH_1_0 = "$base\runtime\lib\gstreamer-1.0"
           $env:GST_PLUGIN_SCANNER_1_0 = "$base\runtime\libexec\gstreamer-1.0\gst-plugin-scanner.exe"
-          $env:GST_REGISTRY_1_0 = Join-Path $env:RUNNER_TEMP 'sonora-audio-only-registry.bin'
-          $env:SONORA_SMOKE_REPORT = Join-Path $env:RUNNER_TEMP 'sonora-smoke.txt'
-          & "$base\runtime\bin\python.exe" -c 'import ctypes, gi, mutagen, PySide6.QtWidgets, sys; from pathlib import Path; from sonora.playback import AudioEngine, Gst, GstAudio; assert ctypes.WinDLL(str(Path(sys.executable).with_name("sonora-smtc.dll"))).sonora_taskbar_update; engine = AudioEngine(); assert AudioEngine.supports("flacdec") and AudioEngine.supports("spectrum"); assert isinstance(Gst.ElementFactory.make("wasapi2sink"), GstAudio.StreamVolume); engine.close()'
+          $env:GST_REGISTRY_1_0 = Join-Path $env:RUNNER_TEMP 'stoctave-audio-only-registry.bin'
+          $env:STOCTAVE_SMOKE_REPORT = Join-Path $env:RUNNER_TEMP 'stoctave-smoke.txt'
+          & "$base\runtime\bin\python.exe" -c 'import ctypes, gi, mutagen, PySide6.QtWidgets, sys; from pathlib import Path; from stoctave.playback import AudioEngine, Gst, GstAudio; assert ctypes.WinDLL(str(Path(sys.executable).with_name("stoctave-smtc.dll"))).stoctave_taskbar_update; engine = AudioEngine(); assert AudioEngine.supports("flacdec") and AudioEngine.supports("spectrum"); assert isinstance(Gst.ElementFactory.make("wasapi2sink"), GstAudio.StreamVolume); engine.close()'
           if ($LASTEXITCODE -ne 0) { throw "Portable dependency check failed" }
           & "$base\runtime\bin\python.exe" packaging/windows-codecs.py dist/reference-audio.json
           if ($LASTEXITCODE -ne 0) { throw "Portable audio decoder registry differs from the reference" }
-          if (!(Test-Path $env:SONORA_TEST_FFMPEG)) { throw "Fixture encoder not found" }
+          if (!(Test-Path $env:STOCTAVE_TEST_FFMPEG)) { throw "Fixture encoder not found" }
           & "$base\runtime\bin\python.exe" -c 'import ssl; from gi.repository import Gio; assert ssl.create_default_context().get_ca_certs(); assert Gio.TlsBackend.get_default().supports_tls()'
           if ($LASTEXITCODE -ne 0) { throw "Portable HTTPS trust support is missing" }
-          $env:SONORA_TEST_HTTP = '1'
+          $env:STOCTAVE_TEST_HTTP = '1'
           & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_online.py -v
           if ($LASTEXITCODE -ne 0) { throw "Portable online source tests failed" }
           $publicTrust = $env:SSL_CERT_FILE
-          $env:SONORA_TEST_TLS_KEY = (Resolve-Path 'dist/loopback-key.pem').Path
-          $env:SONORA_TEST_TLS_CERT = (Resolve-Path 'dist/loopback-cert.pem').Path
-          $env:SSL_CERT_FILE = $env:SONORA_TEST_TLS_CERT
+          $env:STOCTAVE_TEST_TLS_KEY = (Resolve-Path 'dist/loopback-key.pem').Path
+          $env:STOCTAVE_TEST_TLS_CERT = (Resolve-Path 'dist/loopback-cert.pem').Path
+          $env:SSL_CERT_FILE = $env:STOCTAVE_TEST_TLS_CERT
           & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_online.py -k test_player_falls_back -v
           if ($LASTEXITCODE -ne 0) { throw "Portable HTTPS radio fallback failed" }
           $env:SSL_CERT_FILE = $publicTrust
-          Remove-Item Env:SONORA_TEST_TLS_CERT, Env:SONORA_TEST_TLS_KEY
+          Remove-Item Env:STOCTAVE_TEST_TLS_CERT, Env:STOCTAVE_TEST_TLS_KEY
           & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_navidrome.py -v
           if ($LASTEXITCODE -ne 0) { throw "Portable music server tests failed" }
           & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_roadmap_online.py -v
           if ($LASTEXITCODE -ne 0) { throw "Portable issue 11 checks failed" }
           & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_portable_playlists.py -v
           if ($LASTEXITCODE -ne 0) { throw "Portable mixed playlist round trip failed" }
-          Remove-Item Env:SONORA_TEST_HTTP
+          Remove-Item Env:STOCTAVE_TEST_HTTP
           & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_updates_discovery.py -v
           if ($LASTEXITCODE -ne 0) { throw "Portable update and discovery checks failed" }
           & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_playback.py -k test_lossy_priming_and_padding -v
           if ($LASTEXITCODE -ne 0) { throw "Portable PCM trim check failed" }
           & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_playback.py -k test_master_volume -k test_live_controls -k test_output_volume -k test_flat_equalizer -k test_gapless_handoff -v
           if ($LASTEXITCODE -ne 0) { throw "Portable audio controls or PCM continuity check failed" }
-          $env:SONORA_TEST_MATROSKA = (Resolve-Path 'dist/audio-tests/fixture-matroska.mka').Path
+          $env:STOCTAVE_TEST_MATROSKA = (Resolve-Path 'dist/audio-tests/fixture-matroska.mka').Path
           & "$base\runtime\bin\python.exe" -m unittest discover -s tests -p test_playback.py -k test_matroska_waveform -v
           if ($LASTEXITCODE -ne 0) { throw "Portable Matroska waveform check failed" }
-          Remove-Item Env:SONORA_TEST_MATROSKA
+          Remove-Item Env:STOCTAVE_TEST_MATROSKA
           foreach ($sample in Get-ChildItem dist/audio-tests -File) {
             # The WAV exercises native transport commands. Every fixture must import,
             # decode and advance under the extracted executable, independently of SMTC.
-            $env:SONORA_REQUIRE_SMTC = if ($sample.Extension -eq '.wav') { '1' } else { '0' }
-            Remove-Item $env:SONORA_SMOKE_REPORT -ErrorAction SilentlyContinue
-            $app = Start-Process -FilePath "$base\Sonora.exe" -ArgumentList '--smoke-test', ('"' + $sample.FullName + '"') -Wait -PassThru
+            $env:STOCTAVE_REQUIRE_SMTC = if ($sample.Extension -eq '.wav') { '1' } else { '0' }
+            Remove-Item $env:STOCTAVE_SMOKE_REPORT -ErrorAction SilentlyContinue
+            $app = Start-Process -FilePath "$base\Stoctave.exe" -ArgumentList '--smoke-test', ('"' + $sample.FullName + '"') -Wait -PassThru
             if ($app.ExitCode -ne 0) {
-              if (Test-Path $env:SONORA_SMOKE_REPORT) { Get-Content $env:SONORA_SMOKE_REPORT }
-              & "$base\runtime\bin\python.exe" -c 'import sys, tempfile; from sonora import playback; from sonora.library import Catalog, scan; profile = tempfile.TemporaryDirectory(); db = Catalog(profile.name); print(scan(db, [sys.argv[1]], playback, print, lambda: False)); print(db.tracks())' $sample.FullName
-              throw "Portable Sonora exited with code $($app.ExitCode) for $($sample.Name)"
+              if (Test-Path $env:STOCTAVE_SMOKE_REPORT) { Get-Content $env:STOCTAVE_SMOKE_REPORT }
+              & "$base\runtime\bin\python.exe" -c 'import sys, tempfile; from stoctave import playback; from stoctave.library import Catalog, scan; profile = tempfile.TemporaryDirectory(); db = Catalog(profile.name); print(scan(db, [sys.argv[1]], playback, print, lambda: False)); print(db.tracks())' $sample.FullName
+              throw "Portable Stoctave exited with code $($app.ExitCode) for $($sample.Name)"
             }
             Write-Output "Packaged decoder passed for $($sample.Name)"
           }
           $leftover = @(Get-CimInstance Win32_Process | Where-Object {
             $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$base\", [StringComparison]::OrdinalIgnoreCase)
           })
-          if ($leftover.Count) { throw "Processes remained after Sonora exited: $($leftover.Name -join ', ')" }
+          if ($leftover.Count) { throw "Processes remained after Stoctave exited: $($leftover.Name -join ', ')" }
           # The packaged smoke app closes its Qt window through the regular close event.
           $moved = "$base-unlocked"
           Move-Item -LiteralPath $base -Destination $moved -ErrorAction Stop
           Move-Item -LiteralPath $moved -Destination $base -ErrorAction Stop
           Write-Output "Normal window close released the entire portable directory."
-          $profile = Join-Path $env:RUNNER_TEMP 'sonora-job-test'
-          $launcher = Start-Process -FilePath "$base\Sonora.exe" -ArgumentList '--data-dir', ('"' + $profile + '"') -PassThru
+          $profile = Join-Path $env:RUNNER_TEMP 'stoctave-job-test'
+          $launcher = Start-Process -FilePath "$base\Stoctave.exe" -ArgumentList '--data-dir', ('"' + $profile + '"') -PassThru
           try {
             $until = [DateTime]::UtcNow.AddSeconds(10)
             do {
@@ -250,16 +250,16 @@ jobs:
           } finally {
             if (!$launcher.HasExited) { Stop-Process -Id $launcher.Id }
           }
-      - name: Verify the published 0.6.1 profile upgrade
+      - name: Verify the published 0.7.0 profile upgrade
         timeout-minutes: 4
         shell: pwsh
         run: |
-          $archive = Join-Path $env:RUNNER_TEMP 'legacy-0.6.1.zip'
-          curl.exe --fail --location --retry 2 --max-time 75 --output $archive 'https://github.com/thgzzs/stoctave-player/releases/download/v0.6.1/Sonora-0.6.1-Windows-x64.zip'
+          $archive = Join-Path $env:RUNNER_TEMP 'legacy-0.7.0.zip'
+          curl.exe --fail --location --retry 2 --max-time 75 --output $archive 'https://github.com/thgzzs/stoctave-player/releases/download/v0.7.0/Stoctave-0.7.0-Windows-x64.zip'
           if ($LASTEXITCODE -ne 0) { throw "Could not download the reference release" }
           $digest = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($digest -ne '1e06bfe5e3ad99fedf542e97ab5fcb78e75b8b4d6e702cd0adfa7b0d638a564e') { throw "Reference release digest mismatch" }
-          Expand-Archive -Path $archive -DestinationPath dist/legacy-0.6.1
+          if ($digest -ne 'c2422ca4a688933cd7a399c8d43721c2ed2d2b25a8912c2553939e9e122847fb') { throw "Reference release digest mismatch" }
+          Expand-Archive -Path $archive -DestinationPath dist/legacy-0.7.0
           $profile = Join-Path $env:RUNNER_TEMP 'stoctave-legacy-profile'
           function Invoke-ProfileCheck($Location, $Action) {
             $base = (Resolve-Path $Location).Path
@@ -275,14 +275,14 @@ jobs:
             & "$base\runtime\bin\python.exe" packaging/verify_profile_upgrade.py $Action $profile dist/audio-tests/fixture.wav
             if ($LASTEXITCODE -ne 0) { throw "Profile upgrade check failed during $Action" }
           }
-          Invoke-ProfileCheck 'dist/legacy-0.6.1/Sonora' 'seed'
-          Invoke-ProfileCheck 'dist/verify-package/Sonora' 'verify'
+          Invoke-ProfileCheck 'dist/legacy-0.7.0/Sonora' 'seed'
+          Invoke-ProfileCheck 'dist/verify-package/Stoctave' 'verify'
       - name: Compare Windows offline and audio performance
         timeout-minutes: 4
         continue-on-error: true
         shell: pwsh
         run: |
-          $base = (Resolve-Path 'dist/verify-package/Sonora').Path
+          $base = (Resolve-Path 'dist/verify-package/Stoctave').Path
           $env:PATH = "$base\runtime\bin;$env:SystemRoot\System32;$env:SystemRoot"
           $env:PYTHONHOME = "$base\runtime"
           $env:QT_PLUGIN_PATH = "$base\runtime\share\qt6\plugins"
@@ -290,26 +290,26 @@ jobs:
           $env:GIO_EXTRA_MODULES = "$base\runtime\lib\gio\modules"
           $env:GST_PLUGIN_SYSTEM_PATH_1_0 = "$base\runtime\lib\gstreamer-1.0"
           $env:GST_PLUGIN_SCANNER_1_0 = "$base\runtime\libexec\gstreamer-1.0\gst-plugin-scanner.exe"
-          $env:GST_REGISTRY_1_0 = Join-Path $env:RUNNER_TEMP 'sonora-audio-only-registry.bin'
+          $env:GST_REGISTRY_1_0 = Join-Path $env:RUNNER_TEMP 'stoctave-audio-only-registry.bin'
           $env:QT_QPA_PLATFORM = 'windows'
           $env:NO_PROXY = '127.0.0.1,localhost'
           $env:PYTHONPATH = (Resolve-Path dist/online-baseline/src).Path
-          & "$base\runtime\bin\python.exe" tools/online_benchmark.py dist/audio-tests/fixture.wav --output dist/windows-online-baseline.json
+          & "$base\runtime\bin\python.exe" dist/online-baseline/tools/online_benchmark.py dist/audio-tests/fixture.wav --output dist/windows-online-baseline.json
           if ($LASTEXITCODE -ne 0) { throw "Could not measure the baseline with the portable runtime" }
           Remove-Item Env:PYTHONPATH
-          & "$base\runtime\bin\python.exe" tools/online_benchmark.py dist/audio-tests/fixture.wav --package dist/Sonora-Windows-x64.zip --output dist/windows-online-current.json
+          & "$base\runtime\bin\python.exe" tools/online_benchmark.py dist/audio-tests/fixture.wav --package dist/Stoctave-Windows-x64-portable.zip --output dist/windows-online-current.json
           if ($LASTEXITCODE -ne 0) { throw "Could not measure the portable build" }
       - uses: actions/upload-artifact@v4
         with:
-          name: Sonora-Windows-x64
-          path: dist/Sonora-Windows-x64.zip
+          name: Stoctave-Windows-x64
+          path: dist/Stoctave-Windows-x64-portable.zip
           if-no-files-found: error
           compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
-          name: Sonora-Windows-x64-compact
+          name: Stoctave-Windows-x64-compact
           path: |
-            dist/Sonora-Windows-x64.7z
+            dist/Stoctave-Windows-x64.7z
             dist/package-sizes.json
             dist/windows-online-baseline.json
             dist/windows-online-current.json

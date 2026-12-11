@@ -8,11 +8,11 @@ from threading import Event
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import Mock, patch
 
-from sonora import discovery_extras, fingerprint, server_playlists, station_list
-from sonora.library import Catalog, MusicServer
-from sonora.listenbrainz import ElapsedListen, ListenBrainz, Rejected, deliver, queue_listen
-from sonora.navidrome import Subsonic
-from sonora.online import LookupError, OnlineClient
+from stoctave import discovery_extras, fingerprint, server_playlists, station_list
+from stoctave.library import Catalog, MusicServer
+from stoctave.listenbrainz import ElapsedListen, ListenBrainz, Rejected, deliver, queue_listen
+from stoctave.navidrome import Subsonic
+from stoctave.online import LookupError, OnlineClient
 
 RECORDING = "12169e15-ee17-4e29-98d9-099fd7a629e7"
 RELEASE = "c93e17e6-8e4d-47c1-9b94-0eaaa87e4631"
@@ -65,18 +65,18 @@ class RoadmapOnlineTests(unittest.TestCase):
     def test_listen_boundary_skips_jumps_and_preserves_original_start(self):
         listen = ElapsedListen()
         for idx, position in enumerate((0, 250, 500, 30_000, 30_250, 30_500)):
-            self.assertEqual(listen.advance(position, (idx + 1) / 4, 100 + idx, 2000), idx == 5)
-        self.assertEqual((listen.started, listen.heard), (101, 1000))
+            self.assertEqual(listen.advance(position, (idx + 1) / 4, 100_000 + idx * 250, 2000), idx == 5)
+        self.assertEqual((listen.started_at_ms, listen.heard), (100_000, 1000))
 
     def test_pending_listens_survive_offline_and_never_cross_accounts(self):
         with tempfile.TemporaryDirectory() as directory:
             db = Catalog(directory)
             db.save_music_server(PROFILE)
-            track, = db.server_tracks(PROFILE, [{"id": "external-id", "title": "Song", "artist": "Artist"}])
+            track, = db.server_tracks(PROFILE, [{"id": "external-id", "title": "Song", "artist": "Artist", "duration": 80}])
             db.apply_online_details([track], recording=RECORDING)
             event = db.mark_played(track.id)
-            queue_listen(db, "primary", event, track, 1000)
-            queue_listen(db, "primary", event, track, 1000)
+            queue_listen(db, "primary", event, track, 1_000_543)
+            queue_listen(db, "primary", event, track, 1_000_543)
             db = Catalog(directory)
             client = Mock()
             stop = Event()
@@ -97,7 +97,7 @@ class RoadmapOnlineTests(unittest.TestCase):
             self.assertEqual(deliver(db, "primary", "mock-token", client, stop, clock=clock), "sent")
             self.assertEqual(client.submit.call_args.args[1], payload)
             self.assertFalse(db.query("SELECT event FROM listenbrainz_pending"))
-            queue_listen(db, "primary", event, track, 1000)
+            queue_listen(db, "primary", event, track, 1_000_543)
             db.remove_history_events([event])
             self.assertFalse(db.query("SELECT event FROM listenbrainz_pending"))
             self.assertFalse(db.history_events())
@@ -108,6 +108,40 @@ class RoadmapOnlineTests(unittest.TestCase):
         sent = opener.call_args.args[0]
         self.assertEqual(sent.headers["Authorization"], "Token a-private-token")
         self.assertNotIn("a-private-token", sent.full_url)
+
+    def test_legacy_listen_timestamp_migrates_once_after_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = Catalog(directory)
+            db.save_music_server(PROFILE)
+            track, = db.server_tracks(PROFILE, [{"id": "track", "title": "Song", "artist": "Artist", "duration": 30}])
+            legacy, newer = (db.mark_played(track.id) for _ in range(2))
+            db.write("PRAGMA user_version=0")
+            entry = {"track_metadata": {"track_name": "Song", "artist_name": "Artist"}, "listened_at": 1234}
+            db.write("INSERT INTO listenbrainz_pending(event,account,payload) VALUES(?,?,?)",
+                     (legacy, "listener", json.dumps(entry)))
+            db.write("INSERT INTO listenbrainz_pending(event,account,payload,started_at_ms) VALUES(?,?,?,?)",
+                     (newer, "listener", json.dumps(entry), 1_234_567))
+            for _ in range(2):
+                db = Catalog(directory)
+                self.assertEqual(db.query("PRAGMA user_version"), [(1,)])
+                self.assertEqual(db.query("SELECT started_at_ms FROM listenbrainz_pending ORDER BY event"),
+                                 [(1_234_000,), (1_234_567,)])
+            client, stop = Mock(), Event()
+            client.submit.side_effect = Rejected("Reply lost")
+            self.assertEqual(deliver(db, "listener", "a-private-token", client, stop, clock=lambda: 2000), "retry")
+            client.submit.side_effect = None
+            self.assertEqual(deliver(Catalog(directory), "listener", "a-private-token", client, stop,
+                                     clock=lambda: 2500), "sent")
+            self.assertEqual([call.args[1]["listened_at"] for call in client.submit.call_args_list], [1234, 1234])
+
+    def test_listenbrainz_ignores_unknown_duration_and_counts_half_of_thirty_seconds(self):
+        listen = ElapsedListen()
+        for tick in range(16):
+            self.assertFalse(listen.advance(tick * 1000, tick, 200_000 + tick * 1000, 0))
+        self.assertEqual(listen.heard, 0)
+        listen = ElapsedListen()
+        for tick in range(16):
+            self.assertEqual(listen.advance(tick * 1000, tick, 200_000 + tick * 1000, 30_000), tick == 15)
 
     def test_recommendations_match_confirmed_recording_without_sending_library_metadata(self):
         with tempfile.TemporaryDirectory() as directory:

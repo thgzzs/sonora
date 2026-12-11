@@ -18,11 +18,11 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import Mock
 
-from sonora.library import Catalog
-from sonora.lyrics import read_lyrics_file
-from sonora.online import LookupError, OnlineClient
-from sonora.playback import AudioEngine, Gst, PlayQueue
-from sonora.radio import station_url, stream_candidates
+from stoctave.library import Catalog
+from stoctave.lyrics import read_lyrics_file
+from stoctave.online import LookupError, OnlineClient
+from stoctave.playback import AudioEngine, Gst, PlayQueue
+from stoctave.radio import station_url, stream_candidates
 
 RELEASE = "c93e17e6-8e4d-47c1-9b94-0eaaa87e4631"
 RECORDING = "12169e15-ee17-4e29-98d9-099fd7a629e7"
@@ -220,10 +220,10 @@ class OnlineTests(unittest.TestCase):
 
 
 
-@unittest.skipUnless(os.environ.get("SONORA_TEST_HTTP") == "1", "requires a runner with localhost sockets")
+@unittest.skipUnless(os.environ.get("STOCTAVE_TEST_HTTP") == "1", "requires a runner with localhost sockets")
 class RadioTransportTests(unittest.TestCase):
     def test_loopback_mp3_and_aac_decode_and_can_stop(self):
-        ffmpeg = os.environ.get("SONORA_TEST_FFMPEG") or shutil.which("ffmpeg")
+        ffmpeg = os.environ.get("STOCTAVE_TEST_FFMPEG") or shutil.which("ffmpeg")
         self.assertTrue(ffmpeg, "FFmpeg generates local stream fixtures")
         Gst.init(None)
         self.assertTrue(AudioEngine.supports("souphttpsrc"))
@@ -282,13 +282,13 @@ class RadioTransportTests(unittest.TestCase):
 
     def test_player_falls_back_after_station_returns_404(self):
         from PySide6.QtWidgets import QApplication
-        from sonora.app import Window
+        from stoctave.app import Window
 
         app = QApplication.instance() or QApplication([])
         Gst.init(None)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "relay.mp3"
-            ffmpeg = os.environ.get("SONORA_TEST_FFMPEG") or shutil.which("ffmpeg")
+            ffmpeg = os.environ.get("STOCTAVE_TEST_FFMPEG") or shutil.which("ffmpeg")
             subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=duration=4",
                             "-c:a", "libmp3lame", str(path)], check=True)
             payload = path.read_bytes()
@@ -311,9 +311,9 @@ class RadioTransportTests(unittest.TestCase):
 
             with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
                 proto = "http"
-                if cert := os.environ.get("SONORA_TEST_TLS_CERT"):
+                if cert := os.environ.get("STOCTAVE_TEST_TLS_CERT"):
                     context = SSLContext(PROTOCOL_TLS_SERVER)
-                    context.load_cert_chain(cert, os.environ["SONORA_TEST_TLS_KEY"])
+                    context.load_cert_chain(cert, os.environ["STOCTAVE_TEST_TLS_KEY"])
                     server.socket = context.wrap_socket(server.socket, server_side=True)
                     proto = "https"
                 base = f"{proto}://127.0.0.1:{server.server_port}"

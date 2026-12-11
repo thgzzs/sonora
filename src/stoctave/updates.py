@@ -44,7 +44,7 @@ class Release:
 
 def installed_version():
     try:
-        return version("sonora-player")
+        return version("stoctave")
     except PackageNotFoundError:
         portable = Path(__file__).with_name("version.txt")
         if portable.is_file():
@@ -118,7 +118,11 @@ def published_releases(stopped, open_url=None):
         if not isinstance(tag, str) or not version_key(tag):
             continue
         version_text = tag.removeprefix("v")
-        names = (f"Stoctave-{version_text}-Windows-x64.zip", f"Sonora-{version_text}-Windows-x64.zip")
+        # Only the branded layout supports in-app installation from this version forward.
+        names = (f"Stoctave-{version_text}-Windows-x64-portable.zip",
+                 f"Stoctave-{version_text}-Windows-x64.zip", f"Sonora-{version_text}-Windows-x64.zip")
+        if version_key(tag) >= (0, 7, 1):
+            names = names[:1]
         allowed = {f"{base}/download/v{version_text}/{name}": name
                    for name in names for base in (RELEASES, FORMER_RELEASES)}
         asset_url = ""
@@ -141,11 +145,11 @@ def published_releases(stopped, open_url=None):
 
 
 def portable_root():
-    root = os.environ.get("SONORA_PORTABLE_ROOT")
-    pid = os.environ.get("SONORA_LAUNCHER_PID", "")
+    root = os.environ.get("STOCTAVE_PORTABLE_ROOT")
+    pid = os.environ.get("STOCTAVE_LAUNCHER_PID", "")
     if sys.platform == "win32" and root and pid.isdecimal() and int(pid) > 0:
         directory = Path(root).resolve()
-        if (directory / "Sonora.exe").is_file() and (directory / "runtime/bin/pythonw.exe").is_file():
+        if (directory / "Stoctave.exe").is_file() and (directory / "runtime/bin/pythonw.exe").is_file():
             return directory
     return None
 
@@ -161,7 +165,7 @@ def extract_update(archive_path, destination, stopped):
                 raise LookupError("Update canceled.")
             raw = entry.filename.replace("\\", "/").rstrip("/")
             parts = raw.split("/")
-            if (not parts or parts[0] != "Sonora" or
+            if (not parts or parts[0] != "Stoctave" or
                     any(not part or part in (".", "..") or part.endswith((".", " "))
                         or re.search(r'[:<>|?*"\x00-\x1f]', part)
                         or re.fullmatch(r'(?i)(CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])(?:\..*)?', part)
@@ -181,15 +185,15 @@ def extract_update(archive_path, destination, stopped):
                         if stopped.is_set():
                             raise LookupError("Update canceled.")
                         output.write(data)
-    root = destination / "Sonora"
-    if not (root / "Sonora.exe").is_file() or not (root / "runtime/bin/pythonw.exe").is_file():
+    root = destination / "Stoctave"
+    if not (root / "Stoctave.exe").is_file() or not (root / "runtime/bin/pythonw.exe").is_file():
         raise LookupError("The update archive is missing the launcher or runtime.")
 
 
 def stage_update(release, root, stopped, open_url=None):
     if not release.asset or not re.fullmatch(r"[a-f0-9]{64}", release.digest):
         raise LookupError("This release has no verified portable update.")
-    directory = Path(tempfile.mkdtemp(prefix=".sonora-update-", dir=root.parent))
+    directory = Path(tempfile.mkdtemp(prefix=".stoctave-update-", dir=root.parent))
     ready = False
     try:
         archive = directory / "update.zip"
@@ -210,17 +214,17 @@ def stage_update(release, root, stopped, open_url=None):
 
 INSTALL_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
-$root = $env:SONORA_UPDATE_ROOT
-$stage = $env:SONORA_UPDATE_STAGE
-$data = $env:SONORA_UPDATE_DATA
+$root = $env:STOCTAVE_UPDATE_ROOT
+$stage = $env:STOCTAVE_UPDATE_STAGE
+$data = $env:STOCTAVE_UPDATE_DATA
 $log = Join-Path $data 'update-result.txt'
-$source = Join-Path $stage 'Sonora'
+$source = Join-Path $stage 'Stoctave'
 $backup = Join-Path $stage 'previous'
-$files = @('Sonora.exe', 'runtime')
+$files = @('Stoctave.exe', 'runtime')
 $replaced = @()
 $moved = @()
 try {
-    $launcher = Get-Process -Id ([int]$env:SONORA_LAUNCHER_PID) -ErrorAction SilentlyContinue
+    $launcher = Get-Process -Id ([int]$env:STOCTAVE_LAUNCHER_PID) -ErrorAction SilentlyContinue
     if ($launcher -and !$launcher.WaitForExit(30000)) { throw 'The existing player process is still open.' }
     New-Item -ItemType Directory -Path $backup | Out-Null
     foreach ($name in $files) {
@@ -249,7 +253,7 @@ try {
 }
 if (!$launcher -or $launcher.HasExited) {
     Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
-    Start-Process -FilePath (Join-Path $root 'Sonora.exe') -ArgumentList ('--data-dir "' + $data + '"')
+    Start-Process -FilePath (Join-Path $root 'Stoctave.exe') -ArgumentList ('--data-dir "' + $data + '"')
 }
 """
 
@@ -263,8 +267,8 @@ def install_on_exit(root, directory, data_directory):
     system_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
     powershell = system_root / "System32/WindowsPowerShell/v1.0/powershell.exe"
     environment = os.environ | {
-        "SONORA_UPDATE_ROOT": str(root), "SONORA_UPDATE_STAGE": str(directory),
-        "SONORA_UPDATE_DATA": str(data_directory),
+        "STOCTAVE_UPDATE_ROOT": str(root), "STOCTAVE_UPDATE_STAGE": str(directory),
+        "STOCTAVE_UPDATE_DATA": str(data_directory),
     }
     command = base64.b64encode(INSTALL_SCRIPT.encode("utf-16le")).decode("ascii")
     subprocess.Popen([str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", command],
@@ -272,6 +276,7 @@ def install_on_exit(root, directory, data_directory):
 
 
 OFFLINE_NOTES = (
+    Release("0.7.1", "The Windows launcher, desktop integration, and Linux packages now use the Stoctave name."),
     Release("0.7.0", "Stoctave adds backup folder mapping, saved playlist undo and redo, portable playlists, "
                     "Navidrome playlist transfer, station lists, optional file identification and ListenBrainz."),
     Release("0.6.1", "Search online from the main search bar. Discover searches Audius and queues tracks "

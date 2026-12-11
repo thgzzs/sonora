@@ -10,7 +10,7 @@ Stoctave is a desktop music player for local files, radio, and music servers. It
 
 ## Run on Windows x64
 
-Download the Windows x64 ZIP or the smaller 7z archive from the [latest release](https://github.com/thgzzs/stoctave-player/releases/latest). Extract the archive and open the bundled executable with its `runtime` folder alongside it. See [Windows packaging](docs/windows.md) for installation details and the [one-time manual upgrade from 0.6.1](docs/windows.md#upgrade-from-061).
+Download the Windows x64 ZIP or the smaller 7z archive from the [latest release](https://github.com/thgzzs/stoctave-player/releases/latest). Extract the archive and open the bundled executable with its `runtime` folder alongside it. The renamed Windows build opens from `Stoctave/Stoctave.exe`. See [Windows packaging](docs/windows.md) for the one-time upgrade from older archive layouts.
 
 ## Install on Debian 13
 
@@ -22,6 +22,8 @@ output=$(mktemp -d)
 sudo apt install "$output"/*_all.deb
 stoctave
 ```
+
+The renamed Debian package is `stoctave`. Installing it replaces the older Debian package and keeps your profile. If you installed the older Python distribution into the same virtual environment, remove it before installing the new wheel.
 
 The package declares desktop and GStreamer dependencies. Install the appropriate GStreamer output plug-in for your system. The optional `gstreamer1.0-libav` package enables additional decoders, such as the FFmpeg APE and WMA decoders. Decoder availability depends on your distribution.
 
@@ -55,7 +57,7 @@ Use the system Python when creating the environment so it can see the distributi
 - Open **Settings → About** for release notes and update checks. On Windows, the portable updater verifies the published ZIP and installs after Stoctave closes. Automatic checking is opt-in.
 - Type a query in the main search bar and select **Search online**, or open **Explore → Discover**. The source selector defaults to Audius and also lists connected music servers. Queuing keeps a track reference. Stoctave resolves its audio when you play it.
 - **Listening history** supports removing selected plays or clearing all history and play counts. **Settings → Library** links to history, watched folders, and backup controls.
-- Use **Explore → Music servers** to browse a Navidrome collection. Queue its tracks beside local files, or save both in the same Stoctave playlist. Stoctave starts offline and keeps saved track references when the server is unavailable.
+- Use **Explore → Music servers** to browse a Navidrome collection by album, artist, recently added, most played, favorite albums, or genre where supported. Queue its tracks beside local files, or save both in the same Stoctave playlist. Stoctave starts offline and keeps saved track references when the server is unavailable.
 - **Import server playlist** and **Copy to music server** transfer one-way Navidrome snapshots. **Radio → Station library** imports, edits and exports saved stations. **Explore → Links** keeps album and show links and can open public ListenBrainz recommendations.
 - **Identify this file** can use an installed Chromaprint helper and an AcoustID application key. **Settings → Library → ListenBrainz** offers optional listening-history submissions and shows the pending queue.
 

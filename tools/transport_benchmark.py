@@ -10,9 +10,9 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
-from sonora import playback
-from sonora.app import Window
-from sonora.library import Catalog, scan
+from stoctave import playback
+from stoctave.app import Window
+from stoctave.library import Catalog, scan
 
 
 def main():

@@ -1,6 +1,13 @@
 # Development notes
 
-## Stoctave 0.7.0 preview
+## Stoctave 0.7.1 development
+
+- Windows uses the `Stoctave` archive folder, `Stoctave.exe`, and a renamed bundled runtime module. Linux uses the `stoctave` command, Debian package, Python distribution, desktop entry, and icon. Existing profile locations, track keys and credential-store identifiers remain compatible.
+- The first renamed Windows ZIP requires a manual installation from 0.7.0. In-app checks from 0.7.0 can open the release page. The renamed build uses its new archive format for subsequent updates.
+- In Explore, compatible music servers can show recently added albums, most played albums, favorite albums, and albums by genre. Basic browsing remains available when an optional view is unsupported.
+- The ListenBrainz queue stores playback start times in Unix milliseconds and converts to seconds when submitting. Existing queued timestamps migrate once. Requests still go only to the opt-in account.
+
+## Stoctave 0.7.0
 
 - The **Stoctave** wordmark pairs the original S ribbon with a new octagonal frame. Existing profile paths, operating-system application IDs, package names, and credential keys remain compatible. [Windows upgrade instructions](windows.md#upgrade-from-061)
 - **Explore → Discover** lets you search Audius or a saved music server. **Search online** in the main search bar follows that selection. Changing sources cancels the previous search. **Explore → Radio** continues to use Radio Browser.
@@ -13,7 +20,7 @@
 - **Explore → Radio → Station library** can rename and unsave stations or import and export versioned station lists. The export uses Radio Browser IDs or credential-free direct addresses. **Explore → Links** opens saved Bandcamp album and Mixcloud show links in the browser. Public ListenBrainz recommendation playlists use confirmed MusicBrainz IDs or exact title and artist matches from the catalog.
 - **Settings → Library → ListenBrainz** lets you opt into sharing listens from newly started tracks. A listen qualifies after half its duration or four minutes of observed playback, whichever comes first. Artist, title, album, original start time, and any confirmed recording ID go to the service. Your token stays in memory. Pending submissions survive a restart and resume for the same account when you reconnect. The queue is capped at 500 entries. Removing local plays also removes their pending submissions. Already-submitted or in-flight listens can be managed on ListenBrainz.
 
-The [issue #11 checklist](https://github.com/thgzzs/stoctave-player/issues/11) remains open. Jamendo needs confirmation that the desktop credential flow is permitted for a distributed app, plus a registered test credential to validate attribution, quotas, and streaming. Live AcoustID matching, live ListenBrainz submission and the 0.6.1 Windows upgrade scenario still need verification. Last.fm follows live ListenBrainz account verification. Wikimedia Commons requires per-image author, source, license and attribution, so existing cover sources stay in place. Discogs remains conditional on a demonstrated edition-matching gap. [Jamendo API terms](https://devportal.jamendo.com/api_terms_of_use) · [Commons license metadata](https://attribution.wikimedia.org/attribution-signals/license.html) · [ListenBrainz submission rules](https://listenbrainz.readthedocs.io/en/latest/users/api/core.html#post--1-submit-listens)
+The [issue #11 checklist](https://github.com/thgzzs/stoctave-player/issues/11) remains open. Jamendo needs confirmation that the desktop credential flow is permitted for a distributed app, plus a registered test credential to validate attribution, quotas, and streaming. Live AcoustID matching, live ListenBrainz submission still needs a consenting test account. The published 0.7.0 Windows runtime was previously verified against a profile from 0.6.1. Last.fm follows live ListenBrainz account verification. Wikimedia Commons requires per-image author, source, license and attribution, so existing cover sources stay in place. Discogs remains conditional on a demonstrated edition-matching gap. [Jamendo API terms](https://devportal.jamendo.com/api_terms_of_use) · [Commons license metadata](https://attribution.wikimedia.org/attribution-signals/license.html) · [ListenBrainz submission rules](https://listenbrainz.readthedocs.io/en/latest/users/api/core.html#post--1-submit-listens)
 
 Navidrome 0.64.2 was exercised on Linux with a temporary loopback server and generated music. The connector accepted valid token authentication, rejected a wrong password, discovered extensions, paged albums, searched tracks, and fetched artwork. GStreamer opened and sought in the original stream and played a local FLAC after the server was stopped.
 

@@ -1,14 +1,16 @@
 # Stoctave for Windows x64
 
-Extract the portable ZIP or the smaller 7z archive and open `Sonora/Sonora.exe`. Windows 11 24H2 supports extracting 7z in File Explorer. On Windows 10, use the ZIP or extract the 7z with an archive tool such as 7-Zip. Leave the `runtime` directory beside the executable. Use **Add music** to index your files or folders. Stoctave uses the default Windows audio device initially. The output menu exposes devices reported by GStreamer.
+Extract the portable ZIP or the smaller 7z archive and open `Stoctave/Stoctave.exe`. Windows 11 24H2 supports extracting 7z in File Explorer. On Windows 10, use the ZIP or extract the 7z with an archive tool such as 7-Zip. Leave the `runtime` directory beside the executable. Use **Add music** to index your files or folders. Stoctave uses the default Windows audio device initially. The output menu exposes devices reported by GStreamer.
 
-The Windows package is unsigned. It bundles the runtime and loads it from the directory containing Sonora.exe, so no separate setup for Python, Qt, or GStreamer is needed. The application is portable. By default your catalog and preferences are stored under the current user’s application data directory. Use `--data-dir` to choose another storage location.
+The Windows package is unsigned. It bundles the runtime and loads it from the directory containing Stoctave.exe, so no separate setup for Python, Qt, or GStreamer is needed. The application is portable. By default your catalog and preferences are stored under the current user’s application data directory. Use `--data-dir` to choose another storage location.
 
-## Upgrade from 0.6.1
+<a id="upgrade-from-061"></a>
 
-When the first Stoctave release is available, quit the player from the player or tray and extract the official ZIP to a new folder. Launch `Sonora/Sonora.exe` there. If you used `--data-dir`, launch with that same path. The Qt profile, catalog, application ID, and system credential namespaces retain their previous identifiers, so the new launcher looks in the same locations. Back up your catalog before the first launch of the new build.
+## Upgrade from the old archive layout
 
-The 0.6.1 updater accepts only the original repository’s literal asset URL. GitHub now returns asset URLs under the renamed repository, which requires this one-time ZIP installation. Stoctave’s updater accepts the renamed repository and continues to check the published SHA-256.
+For the first release containing `Stoctave.exe`, choose the new portable ZIP or 7z from the Releases page. Quit the old player, including any copy in the tray, extract the new archive to its own folder, and open `Stoctave/Stoctave.exe`. If you use `--data-dir`, pass the same path on first launch. The default profile, catalog identifiers and system credential entries stay in place. Refresh pinned shortcuts that point to the previous executable.
+
+The 0.7.0 updater only understands the old archive layout. The renamed ZIP ends in `-Windows-x64-portable.zip` so the old updater can show the release page without trying to install it. New builds use that ZIP for SHA-256-verified in-app updates. The 0.6.1 updater also requires the original repository URL, so download the archive directly if you are on that release.
 
 ## Desktop integration
 
@@ -18,7 +20,7 @@ Hover over Stoctave's taskbar entry to access previous, play/pause and next in i
 
 When Stoctave exits, its launcher closes the per-launch Windows job that contains the bundled interpreter and its helper processes. **Quit** in the notification-area menu exits a player configured to close to the tray.
 
-The Windows archive includes Python, the Qt modules Stoctave uses, GStreamer and the libraries needed by their plug-ins. The native workflow rebuilds shared FFmpeg DLLs from a pinned release, with audio decoding, local file demuxing and the library interfaces required by the GStreamer plug-in. The full MSYS2 FFmpeg stays on the build host to generate fixtures and establish the reference decoder registry. The staged portable runtime keeps only DLLs reached from its imports and verifies that no full FFmpeg DLL is substituted. The licensed source reference and build options ship in `third-party-licenses/sonora-ffmpeg`.
+The Windows archive includes Python, the Qt modules Stoctave uses, GStreamer and the libraries needed by their plug-ins. The native workflow rebuilds shared FFmpeg DLLs from a pinned release, with audio decoding, local file demuxing and the library interfaces required by the GStreamer plug-in. The full MSYS2 FFmpeg stays on the build host to generate fixtures and establish the reference decoder registry. The staged portable runtime keeps only DLLs reached from its imports and verifies that no full FFmpeg DLL is substituted. The licensed source reference and build options ship in `third-party-licenses/stoctave-ffmpeg`.
 
 The Debian package declares runtime components as system dependencies. The Windows package omits Qt test bindings, the offscreen test plug-in, Python development modules, and encoder- or test-only plug-ins. The solid 7z and ZIP contain the same runtime. The Windows workflow publishes an unpacked size, archive sizes, SHA-256 hashes, runtime-group totals and the largest files alongside its test artifacts. Shared DLLs are counted once.
 
@@ -32,7 +34,7 @@ See [the Stoctave repository](https://github.com/thgzzs/stoctave-player) for sou
 
 ## Physical verification matrix
 
-Use the portable CI build on a physical Windows 10 or 11 PC in an interactive desktop session. Use a separate test profile (`Sonora.exe --data-dir C:\Temp\sonora-hardware`) and a few known local fixtures with visible album art. Record the Stoctave commit, Windows build, GStreamer version, drivers, endpoints and actual result for each row. The hosted runner can exercise native APIs, but has no interactive physical endpoints for these checks.
+Use the portable CI build on a physical Windows 10 or 11 PC in an interactive desktop session. Use a separate test profile (`Stoctave.exe --data-dir C:\Temp\stoctave-hardware`) and a few known local fixtures with visible album art. Record the Stoctave commit, Windows build, GStreamer version, drivers, endpoints and actual result for each row. The hosted runner can exercise native APIs, but has no interactive physical endpoints for these checks.
 
 | Pending check | Equipment and test | Expected result |
 | --- | --- | --- |

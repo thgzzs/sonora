@@ -17,13 +17,13 @@ from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 from zipfile import ZipFile
 
-from sonora.audius import Audius, PROFILE
-from sonora.library import Catalog
-from sonora.online import LookupError, OnlineClient
-from sonora.updates import INSTALL_SCRIPT, Release, published_releases, stage_update, version_key
+from stoctave.audius import Audius, PROFILE
+from stoctave.library import Catalog
+from stoctave.online import LookupError, OnlineClient
+from stoctave.updates import INSTALL_SCRIPT, Release, published_releases, stage_update, version_key
 
 
-ASSET = "https://github.com/thgzzs/stoctave-player/releases/download/v0.7.0/Stoctave-0.7.0-Windows-x64.zip"
+ASSET = "https://github.com/thgzzs/stoctave-player/releases/download/v0.7.1/Stoctave-0.7.1-Windows-x64-portable.zip"
 
 
 def response(data):
@@ -35,44 +35,44 @@ class UpdatesDiscoveryTests(unittest.TestCase):
         listing = [
             {"tag_name": "v10.0.0", "prerelease": True},
             {"tag_name": "v0.11.0", "draft": True},
-            {"tag_name": "v0.7.0", "body": "Details", "assets": [
-                {"name": "Stoctave-0.7.0-Windows-x64.zip", "browser_download_url": ASSET, "digest": "sha256:" + "a" * 64},
+            {"tag_name": "v0.7.1", "body": "Details", "assets": [
+                {"name": "Stoctave-0.7.1-Windows-x64-portable.zip", "browser_download_url": ASSET, "digest": "sha256:" + "a" * 64},
             ]},
             {"tag_name": "v0.5.0", "body": "Initial release"},
         ]
         latest, older = published_releases(Event(), response(json.dumps(listing).encode()))
-        self.assertEqual((latest.version, latest.asset, latest.digest), ("0.7.0", ASSET, "a" * 64))
+        self.assertEqual((latest.version, latest.asset, latest.digest), ("0.7.1", ASSET, "a" * 64))
         self.assertEqual(older.asset, "")
-        self.assertGreater(version_key("0.11.0"), version_key("0.7.0"))
+        self.assertGreater(version_key("0.11.0"), version_key("0.7.1"))
 
     def test_update_verifies_digest_and_rejects_archive_traversal(self):
         def archive(extra=None):
             data = io.BytesIO()
             with ZipFile(data, "w") as bundle:
-                bundle.writestr("Sonora/Sonora.exe", b"fixture executable")
-                bundle.writestr("Sonora/runtime/bin/pythonw.exe", b"fixture runtime")
+                bundle.writestr("Stoctave/Stoctave.exe", b"fixture executable")
+                bundle.writestr("Stoctave/runtime/bin/pythonw.exe", b"fixture runtime")
                 if extra:
                     bundle.writestr(extra, "invalid file")
             return data.getvalue()
 
         with tempfile.TemporaryDirectory() as temp:
             parent = Path(temp)
-            root = parent / "Sonora"
+            root = parent / "Stoctave"
             root.mkdir()
-            existing = root / "Sonora.exe"
+            existing = root / "Stoctave.exe"
             existing.write_bytes(b"installed")
             valid = archive()
-            invalid = archive("Sonora/../outside.txt")
+            invalid = archive("Stoctave/../outside.txt")
             for payload, expected_error, digest in (
                     (invalid, "unsafe file path", hashlib.sha256(invalid).hexdigest()),
                     (valid, "SHA-256", "a" * 64)):
                 with self.assertRaisesRegex(LookupError, expected_error):
-                    stage_update(Release("0.7.0", "", ASSET, digest), root, Event(), response(payload))
+                    stage_update(Release("0.7.1", "", ASSET, digest), root, Event(), response(payload))
                 self.assertEqual([path.name for path in parent.iterdir()], [root.name])
-            staged = stage_update(Release("0.7.0", "", ASSET, hashlib.sha256(valid).hexdigest()),
+            staged = stage_update(Release("0.7.1", "", ASSET, hashlib.sha256(valid).hexdigest()),
                                   root, Event(), response(valid))
             self.assertEqual(existing.read_bytes(), b"installed")
-            self.assertTrue((staged / "Sonora/runtime/bin/pythonw.exe").exists())
+            self.assertTrue((staged / "Stoctave/runtime/bin/pythonw.exe").exists())
 
     def test_rebrand_updater_can_find_the_original_release_under_the_new_repository(self):
         older = "https://github.com/thgzzs/stoctave-player/releases/download/v0.6.1/Sonora-0.6.1-Windows-x64.zip"
@@ -89,19 +89,19 @@ class UpdatesDiscoveryTests(unittest.TestCase):
             parent = Path(directory)
             root, stage, data = (parent / "current", parent / "staging", parent / "profile")
             (root / "runtime").mkdir(parents=True)
-            (stage / "Sonora" / "runtime").mkdir(parents=True)
+            (stage / "Stoctave" / "runtime").mkdir(parents=True)
             data.mkdir()
-            (root / "Sonora.exe").write_bytes(b"old launcher")
+            (root / "Stoctave.exe").write_bytes(b"old launcher")
             (root / "runtime" / "old.txt").touch()
             (root / "custom.txt").write_bytes(b"user file")
-            (stage / "Sonora" / "runtime" / "new.txt").touch()
-            shutil.copyfile(system / "where.exe", stage / "Sonora" / "Sonora.exe")
+            (stage / "Stoctave" / "runtime" / "new.txt").touch()
+            shutil.copyfile(system / "where.exe", stage / "Stoctave" / "Stoctave.exe")
             # Wait for the relaunched fixture before the Windows temporary directory is removed.
             script = INSTALL_SCRIPT.replace("Start-Process -FilePath", "Start-Process -Wait -FilePath")
             command = base64.b64encode(script.encode("utf-16le")).decode("ascii")
             environment = os.environ | {
-                "SONORA_UPDATE_ROOT": str(root), "SONORA_UPDATE_STAGE": str(stage),
-                "SONORA_UPDATE_DATA": str(data), "SONORA_LAUNCHER_PID": "2147483647",
+                "STOCTAVE_UPDATE_ROOT": str(root), "STOCTAVE_UPDATE_STAGE": str(stage),
+                "STOCTAVE_UPDATE_DATA": str(data), "STOCTAVE_LAUNCHER_PID": "2147483647",
             }
             subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-EncodedCommand", command],
                            check=True, capture_output=True, env=environment, timeout=20)
@@ -137,9 +137,9 @@ class UpdatesDiscoveryTests(unittest.TestCase):
         from PySide6.QtCore import QEvent, Qt
         from PySide6.QtGui import QKeyEvent
         from PySide6.QtWidgets import QApplication
-        from sonora.app import Window
-        from sonora.playback import AudioEngine, Gst
-        from sonora.server_browser import ServerBrowser
+        from stoctave.app import Window
+        from stoctave.playback import AudioEngine, Gst
+        from stoctave.server_browser import ServerBrowser
 
         app = QApplication.instance() or QApplication([])
         opener = response(json.dumps({"data": [
@@ -176,8 +176,8 @@ class UpdatesDiscoveryTests(unittest.TestCase):
     def test_explore_keeps_radio_and_audius_in_the_main_window(self):
         from time import monotonic, sleep
         from PySide6.QtWidgets import QApplication, QPushButton
-        from sonora.app import Window
-        from sonora.playback import AudioEngine, Gst
+        from stoctave.app import Window
+        from stoctave.playback import AudioEngine, Gst
 
         app = QApplication.instance() or QApplication([])
         Gst.init(None)

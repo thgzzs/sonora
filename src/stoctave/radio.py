@@ -42,7 +42,7 @@ def stream_candidates(url, open_url=None, *, inspect=False, probe_only=False):
         return [url]
     opener = open_url or build_opener(StationRedirect()).open
     method = "HEAD" if probe_only else "GET"
-    request = Request(url, headers={"User-Agent": "Sonora music player"}, method=method)
+    request = Request(url, headers={"User-Agent": "Stoctave music player"}, method=method)
     try:
         with opener(request, timeout=5) as reply:
             resolved = station_url(reply.geturl())

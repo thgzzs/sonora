@@ -10,10 +10,10 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFormLayout
 
 from .library import MusicServer
 from .lookup import InlineLookup, fetch
-from .navidrome import SERVER_PAGE, Subsonic, remote_text, server_url
+from .navidrome import BROWSE_VIEWS, SERVER_PAGE, Subsonic, UnsupportedBrowse, remote_text, server_url
 from .online import LookupError
 from .server_credentials import password_for
-from .ui import ActionGrid, TrackModel, WheelScroll, button, chosen, label, stack, table
+from .ui import ActionGrid, ChoiceBox, TrackModel, WheelScroll, button, chosen, label, stack, table
 
 
 def sign_in(host, profile=None):
@@ -136,7 +136,15 @@ class ServerBrowser(QDialog):
         tabs = QWidget()
         row = stack(tabs, horizontal=True, spacing=5)
         self.tabs = {}
-        for name in (() if discovery or search_only else ("Albums", "Artists", "Search")):
+        self.album_views = None
+        if not discovery and not search_only:
+            views = self.album_views = ChoiceBox()
+            views.setAccessibleName(host.text("Browse server albums"))
+            for page in BROWSE_VIEWS:
+                views.addItem(host.text(page), page)
+            views.activated.connect(lambda index: self.change_page(views.itemData(index)))
+            row.addWidget(views)
+        for name in (() if discovery or search_only else ("Artists", "Search")):
             control = button(host.text(name), lambda _checked=False, page=name: self.change_page(page), style="nav")
             row.addWidget(control)
             self.tabs[name] = control
@@ -256,6 +264,12 @@ class ServerBrowser(QDialog):
         self.host.empty(self.results)
         self.listing = self.model = None
         page, item, search, offset = self.page
+        if self.album_views:
+            self.album_views.setCurrentIndex(self.album_views.findData("Genres" if page == "Genre" else page))
+            self.album_views.setPlaceholderText(self.text("Browse albums"))
+            for index in range(self.album_views.count()):
+                self.album_views.model().item(index).setEnabled(
+                    self.album_views.itemData(index) not in self.client.unavailable_views)
         for name, tab in self.tabs.items():
             chosen(tab, page == name)
         self.search_row.setVisible(page == "Search")
@@ -272,7 +286,10 @@ class ServerBrowser(QDialog):
         provider = "Audius" if self.discovery else "Music server"
 
         def request(stop):
-            return self.client.browse(stop, page, offset, key=remote_text(item, "id"), query=search)
+            try:
+                return self.client.browse(stop, page, offset, key=remote_text(item, "id"), query=search)
+            except UnsupportedBrowse:
+                return None if stop.is_set() else False
 
         if self.inline:
             self.cancel_search.show()
@@ -289,6 +306,13 @@ class ServerBrowser(QDialog):
         if items is None:
             return
         page, item, _, _ = self.page
+        if items is False:
+            if self.album_views:
+                for index in range(self.album_views.count()):
+                    if self.album_views.itemData(index) in self.client.unavailable_views:
+                        self.album_views.model().item(index).setEnabled(False)
+            self.notify("This view is unavailable on this music server. Choose another view or sign in again to retry.")
+            return
         self.forward.setEnabled(len(items) > SERVER_PAGE)
         hidden_matches = any(item is None for item in items[:SERVER_PAGE])
         items = [item for item in items[:SERVER_PAGE] if item is not None]
@@ -301,7 +325,7 @@ class ServerBrowser(QDialog):
         elif page in ("Album", "Search"):
             self.show_tracks(items, item)
         else:
-            self.show_groups(items, "Artist" if page == "Artists" else "Album")
+            self.show_groups(items, {"Artists": "Artist", "Genres": "Genre"}.get(page, "Album"))
 
     def show_groups(self, results, category):
         listing = QListWidget()

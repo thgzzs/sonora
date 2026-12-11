@@ -5,7 +5,7 @@ import argparse
 import json
 from pathlib import Path
 
-from sonora.playback import AudioEngine, Gst
+from stoctave.playback import AudioEngine, Gst
 
 
 def main():

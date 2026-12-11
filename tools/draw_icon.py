@@ -5,7 +5,7 @@ from struct import pack
 from PySide6.QtCore import QBuffer, QIODevice, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QImage, QPainter, QPen, QRadialGradient
 
-from sonora.brand import paint_app_icon, paint_mark
+from stoctave.brand import paint_app_icon, paint_mark
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -37,8 +37,8 @@ def app_icons():
         offset = 6 + 16 * len(sizes) + len(data)
         output += pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(encoded), offset)
         data.extend(encoded)
-    (ROOT / "src/sonora/sonora.png").write_bytes(encoded)
-    (ROOT / "packaging/sonora.ico").write_bytes(output + data)
+    (ROOT / "src/stoctave/stoctave.png").write_bytes(encoded)
+    (ROOT / "packaging/stoctave.ico").write_bytes(output + data)
 
 
 def lockup(variant, color):
@@ -79,7 +79,7 @@ def cover():
 
 if __name__ == "__main__":
     app = QGuiApplication([])
-    QFontDatabase.addApplicationFont(str(ROOT / "src/sonora/fonts/Geist.ttf"))
+    QFontDatabase.addApplicationFont(str(ROOT / "src/stoctave/fonts/Geist.ttf"))
     (ROOT / "docs/brand").mkdir(exist_ok=True)
     app_icons()
     lockup("light", "#dacaff")

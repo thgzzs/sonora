@@ -13,10 +13,10 @@ from pathlib import Path
 from PySide6.QtWidgets import QApplication
 
 from benchmark import rss, search
-from sonora import playback
-from sonora.app import Window
-from sonora.library import Catalog, scan
-from sonora.playback import AudioEngine, Gst
+from stoctave import playback
+from stoctave.app import Window
+from stoctave.library import Catalog, scan
+from stoctave.playback import AudioEngine, Gst
 
 
 def timing(samples):

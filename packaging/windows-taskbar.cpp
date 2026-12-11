@@ -73,7 +73,7 @@ struct ThumbnailToolbar {
 };
 }
 
-extern "C" __declspec(dllexport) void* sonora_taskbar_open(HWND window) noexcept {
+extern "C" __declspec(dllexport) void* stoctave_taskbar_open(HWND window) noexcept {
     const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     if (FAILED(init) && init != RPC_E_CHANGED_MODE) return nullptr;
     auto* toolbar = new (std::nothrow) ThumbnailToolbar{window, nullptr, {}, SUCCEEDED(init)};
@@ -96,11 +96,11 @@ extern "C" __declspec(dllexport) void* sonora_taskbar_open(HWND window) noexcept
     return toolbar;
 }
 
-extern "C" __declspec(dllexport) void sonora_taskbar_close(ThumbnailToolbar* toolbar) noexcept {
+extern "C" __declspec(dllexport) void stoctave_taskbar_close(ThumbnailToolbar* toolbar) noexcept {
     delete toolbar;
 }
 
-extern "C" __declspec(dllexport) BOOL sonora_taskbar_update(ThumbnailToolbar* toolbar, int playing,
+extern "C" __declspec(dllexport) BOOL stoctave_taskbar_update(ThumbnailToolbar* toolbar, int playing,
         int previous, int playable, int next, const wchar_t* previous_label, const wchar_t* toggle_label,
         const wchar_t* next_label) noexcept {
     const std::array<UINT, 3> ids{previous_id, toggle_id, next_id};

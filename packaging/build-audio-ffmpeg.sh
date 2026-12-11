@@ -40,12 +40,12 @@ options=(
 make -j"$(nproc)" > "$work/build.log" 2>&1 || { tail -100 "$work/build.log"; exit 1; }
 make install > "$work/install.log" 2>&1 || { tail -100 "$work/install.log"; exit 1; }
 
-mkdir -p "$prefix/share/sonora-ffmpeg"
-cp COPYING.LGPLv2.1 COPYING.LGPLv3 LICENSE.md "$prefix/share/sonora-ffmpeg/"
+mkdir -p "$prefix/share/stoctave-ffmpeg"
+cp COPYING.LGPLv2.1 COPYING.LGPLv3 LICENSE.md "$prefix/share/stoctave-ffmpeg/"
 {
     printf 'FFmpeg %s source: https://github.com/FFmpeg/FFmpeg/tree/%s\n' "$version" "$revision"
     printf 'MSYS2 codec reference: %s\n' "$installed"
     printf './configure'
     printf ' %q' "${options[@]}"
     printf '\nBuild script: https://github.com/thgzzs/stoctave-player/blob/main/packaging/build-audio-ffmpeg.sh\n'
-} > "$prefix/share/sonora-ffmpeg/SOURCE.txt"
+} > "$prefix/share/stoctave-ffmpeg/SOURCE.txt"

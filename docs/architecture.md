@@ -46,6 +46,6 @@ Stoctave uses dark violet-gray surfaces, a lavender accent, a compact sidebar, a
 
 ## Licensing and attribution
 
-Stoctave uses the system GLib, GStreamer, GStreamer plug-ins, and PyGObject. Qt and the PySide6 bindings are installed separately under their upstream terms. Python, SQLite, and Mutagen retain their respective upstream licensing. Stoctave uses Geist and Geist Mono for interface text and time readouts. The wheel, Debian package, and Windows bundle include both variable fonts and their SIL Open Font License 1.1 notice. [Geist project](https://github.com/vercel/geist-font) · [Bundled font license](../src/sonora/fonts/OFL.txt).
+Stoctave uses the system GLib, GStreamer, GStreamer plug-ins, and PyGObject. Qt and the PySide6 bindings are installed separately under their upstream terms. Python, SQLite, and Mutagen retain their respective upstream licensing. Stoctave uses Geist and Geist Mono for interface text and time readouts. The wheel, Debian package, and Windows bundle include both variable fonts and their SIL Open Font License 1.1 notice. [Geist project](https://github.com/vercel/geist-font) · [Bundled font license](../src/stoctave/fonts/OFL.txt).
 
 The Debian package and wheel contain Stoctave source and the Stoctave icon. They refer to external dependencies and do not ship binaries or source from the alternate players evaluated above. GStreamer plug-ins can have different licenses, and distribution builders should check those shipped in their environment.

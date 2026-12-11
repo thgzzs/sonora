@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QAbstractItemView, QApplication, QComboBox, QFrame
 
 from .library import PAGE, clock
 
-TRACK_DRAG = "application/x-sonora-track-ids"
+TRACK_DRAG = "application/x-stoctave-track-ids"
 QUEUE_DISPLAY = Qt.ItemDataRole.UserRole + 1
 CONTENT_MARGINS = (20, 17, 20, 16)
 
@@ -1529,7 +1529,7 @@ class QueueList(QListWidget):
     def startDrag(self, supported_actions):
         if self.selectedItems():
             data = QMimeData()
-            data.setData("application/x-sonora-queue-rows", b"")
+            data.setData("application/x-stoctave-queue-rows", b"")
             drag = QDrag(self)
             drag.setMimeData(data)
             drag.exec(Qt.DropAction.MoveAction)

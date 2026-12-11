@@ -19,12 +19,12 @@ from PySide6.QtGui import QEnterEvent, QFocusEvent, QFont, QFontInfo, QImage, QW
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLabel, QPushButton, QScrollArea, QSystemTrayIcon
 
-from sonora import playback
-from sonora.app import Window
-from sonora.library import OFFLINE, Catalog, MusicServer, scan
-from sonora.lyric_view import LyricsView
-from sonora.playback import AudioEngine, Gst
-from sonora.ui import (QUEUE_DISPLAY, AlbumGrid, QueueList, Spectrum, THEMES, TransportSlider, WheelScroll,
+from stoctave import playback
+from stoctave.app import Window
+from stoctave.library import OFFLINE, Catalog, MusicServer, scan
+from stoctave.lyric_view import LyricsView
+from stoctave.playback import AudioEngine, Gst
+from stoctave.ui import (QUEUE_DISPLAY, AlbumGrid, QueueList, Spectrum, THEMES, TransportSlider, WheelScroll,
                        contrast, spectrum_levels, theme_palette)
 
 
@@ -459,7 +459,7 @@ class WindowTests(unittest.TestCase):
             finally:
                 self.close_window(window)
 
-    @unittest.skipUnless(os.environ.get("SONORA_TEST_POINTER") == "1", "requires a native X11 display")
+    @unittest.skipUnless(os.environ.get("STOCTAVE_TEST_POINTER") == "1", "requires a native X11 display")
     def test_native_pointer_drag_from_library_and_playlist_and_queue_boundary(self):
         Gst.init(None)
         with tempfile.TemporaryDirectory() as temp:
@@ -515,9 +515,9 @@ class WindowTests(unittest.TestCase):
             finally:
                 self.close_window(window)
 
-    @unittest.skipUnless(os.environ.get("SONORA_TEST_MPRIS") == "1", "requires a D-Bus session")
+    @unittest.skipUnless(os.environ.get("STOCTAVE_TEST_MPRIS") == "1", "requires a D-Bus session")
     def test_mpris_controls_a_running_player_through_dbus(self):
-        from sonora.mpris import OBJECT, PLAYER, PROPERTIES
+        from stoctave.mpris import OBJECT, PLAYER, PROPERTIES
 
         Gst.init(None)
         with tempfile.TemporaryDirectory() as temp:
@@ -622,7 +622,7 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(first.prepared_key, c)
             first.clear_queue()
             first.undo_queue()
-            with patch("sonora.app.QInputDialog.getText", return_value=("Queue snapshot", True)):
+            with patch("stoctave.app.QInputDialog.getText", return_value=("Queue snapshot", True)):
                 first.save_queue_as_playlist()
             playlist, = database.query("SELECT id FROM playlists WHERE name='Queue snapshot'")
             self.assertEqual([row[1] for row in database.playlist_items(playlist[0])], [a, b, c, a, a])

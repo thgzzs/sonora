@@ -3,8 +3,8 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "sonora-player"
-version = "0.7.0"
+name = "stoctave"
+version = "0.7.1"
 description = "A native desktop player for your local music library"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -13,11 +13,10 @@ license-files = ["LICENSE"]
 dependencies = ["PySide6-Essentials>=6.8,<7", "mutagen>=1.47,<2"]
 
 [project.gui-scripts]
-sonora = "sonora.app:main"
-stoctave = "sonora.app:main"
+stoctave = "stoctave.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-sonora = ["sonora.png", "fonts/*.ttf", "fonts/OFL.txt"]
+stoctave = ["stoctave.png", "fonts/*.ttf", "fonts/OFL.txt"]
