@@ -294,13 +294,34 @@ def preview_cover(host, data, count):
 
 
 def lookup_lyrics(host, client, track):
-    if load_lyrics(track):
+    if parse_lyrics(host.db.lyrics_for(track.id)[0]) or (not track.streamed and load_lyrics(track)):
         host.notify("This track already has local lyrics.")
         return
-    results = fetch(host, "LRCLIB", lambda stop: client.lyrics(track, stop))
-    if results is None:
-        return
-    selected = choose(host, "Choose lyrics from LRCLIB", [caption for caption, _ in results])
+    results = []
+    if profile := host.server_profile(track):
+        from .server_browser import server_session
+
+        server = server_session(host, profile)
+        if server is None:
+            return
+
+        def server_lyrics(stop):
+            try:
+                return server.lyrics(track, stop)
+            except LookupError:
+                return []
+
+        results = fetch(host, profile.name, server_lyrics)
+        if results is None:
+            return
+    if results:
+        picker_title = "Choose server lyrics"
+    else:
+        picker_title = "Choose lyrics from LRCLIB"
+        results = fetch(host, "LRCLIB", lambda stop: client.lyrics(track, stop))
+        if results is None:
+            return
+    selected = choose(host, picker_title, [caption for caption, _ in results])
     if selected is None:
         return
     caption, words = results[selected]

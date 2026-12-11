@@ -10,7 +10,7 @@ from pathlib import Path
 from time import monotonic
 
 from PySide6.QtCore import QAbstractTableModel, QEvent, QEasingCurve, QMimeData, QModelIndex, QObject, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QBrush, QColor, QDrag, QFont, QFontDatabase, QGuiApplication, QIcon, QImage, QImageReader, QKeySequence, QLinearGradient, QPalette, QRadialGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRegion
+from PySide6.QtGui import QBrush, QColor, QCursor, QDrag, QFont, QFontDatabase, QFontMetrics, QGuiApplication, QIcon, QImage, QImageReader, QKeySequence, QLinearGradient, QPalette, QRadialGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRegion
 from PySide6.QtWidgets import QAbstractItemView, QApplication, QComboBox, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QListView, QListWidget, QMenu, QPushButton, QSizePolicy, QSlider, QSpinBox, QStyle, QStyledItemDelegate, QStyleOptionButton, QStyleOptionComboBox, QStyleOptionSpinBox, QStyleOptionViewItem, QStylePainter, QTableView, QToolTip, QVBoxLayout, QWidget
 
 from .library import PAGE, clock
@@ -152,6 +152,7 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     play_highlight = blend(c["accent"], c["on_accent"], .11).name()
     play_shadow = blend(c["accent"], c["bg"], .18).name()
     active_control = blend(c["raised"], c["accent"], .16).name()
+    pill = round((scale + 7) * text_scale / 100)
     close_hover = '#f8cbd5' if _luminance(c['bg']) > .5 else '#602940'
     sheet = f"""
     QWidget {{ color:{c['text']}; font-family:'Geist','Inter','Segoe UI','DejaVu Sans'; font-size:13px; }}
@@ -165,7 +166,7 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QLabel#muted, QLabel#caption {{ color:{c['dim']}; }}
     QLabel#caption {{ font-size:11px; font-weight:700; }}
     QLabel#accent {{ color:{c['accent']}; font-size:11px; font-weight:700; }}
-    QLabel#wordmark {{ font-family:'Geist'; font-size:25px; font-weight:600; }}
+    QLabel#wordmark {{ font-family:'Geist'; font-size:25px; font-weight:750; }}
     QLabel#heading {{ font-size:30px; font-weight:760; }}
     QLabel#featureTitle {{ font-size:22px; font-weight:740; }}
     QLabel#lyric {{ font-size:17px; font-weight:650; }}
@@ -183,7 +184,10 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QPushButton#trackLink:hover, QPushButton#trackLink[keyboardFocus="true"] {{ color:{c['accent']}; border-bottom-color:{c['accent']}; }}
     QPushButton#flat, QPushButton#tab {{ color:{c['dim']}; }}
     QPushButton#nav {{ padding:{scale-3}px 10px; text-align:left; color:{c['dim']}; }}
-    QPushButton#nav[chosen="true"], QPushButton#tab[chosen="true"], QPushButton#icon[chosen="true"] {{ background:{c['raised']}; color:{c['accent']}; border-color:{c['line']}; }}
+    QPushButton#tab {{ padding:{scale-4}px 3px; }}
+    QPushButton#nav, QPushButton#tab {{ border-radius:{pill}px; }}
+    QPushButton#nav[chosen="true"], QPushButton#tab[chosen="true"] {{ background:{c['raised']}; color:{c['accent']}; border:1px solid {c['line']}; border-radius:{pill}px; }}
+    QPushButton#icon[chosen="true"] {{ background:{c['raised']}; color:{c['accent']}; border-color:{c['line']}; }}
     QPushButton#flat:hover, QPushButton#nav:hover, QPushButton#tab:hover, QPushButton#icon:hover {{ background:{c['hover']}; color:{c['text']}; }}
     QPushButton[keyboardFocus="true"], QPushButton#flat[keyboardFocus="true"], QPushButton#nav[keyboardFocus="true"],
     QPushButton#tab[keyboardFocus="true"], QPushButton#icon[keyboardFocus="true"], QPushButton#primary[keyboardFocus="true"] {{ border-color:{c['accent']}; }}
@@ -204,12 +208,12 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QSpinBox::down-button {{ subcontrol-position:bottom right; }}
     QFrame#choiceShell {{ background:transparent; border:0; }}
     QListView#choicePopup, QMenu {{ background:{c['panel']}; border:1px solid {c['line']}; border-radius:11px; padding:5px; color:{c['text']}; outline:0; }}
-    QMenu::item {{ padding:7px 23px 7px 13px; border-radius:7px; }}
+    QMenu::item {{ padding:7px 23px 7px 13px; border-radius:{round(15 * text_scale / 100)}px; }}
     QMenu::item:selected {{ background:{c['hover']}; color:{c['text']}; }}
     QMenu::item:disabled {{ color:{c['dim']}; }}
     QMenu::separator {{ background:{soft_line}; height:1px; margin:4px 8px; }}
     QWidget#settingsPage, QTabWidget, QTabWidget::pane {{ background:transparent; border:0; }}
-    QTabBar::tab {{ background:transparent; color:{c['dim']}; border:1px solid transparent; border-radius:9px; margin:0 3px; padding:8px 12px; font-weight:620; }}
+    QTabBar::tab {{ background:transparent; color:{c['dim']}; border:1px solid transparent; border-radius:{round(17 * text_scale / 100)}px; margin:0 3px; padding:8px 12px; font-weight:620; }}
     QTabBar::tab:selected {{ color:{c['accent']}; background:{c['raised']}; border-color:{surface_edge}; }}
     QTabBar::tab:hover {{ background:{c['hover']}; }}
     QTabBar::scroller {{ width:66px; }}
@@ -223,9 +227,8 @@ def stylesheet(colors, density="Cozy", text_scale=100):
     QHeaderView::section {{ background:{c['panel']}; color:{c['dim']}; border:0; border-bottom:1px solid {c['line']}; padding:8px 9px; font-size:11px; font-weight:700; }}
     QTableView {{ background:{c['rail']}; alternate-background-color:{c['panel']}; border:1px solid {soft_line}; border-radius:10px; outline:0; gridline-color:transparent; selection-background-color:{c['hover']}; selection-color:{c['text']}; }}
     QTableView::item {{ padding-left:9px; padding-right:9px; border-bottom:1px solid {soft_line}; }}
-    QTableView::item:hover {{ background:{c['raised']}; }}
     QListWidget {{ border:1px solid {soft_line}; border-radius:10px; outline:0; }}
-    QListWidget::item {{ padding:8px; }}
+    QListWidget::item {{ padding:8px; border-radius:{round(15 * text_scale / 100)}px; }}
     QListWidget#trackLyrics::item {{ padding:9px 12px; font-size:16px; font-weight:640; }}
     QListWidget::item:selected {{ background:{c['hover']}; }}
     QScrollArea {{ border:0; }} QScrollBar:vertical {{ background:transparent; width:8px; }}
@@ -552,7 +555,63 @@ class ElidedLabel(QLabel):
         super().resizeEvent(event)
 
 
+class FittedLabel(QLabel):
+    def __init__(self, value, style):
+        super().__init__(value)
+        self.setObjectName(style)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+
+    def fitted_font(self):
+        font = self.font()
+        metrics = QFontMetrics(font)
+        available = max(1, self.contentsRect().width() - 2)
+        if metrics.horizontalAdvance(self.text()) > available:
+            size = font.pixelSize() if font.pixelSize() > 0 else metrics.height()
+            while size > 1 and QFontMetrics(font).horizontalAdvance(self.text()) > available:
+                size -= 1
+                font.setPixelSize(size)
+        return font
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setFont(self.fitted_font())
+        painter.setPen(self.palette().color(self.foregroundRole()))
+        painter.drawText(self.contentsRect(), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.text())
+        painter.end()
+
+
 class FocusButton(QPushButton):
+    def paintEvent(self, event):
+        if self.objectName() not in ("icon", "round"):
+            super().paintEvent(event)
+            return
+        painter = QStylePainter(self)
+        options = QStyleOptionButton()
+        self.initStyleOption(options)
+        self.paint_button(painter, options)
+
+    def paint_button(self, painter, options):
+        shaped = self.objectName() in ("nav", "tab", "icon", "round")
+        if shaped:
+            bounds = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+            radius = min(bounds.width(), bounds.height()) / 2
+            path = QPainterPath()
+            path.addRoundedRect(bounds, radius, radius)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.save()
+            painter.setClipPath(path)
+        painter.drawControl(QStyle.ControlElement.CE_PushButton, options)
+        if shaped:
+            painter.restore()
+            focus = self.property("keyboardFocus")
+            if focus or self.property("chosen"):
+                palette = self.palette()
+                edge = palette.color(QPalette.ColorRole.Highlight) if focus else blend(
+                    palette.color(QPalette.ColorRole.Button), palette.color(QPalette.ColorRole.ButtonText), .15)
+                painter.setPen(QPen(edge, 1))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPath(path)
+
     def show_keyboard_focus(self, active):
         if bool(self.property("keyboardFocus")) != active:
             self.setProperty("keyboardFocus", active)
@@ -611,10 +670,10 @@ class NavButton(FocusButton):
         options = QStyleOptionButton()
         self.initStyleOption(options)
         allowance = self.iconSize().width() + 6 if not self.icon().isNull() else 0
-        padding = 2 if self.objectName() == "trackLink" else 20
+        padding = {"trackLink": 2, "tab": 8}.get(self.objectName(), 20)
         options.text = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight,
                                                     max(0, self.width() - allowance - padding))
-        painter.drawControl(QStyle.ControlElement.CE_PushButton, options)
+        self.paint_button(painter, options)
 
 
 def rule():
@@ -632,9 +691,12 @@ def chosen(button, value):
 
 
 def button(title, action, *, style="", picture=None, color="#a5abba", size=32):
-    button_type = NavButton if style in ("nav", "trackLink") else FocusButton
+    button_type = NavButton if style in ("nav", "tab", "trackLink") else FocusButton
     widget = button_type(title if style not in ("icon", "round") else "")
     if style == "nav":
+        widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        widget.setToolTip(title)
+    if style == "tab":
         widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         widget.setToolTip(title)
     if style:
@@ -644,11 +706,16 @@ def button(title, action, *, style="", picture=None, color="#a5abba", size=32):
         widget.setIconSize(QSize(17 if style == "nav" else 18, 17 if style == "nav" else 18))
     if style in ("icon", "round"):
         widget.setFixedSize(size, size)
+        widget.setStyleSheet(f"QPushButton#{style} {{border-radius:{size / 2:g}px;}}")
         widget.setToolTip(title)
     widget.setAccessibleName(title)
     widget.setCursor(Qt.CursorShape.PointingHandCursor)
     widget.clicked.connect(action)
     return widget
+
+
+def menu_anchor(button):
+    return QCursor.pos() if button.underMouse() else button.mapToGlobal(button.rect().bottomLeft())
 
 
 def stack(parent=None, *, horizontal=False, margins=0, spacing=0):
@@ -1676,8 +1743,6 @@ class TrackModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.DisplayRole:
             match col:
                 case 0:
-                    if track.id == self.active:
-                        return "▶"
                     if self.album_view and track.disc and track.number:
                         return f"{track.disc}·{track.number:02d}"
                     return str(track.number if self.album_view and track.number else index.row() + 1)
@@ -1719,7 +1784,113 @@ class TrackModel(QAbstractTableModel):
             self.dataChanged.emit(self.index(row, 0), self.index(row, 1))
 
 
+class TrackRowDelegate(QStyledItemDelegate):
+    def paint(self, painter, option, index):
+        table = self.parent()
+        hovered = table.hover_row == index.row()
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        if not (hovered or selected):
+            super().paint(painter, option, index)
+            return
+        model = index.model()
+        styled = QStyleOptionViewItem(option)
+        self.initStyleOption(styled, index)
+        styled.state &= ~(QStyle.StateFlag.State_MouseOver | QStyle.StateFlag.State_Selected)
+        styled.features &= ~QStyleOptionViewItem.ViewItemFeature.Alternate
+        styled.backgroundBrush = QBrush()
+        area = QRectF(3, styled.rect.y() + 2, max(0, table.viewport().width() - 6), max(0, styled.rect.height() - 4))
+        painter.save()
+        painter.setClipRect(styled.rect, Qt.ClipOperation.IntersectClip)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(model.colors["hover" if selected else "raised"]))
+        painter.drawRoundedRect(area, area.height() / 2, area.height() / 2)
+        track = model.track_at(index.row()) if hovered and index.column() == 0 else None
+        if track and not track.missing and table.transport_enabled:
+            center = QRectF(styled.rect).center()
+            painter.setBrush(QColor(model.colors["hover"]))
+            painter.drawEllipse(center, 13, 13)
+            active = table.playing and track.id == model.active
+            icon("pause" if active else "play", model.colors["accent"]).paint(painter, styled.rect.center().x() - 8,
+                                                                              styled.rect.center().y() - 8, 16, 16)
+        else:
+            table.style().drawControl(QStyle.ControlElement.CE_ItemViewItem, styled, painter, table)
+        painter.restore()
+
+
 class TrackTable(QTableView):
+    transport_requested = Signal(int)
+
+    def __init__(self):
+        super().__init__()
+        self.hover_row = -1
+        self.playing = False
+        self.transport_enabled = False
+        self.transport_press = -1
+        self.setMouseTracking(True)
+        self.setItemDelegate(TrackRowDelegate(self))
+
+    def repaint_row(self, row):
+        if (model := self.model()) and 0 <= row < model.rowCount():
+            self.viewport().update(0, self.rowViewportPosition(row), self.viewport().width(), self.rowHeight(row))
+
+    def hover_at(self, point):
+        row = self.rowAt(point.y()) if self.viewport().rect().contains(point) else -1
+        if row != self.hover_row:
+            previous, self.hover_row = self.hover_row, row
+            self.repaint_row(previous)
+            self.repaint_row(row)
+
+    def mouseMoveEvent(self, event):
+        self.hover_at(event.position().toPoint())
+        super().mouseMoveEvent(event)
+
+    def viewportEvent(self, event):
+        if event.type() == QEvent.Type.Leave and self.hover_row != -1:
+            previous, self.hover_row = self.hover_row, -1
+            self.repaint_row(previous)
+        return super().viewportEvent(event)
+
+    def scrollContentsBy(self, dx, dy):
+        super().scrollContentsBy(dx, dy)
+        if self.hover_row >= 0:
+            self.hover_at(self.viewport().mapFromGlobal(QCursor.pos()))
+
+    def set_playing(self, playing):
+        if self.playing != playing:
+            self.playing = playing
+            self.repaint_row(self.hover_row)
+
+    def transport_row(self, event):
+        if not self.transport_enabled or event.button() != Qt.MouseButton.LeftButton or event.modifiers():
+            return -1
+        index = self.indexAt(event.position().toPoint())
+        if index.column() == 0 and (track := self.model().track_at(index.row())) and not track.missing:
+            return index.row()
+        return -1
+
+    def mousePressEvent(self, event):
+        self.transport_press = self.transport_row(event)
+        if self.transport_press >= 0:
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        row, self.transport_press = self.transport_press, -1
+        if row < 0:
+            super().mouseReleaseEvent(event)
+        else:
+            if self.transport_row(event) == row:
+                self.transport_requested.emit(row)
+            event.accept()
+
+    def mouseDoubleClickEvent(self, event):
+        if self.transport_row(event) >= 0:
+            event.accept()
+        else:
+            super().mouseDoubleClickEvent(event)
+
     def fit_rows(self):
         self.ensurePolished()
         heading = self.horizontalHeader().sizeHint().height()

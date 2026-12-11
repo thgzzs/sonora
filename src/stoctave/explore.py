@@ -9,7 +9,7 @@ from .lookup import InlineLookup
 from .online import online_client
 from .radio import ask_station, catalog_station, radio_bookmarks, stream_candidates
 from .server_browser import ServerBrowser, server_session, sign_in
-from .ui import CONTENT_MARGINS, ActionGrid, ChoiceBox, TrackModel, WheelScroll, button, chosen, label, stack, table
+from .ui import CONTENT_MARGINS, ActionGrid, ChoiceBox, TrackModel, WheelScroll, button, chosen, label, menu_anchor, stack, table
 
 
 class ExplorePage(QScrollArea):
@@ -27,9 +27,10 @@ class ExplorePage(QScrollArea):
         body.setObjectName("content")
         self.setWidget(body)
         layout = stack(body, margins=CONTENT_MARGINS, spacing=15)
-        host.heading(layout, "Explore", subtitle="")
+        host.heading(layout, "Discover", subtitle="")
         for name in ("Discover", "Radio", "Music servers", "Links"):
-            self.tabs[name] = button(host.text(name), lambda _checked=False, name=name: self.switch(name), style="tab")
+            self.tabs[name] = button(host.text("Search" if name == "Discover" else name),
+                                     lambda _checked=False, name=name: self.switch(name), style="tab")
         tabs = QFrame()
         tabs.setObjectName("tabs")
         tabs.setMaximumWidth(host.ui_size(485))
@@ -185,19 +186,20 @@ class RadioPage(QWidget):
         self.cancel = button(host.text("Cancel"), self.cancel_search, style="flat")
         self.cancel.hide()
         self.layout.addWidget(self.cancel)
-        self.tools((
+        self.more_control = self.tools((
             ("Play", lambda: self.selected(lambda tracks: host.play_track(tracks[0].id))),
             ("Check connection", lambda: self.selected(lambda tracks: self.check_station(tracks[0]))),
             ("Favorite", lambda: self.selected(lambda tracks: host.toggle_favorite(tracks[0].id))),
             ("Rate track", lambda: self.selected(lambda tracks: host.rate_track(tracks[0]))),
             ("More actions", self.more),
-        ))
+        ))[-1]
         self.listing = self.model = None
         self.refresh_local()
 
     def tools(self, entries):
         controls = [button(self.host.text(name), action, style="flat") for name, action in entries]
         self.layout.addWidget(ActionGrid(controls, columns=len(controls)))
+        return controls
 
     def search_stations(self):
         criteria = {name: entry.text().strip() for name, entry in self.filters.items()}
@@ -370,7 +372,7 @@ class RadioPage(QWidget):
 
     def more(self):
         if self.listing and self.listing.currentIndex().isValid():
-            self.host.track_menu(self.listing, self.model, self.listing.visualRect(self.listing.currentIndex()).center())
+            self.host.track_menu(self.listing, self.model, anchor=menu_anchor(self.more_control))
 
 
 class ServersPage(QWidget):

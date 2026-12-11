@@ -132,6 +132,49 @@ class Subsonic:
                                    and isinstance(item.get("name"), str) and isinstance(item.get("versions"), list)}
         return self.extensions
 
+    def lyrics(self, track, canceled):
+        from .lyrics import parse_lyrics
+
+        extensions = self.extensions or self.probe(canceled, extensions=True)
+        if 1 in extensions.get("songLyrics", ()) or 2 in extensions.get("songLyrics", ()):
+            reply = self.request("getLyricsBySongId", canceled, id=track.remote_id).get("lyricsList")
+            entries = reply.get("structuredLyrics") if isinstance(reply, dict) else None
+            candidates = []
+            for entry in entries[:12] if isinstance(entries, list) else ():
+                if not isinstance(entry, dict) or not isinstance(lines := entry.get("line"), list):
+                    continue
+                offset = entry.get("offset", 0)
+                if type(offset) is not int or abs(offset) > 3_600_000:
+                    offset = 0
+                words = []
+                for line in lines[:2000]:
+                    if not isinstance(line, dict) or not (value := remote_text(line, "value", size=500).strip()):
+                        continue
+                    value = " ".join(value.splitlines())
+                    if entry.get("synced") is True:
+                        start = line.get("start")
+                        if type(start) is not int or not 0 <= start <= 86_400_000:
+                            continue
+                        seconds, ms = divmod(max(0, start - offset), 1000)
+                        minutes, seconds = divmod(seconds, 60)
+                        value = f"[{minutes:02d}:{seconds:02d}.{ms:03d}]{value}"
+                    words.append(value)
+                if words:
+                    caption = " · ".join(filter(None, (self.profile.name,
+                        remote_text(entry, "displayTitle") or track.title,
+                        remote_text(entry, "lang", size=20))))
+                    candidates.append((caption, "\n".join(words)))
+            if candidates:
+                return candidates
+        if track.artist and track.title:
+            reply = self.request("getLyrics", canceled, artist=track.artist, title=track.title).get("lyrics")
+            if isinstance(reply, dict) and (words := remote_text(reply, "value", size=100_000)) and parse_lyrics(words):
+                # A legacy endpoint can return a partial match. Reject a conflicting returned identity.
+                if all(not (tag := remote_text(reply, field)) or tag.strip().casefold() == expected.strip().casefold()
+                       for field, expected in (("artist", track.artist), ("title", track.title))):
+                    return [(f"{self.profile.name} · {track.title}", words)]
+        return []
+
     def read(self, endpoint, canceled, deadline, *, api, cover=False, form=False, **fields):
         limit = 1024 * 1024 if cover else 8 * 1024 * 1024
         if canceled.is_set():
