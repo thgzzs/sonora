@@ -606,6 +606,47 @@ class Catalog:
         row = self.query("SELECT recording_id FROM online_details WHERE track=?", (key,))
         return row[0][0] if row else ""
 
+    def local_copies(self, track, canceled):
+        """Search local, available files by recording ID or exact normalized tags."""
+        def normalized(value):
+            return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+        def available(rows):
+            matches = []
+            for row in rows:
+                if canceled.is_set():
+                    return []
+                candidate = Track(*row)
+                try:
+                    if Path(candidate.path).is_file():
+                        matches.append(candidate)
+                except OSError:
+                    continue
+                if len(matches) >= 12:
+                    break
+            return matches
+
+        if canceled.is_set():
+            return []
+        values = tuple(normalized(tag) for tag in (track.artist, track.title, track.album))
+        with closing(self.connect()) as db:
+            db.set_progress_handler(lambda: int(canceled.is_set()), 1000)
+            if recording := self.recording_id(track.id):
+                rows = db.execute(f"""SELECT {TRACK_COLUMNS} FROM online_details d
+                    JOIN tracks t ON t.id=d.track WHERE d.recording_id=? AND t.server_id='' AND t.missing=0
+                    ORDER BY t.id""", (recording,))
+                if matches := available(rows):
+                    return matches
+            if not all(values) or track.duration < 1 or canceled.is_set():
+                return []
+            db.create_function("match_text", 1, normalized, deterministic=True)
+            rows = db.execute(f"""SELECT {TRACK_COLUMNS} FROM tracks t
+                WHERE t.server_id='' AND t.missing=0 AND t.duration>0 AND t.duration BETWEEN ? AND ?
+                  AND match_text(t.artist)=? AND match_text(t.title)=? AND match_text(t.album)=?
+                ORDER BY abs(t.duration-?),t.id""",
+                (track.duration-2000, track.duration+2000, *values, track.duration))
+            return available(rows)
+
     def musicbrainz_miss(self, key):
         return bool(self.query("SELECT 1 FROM musicbrainz_misses WHERE query=? AND expires>?", (key, int(time.time()))))
 

@@ -100,6 +100,7 @@ class SettingsPage(QWidget):
         row.addWidget(button(self.t("Cancel"), window.leave_preferences, style="flat"))
         row.addWidget(button(self.t("Apply changes"), self.apply, style="primary"))
         self.panel_layout.addWidget(footer)
+        self.preview()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -199,16 +200,18 @@ class SettingsPage(QWidget):
 
         picker = QWidget()
         colors = stack(picker, spacing=7)
-        samples = []
+        samples = stack(horizontal=True, spacing=5)
         for title, shade in SWATCHES.items():
             swatch = button("", lambda checked=False, value=shade: self.choose_accent(value))
             swatch.setAccessibleName(self.t(title))
             swatch.setToolTip(self.t(title))
-            swatch.setFixedSize(27, 27)
+            swatch.setFixedSize(26, 26)
             swatch.setStyleSheet(f"QPushButton {{background:{shade}; border-radius:13px; padding:0;}}")
-            samples.append(swatch)
-        colors.addWidget(ActionGrid(samples, columns=len(samples)), 0, Qt.AlignmentFlag.AlignLeft)
-        self.accent_button = button(self.accent or self.t("Custom color…"), self.pick_accent)
+            samples.addWidget(swatch)
+        samples.addStretch()
+        colors.addLayout(samples)
+        self.accent_button = button("", self.pick_accent)
+        self.accent_button.setObjectName("accentSample")
         self.accent_button.setAccessibleName(self.t("Custom color…"))
         colors.addWidget(ActionGrid([self.accent_button, button(self.t("Theme default"),
                                                                lambda: self.choose_accent(""), style="flat")]))
@@ -221,7 +224,7 @@ class SettingsPage(QWidget):
         self.navigation = QListWidget()
         self.navigation.setMaximumHeight(126)
         for page, _ in navigation[1:]:
-            entry = QListWidgetItem(self.t(page))
+            entry = QListWidgetItem(self.t("Discover" if page == "Explore" else page))
             entry.setData(Qt.ItemDataRole.UserRole, page)
             entry.setFlags(entry.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             entry.setCheckState(Qt.CheckState.Unchecked if page in self.original.get("hidden_nav", []) else Qt.CheckState.Checked)
@@ -242,7 +245,6 @@ class SettingsPage(QWidget):
 
     def choose_accent(self, accent):
         self.accent = accent
-        self.accent_button.setText(accent or self.t("Custom color…"))
         self.preview()
 
     def pick_accent(self):
@@ -255,6 +257,10 @@ class SettingsPage(QWidget):
         colors = theme_palette(self.theme.currentData(), self.accent)
         self.setPalette(widget_palette(colors))
         self.setStyleSheet(stylesheet(colors, self.density.currentData(), self.scale.value()))
+        self.accent_button.setText(colors["accent"].upper())
+        self.accent_button.setStyleSheet(
+            f"QPushButton#accentSample {{background:{colors['accent']}; color:{colors['on_accent']};}}")
+        self.accent_button.setToolTip(self.t("Custom color…"))
         for panel in self.surfaces:
             panel.colors = colors
             panel.set_tint(colors["tint"])
@@ -367,8 +373,9 @@ class SettingsPage(QWidget):
         tray_available = QSystemTrayIcon.isSystemTrayAvailable()
         self.always_on_top = self.check("Always on top", self.original.get("always_on_top", False))
         self.tray = self.check("Show notification-area controls", self.original.get("tray", False))
+        self.notifications = self.check("Show notifications", self.original.get("notifications", True))
         self.close_to_tray = self.check("Keep playing when the window is closed", self.original.get("close_to_tray", False))
-        for field in (self.always_on_top, self.tray, self.close_to_tray):
+        for field in (self.always_on_top, self.notifications, self.tray, self.close_to_tray):
             content.addWidget(field)
         self.tray.setEnabled(tray_available)
         self.close_to_tray.setEnabled(tray_available)
@@ -533,6 +540,7 @@ class SettingsPage(QWidget):
         updates = dict(theme=self.theme.currentData(), density=self.density.currentData(), accent=self.accent,
                        scale=self.scale.value(), language=self.language.currentData(), hidden_nav=hidden,
                        always_on_top=self.always_on_top.isChecked(), tray=self.tray.isChecked(),
+                       notifications=self.notifications.isChecked(),
                        close_to_tray=self.close_to_tray.isChecked(), reduce_motion=self.reduce_motion.isChecked(),
                        waveform=self.waveform.isChecked(), transport_spectrum=self.dock_analyzer.isChecked(),
                        buffer_ms=self.buffer.value(), shortcuts=overrides, queue_covers=self.queue_covers.isChecked(),

@@ -34,7 +34,7 @@ from .playback import AudioEngine, PlayQueue
 from .settings import SettingsPage
 from .tags import FIELDS, MULTIPLE, REPLAYGAIN_FORMATS, apply_tags, prepare_tags, validate_tags
 from .ui import (
-    ActionGrid, AlbumCard, AlbumGrid, Artwork, Canvas, ChoiceBox, ElidedLabel, GlassPanel, NumberField, PageFade, PlayerMenu,
+    ActionGrid, AlbumCard, AlbumGrid, Artwork, Canvas, ChoiceBox, ElidedLabel, FittedLabel, GlassPanel, NumberField, PageFade, PlayerMenu,
     CONTENT_MARGINS, QUEUE_DISPLAY, QueueList, Spectrum, TrackModel, TransportSlider, WheelScroll, WindowChrome, button, chosen, icon, label,
     register_fonts, rule, stack, stylesheet, table, theme_palette, widget_palette,
 )
@@ -180,6 +180,7 @@ class Window(QMainWindow):
         self.server_passwords = {}
         self.server_clients = {}
         self.server_pending = None
+        self.failed_server_key = None
         self.server_connect_by = None
         self.setWindowTitle(APP_NAME)
         screen = self.screen().availableGeometry()
@@ -302,8 +303,8 @@ class Window(QMainWindow):
         logo = label()
         logo.setPixmap(brand_pixmap(self.ui_size(29), self.devicePixelRatioF(), self.colors()["accent"]))
         row.addWidget(logo)
-        row.addWidget(label(APP_NAME.lower(), "wordmark"))
-        row.addStretch()
+        self.wordmark = FittedLabel(APP_NAME, "wordmark")
+        row.addWidget(self.wordmark, 1)
         self.close_navigation = self.control("Close navigation", "close", self.toggle_sidebar)
         self.close_navigation.hide()
         row.addWidget(self.close_navigation)
@@ -372,7 +373,7 @@ class Window(QMainWindow):
         self.notice_label = label(self.notice, "muted")
         self.notice_label.setWordWrap(True)
         self.notice_label.setContentsMargins(22, 4, 22, 5)
-        self.notice_label.setVisible(bool(self.notice))
+        self.notice_label.setVisible(bool(self.notice) and self.settings.get("notifications", True))
         middle.addWidget(self.notice_label)
         self.split.addWidget(self.center)
 
@@ -419,7 +420,7 @@ class Window(QMainWindow):
         text = self.text(text)
         self.notice = text
         self.notice_label.setText(text)
-        self.notice_label.setVisible(bool(text))
+        self.notice_label.setVisible(bool(text) and self.settings.get("notifications", True))
         self.notice_label.setToolTip(text)
 
     def sidebar(self):
@@ -434,7 +435,8 @@ class Window(QMainWindow):
                 self.nav_layout.addSpacing(6)
                 self.nav_layout.addWidget(rule())
                 self.nav_layout.addSpacing(4)
-            entry = button(self.text(title), lambda _checked=False, page=title: self.navigate(page), style="nav",
+            entry = button(self.text("Discover" if title == "Explore" else title),
+                           lambda _checked=False, page=title: self.navigate(page), style="nav",
                            picture=picture, color=self.colors()["accent"] if self.selection == (title, None) else self.colors()["dim"])
             chosen(entry, self.selection == (title, None))
             self.nav_layout.addWidget(entry)
@@ -1098,6 +1100,11 @@ class Window(QMainWindow):
             layout.addWidget(listing)
         else:
             layout.addWidget(label(self.text("No local lyrics for this track."), "muted"))
+            if track.server_id:
+                from .lookup import lookup
+
+                layout.addWidget(button(self.text("Find lyrics…"), lambda: lookup(self, track, None, "lyrics"), style="flat"),
+                                 0, Qt.AlignmentFlag.AlignLeft)
 
         self.heading(layout, "Music server track" if track.server_id else "File details", "Rate track",
                      lambda: self.rate_track(track))
@@ -1182,7 +1189,7 @@ class Window(QMainWindow):
         self.render()
 
     def track_table(self, layout, reader, limit=None, *, album_view=False):
-        model = TrackModel(reader, self.art, self.colors(), limit=limit, active=self.queue.current,
+        model = TrackModel(reader, self.art, self.colors(), limit=limit, active=self.current.id if self.current else None,
                            translate=self.text, album_view=album_view)
         if not model.rowCount():
             hint = label(self.text("No matching tracks." if self.selection[0] == "Search" else "No tracks to show."), "muted")
@@ -1203,20 +1210,26 @@ class Window(QMainWindow):
                                     min(3, model.rowCount()) * widget.verticalHeader().defaultSectionSize() + 2)
             WheelScroll(widget, self.motion_enabled)
         widget.activated.connect(lambda index: self.play_table_track(model, index.row()))
+        widget.transport_enabled = True
+        widget.set_playing(self.is_playing)
+        widget.transport_requested.connect(lambda row: self.play_table_track(model, row, toggle=True))
         widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         widget.customContextMenuRequested.connect(lambda point: self.track_menu(widget, model, point))
 
-    def play_table_track(self, model, row):
+    def play_table_track(self, model, row, *, toggle=False):
         track = model.track_at(row)
         if track is None:
             return
         if track.missing:
             self.navigate("Track", track.id)
             return
-        self.play_track(track.id)
+        if toggle and self.current and self.current.id == track.id:
+            self.toggle_play()
+        else:
+            self.play_track(track.id)
 
-    def track_menu(self, widget, model, point):
-        index = widget.indexAt(point)
+    def track_menu(self, widget, model, point=None, *, anchor=None):
+        index = widget.currentIndex() if anchor is not None else widget.indexAt(point)
         if not index.isValid():
             return
         track = model.track_at(index.row())
@@ -1258,7 +1271,7 @@ class Window(QMainWindow):
             album_action.setEnabled(bool(track.album))
             gain_menu.addAction(self.text("Preview writing ReplayGain tags…"), lambda: self.preview_gain_tags(selected))
             menu.addAction(self.text("Open containing folder"), lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(track.path).parent))))
-        menu.exec(widget.viewport().mapToGlobal(point))
+        menu.exec(anchor if anchor is not None else widget.viewport().mapToGlobal(point))
 
     def history_page(self, layout):
         size = 75
@@ -1586,6 +1599,10 @@ class Window(QMainWindow):
         self.play_button.setIcon(icon("pause" if self.is_playing else "play", ink))
         self.play_button.setAccessibleName(self.text("Pause" if self.is_playing else "Play"))
         self.play_button.setToolTip(self.play_button.accessibleName())
+        for model in self.page.findChildren(TrackModel):
+            widget = model.parent()
+            if widget is not None:
+                widget.set_playing(self.is_playing)
         self.update_feature_button()
 
     def update_sidebars(self):
@@ -1645,7 +1662,7 @@ class Window(QMainWindow):
         for name in ("Playing", "Queue", "Lyrics"):
             tab = button(self.text(name), lambda _checked=False, tab=name: self.show_inspector(tab), style="tab")
             chosen(tab, name == self.inspect_view)
-            line.addWidget(tab, 1)
+            line.addWidget(tab, tab.fontMetrics().horizontalAdvance(tab.text()) + 10)
         line.addWidget(self.control("Close panel", "close", self.toggle_inspector, size=28))
         self.inspect_layout.addWidget(tabs)
         self.inspect_layout.addWidget(rule())
@@ -1873,6 +1890,11 @@ class Window(QMainWindow):
             self.inspect_layout.addWidget(button(self.text("Attach lyrics file…"),
                                                  lambda: self.attach_lyrics(self.current), style="flat"))
         if not self.lyrics:
+            if self.current and not self.current.live:
+                from .lookup import lookup
+
+                self.inspect_layout.addWidget(button(self.text("Find lyrics…"),
+                    lambda track=self.current: lookup(self, track, None, "lyrics"), style="flat"))
             hint = label(self.text("Lyrics appear here when a track has embedded lyrics, or a matching .lrc or .txt file."), "muted")
             hint.setWordWrap(True)
             self.inspect_layout.addWidget(hint)
@@ -1910,16 +1932,17 @@ class Window(QMainWindow):
             else:
                 self.open_track(ids[offset])
 
-    def open_track(self, key, *, playing=True, offset=0, after_eos=False):
+    def open_track(self, key, *, playing=True, offset=0, after_eos=False, local_source=None):
         if self.listenbrainz:
             self.listenbrainz.reset_track()
         self.queue_dirty = True
-        track = self.db.track(key)
+        track = self.db.track(local_source if local_source is not None else key)
         self.radio_retry_at = self.radio_start_by = None
         self.radio_pending = None
         self.radio_urls = []
         self.radio_now = ("", "")
         self.server_pending = self.server_connect_by = None
+        self.failed_server_key = None
         if track and track.server_id:
             self.engine.stop()
             self.queue.current = key
@@ -1928,7 +1951,8 @@ class Window(QMainWindow):
             self.position = offset
             self.is_playing = playing
             self.counted = bool(offset)
-            self.lyrics = self.levels = ()
+            self.lyrics = self.track_lyrics(track)
+            self.levels = ()
             self.notify("")
             if playing:
                 self.start_server_track(track, offset)
@@ -1964,8 +1988,12 @@ class Window(QMainWindow):
         except OSError:
             available = False
         if not available:
+            if local_source is not None:
+                self.failed_server_key = key
+                self.notify("No matching local copy is available.")
+                return
             if track and not track.missing:
-                self.db.write("UPDATE tracks SET missing=? WHERE id=? AND missing=0", (OFFLINE, key))
+                self.db.write("UPDATE tracks SET missing=? WHERE id=? AND missing=0", (OFFLINE, track.id))
             self.engine.stop()
             self.current = None
             self.position = 0
@@ -2001,6 +2029,10 @@ class Window(QMainWindow):
         self.update_inspector()
         self.refresh_mode()
         self.save_state()
+
+    def reopen_current(self, **options):
+        key = self.queue.current or self.current.id
+        self.open_track(key, local_source=self.current.id if key != self.current.id else None, **options)
 
     def next_available_track(self, *, automatic=True):
         first = self.queue.peek(automatic=automatic)
@@ -2153,6 +2185,9 @@ class Window(QMainWindow):
                 if measuring:
                     self.update_spectrum(message if self.is_playing else ())
             elif event == "error":
+                if self.current and self.current.server_id:
+                    self.server_failed(message)
+                    break
                 self.server_connect_by = None
                 self.is_playing = False
                 self.engine.stop()
@@ -2303,7 +2338,7 @@ class Window(QMainWindow):
             position = max(0, min(position, self.current.duration))
             previous_position = self.position
             if self.engine.wanted == playback.Gst.State.NULL:
-                self.open_track(self.current.id, playing=False, offset=position)
+                self.reopen_current(playing=False, offset=position)
             elif self.engine.seek(position):
                 self.position = position
             self.refresh_clock()
@@ -2337,7 +2372,7 @@ class Window(QMainWindow):
             self.update_transport()
             return
         if self.engine.wanted == playback.Gst.State.NULL:
-            self.open_track(self.current.id, offset=self.position)
+            self.reopen_current(offset=self.position)
             return
         self.is_playing = not self.is_playing
         self.engine.set_playing(self.is_playing)
@@ -2355,8 +2390,9 @@ class Window(QMainWindow):
             self.seek(0)
         elif self.current:
             self.queue_dirty = True
+            occurrence = self.queue.current
             key = self.queue.back()
-            if key == self.current.id:
+            if key == occurrence:
                 self.seek(0)
             else:
                 self.open_track(key)
@@ -2566,7 +2602,7 @@ class Window(QMainWindow):
             return
         self.settings["device"] = key
         if self.current:
-            self.open_track(self.current.id, playing=self.is_playing, offset=offset)
+            self.reopen_current(playing=self.is_playing, offset=offset)
         self.save_state()
 
     def recover_output(self, reason=None):
@@ -2574,7 +2610,7 @@ class Window(QMainWindow):
         track, position, playing = self.current, self.position, self.is_playing
         self.engine.choose_device("")
         if track:
-            self.open_track(track.id, playing=playing, offset=position)
+            self.reopen_current(playing=playing, offset=position)
         self.update_inspector()
         self.notify("Audio output failed. Using the system default." if reason
                     else "Audio output disconnected. Using the system default.")
@@ -2702,6 +2738,30 @@ class Window(QMainWindow):
         layout.addWidget(button(self.text("Retry server track"), lambda: self.retry_server_track(track), style="flat"))
         if track.server_id != "audius":
             layout.addWidget(button(self.text("Sign in…"), lambda: self.retry_server_track(track, sign_in=True), style="flat"))
+        if self.failed_server_key == track.id:
+            layout.addWidget(button(self.text("Play local copy…"), lambda: self.play_local_copy(track), style="flat"))
+
+    def play_local_copy(self, track):
+        from .lookup import choose, fetch
+
+        catalog = self.db
+
+        def find(stop):
+            try:
+                return catalog.local_copies(track, stop)
+            except DatabaseError as error:
+                raise ValueError(str(error)) from None
+
+        matches = fetch(self, "Local library", find, message="Checking the local library…")
+        if not matches:
+            if matches == []:
+                self.notify("No matching local copy is available.")
+            return
+        selected = choose(self, "Play local copy…", [f"{item.title} · {item.artist}\n{item.path}" for item in matches])
+        if selected is not None and self.current and self.current.id == self.failed_server_key == track.id:
+            match = matches[selected]
+            offset = self.position if 0 < self.position < match.duration else 0
+            self.open_track(track.id, local_source=match.id, offset=offset)
 
     def link_music_server(self, track):
         from .portable_ui import select_server
@@ -2813,8 +2873,12 @@ class Window(QMainWindow):
         self.server_pending = self.server_connect_by = None
         self.is_playing = False
         self.engine.stop()
+        self.failed_server_key = self.current.id if self.current else None
         self.notify(reason)
         self.update_transport()
+        self.update_inspector()
+        if self.selection == ("Track", self.failed_server_key):
+            self.render()
         self.save_state()
 
     def open_radio(self):
@@ -3988,7 +4052,7 @@ class Window(QMainWindow):
             if device_changed:
                 self.engine.choose_device(previous_device) or self.engine.choose_device("")
             if self.current:
-                self.open_track(self.current.id, playing=self.is_playing, offset=position)
+                self.reopen_current(playing=self.is_playing, offset=position)
             return str(error)
 
         appearance_changed = any(self.settings.get(key, value) != updates[key] for key, value in {
@@ -3999,6 +4063,7 @@ class Window(QMainWindow):
         auto_update_changed = updates.get("auto_update", False) and not self.settings.get("auto_update", False)
         self.dsp = dsp
         self.settings.update(updates, dsp=dsp, device=device)
+        self.notify(self.notice)
         if auto_update_changed:
             self.update_timer.start(30 * 60_000)
             QTimer.singleShot(1000, self, self.check_updates_background)
@@ -4009,7 +4074,7 @@ class Window(QMainWindow):
             self.render()
         self.install_shortcuts()
         if (dsp_changed or device_changed or buffer_changed) and self.current:
-            self.open_track(self.current.id, playing=self.is_playing, offset=position)
+            self.reopen_current(playing=self.is_playing, offset=position)
         elif not appearance_changed:
             self.update_spectrum(self.levels)
             self.update_inspector()
@@ -4120,12 +4185,13 @@ class Window(QMainWindow):
         if settings != self.saved_preferences:
             self.db.configure("preferences", settings)
             self.saved_preferences = settings
+        offset = 0 if self.current and self.current.id != self.queue.current else self.position
         if self.queue_dirty:
-            self.db.configure("session", dict(self.queue.dump(), offset=self.position))
+            self.db.configure("session", dict(self.queue.dump(), offset=offset))
             self.queue_dirty = False
-        if self.position != self.saved_position:
-            self.db.configure("play_offset", self.position)
-            self.saved_position = self.position
+        if offset != self.saved_position:
+            self.db.configure("play_offset", offset)
+            self.saved_position = offset
 
     def update_toolbar(self):
         self.import_button.setText("" if self.width() < self.ui_size(610) else self.text("Add music"))
@@ -4188,7 +4254,7 @@ class Window(QMainWindow):
                 and self.can_close_to_tray()):
             self.save_state()
             self.hide()
-            if not self.tray_tip_sent:
+            if self.settings.get("notifications", True) and not self.tray_tip_sent:
                 self.tray_tip_sent = True
                 self.tray.showMessage("Stoctave", self.text("Stoctave is still in the tray. Choose Quit Stoctave to close it."),
                                       QSystemTrayIcon.MessageIcon.Information, 4500)

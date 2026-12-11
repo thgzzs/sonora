@@ -15,7 +15,7 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
-from PySide6.QtGui import QEnterEvent, QFocusEvent, QFont, QFontInfo, QImage, QWheelEvent
+from PySide6.QtGui import QEnterEvent, QFocusEvent, QFont, QFontInfo, QFontMetrics, QImage, QWheelEvent
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLabel, QPushButton, QScrollArea, QSystemTrayIcon
 
@@ -48,6 +48,103 @@ class WindowTests(unittest.TestCase):
         window.quit_player()
         self.wait_for(lambda: window.closed)
         self.qt.processEvents()
+
+    def test_discover_polish_settings_and_row_transport(self):
+        Gst.init(None)
+        with tempfile.TemporaryDirectory() as directory:
+            db = Catalog(directory)
+            for title in ("First", "Second"):
+                db.write("""INSERT INTO tracks(path,title,artist,album,album_artist,genre,year,disc,number,
+                    mtime,size,codec,duration,rate,depth,channels,bitrate,artwork,added)
+                    VALUES(?,?,'Artist','Album','Artist','','',0,0,0,0,'WAV',1000,0,0,0,0,'',0)""",
+                    (str(Path(directory) / f"{title}.wav"), title))
+            first, second = db.tracks()
+            window = Window(db, AudioEngine(Gst.ElementFactory.make("fakesink")))
+            try:
+                window.resize(980, 650)
+                window.show()
+                window.navigate("Explore")
+                self.assertTrue(any(label.text() == "Discover" for label in window.explore_page.findChildren(QLabel)))
+                window.preferences()
+                page = window.settings_view
+                self.qt.processEvents()
+                sizes = [button.mapTo(page, QPoint()).y() for button in page.findChildren(QPushButton)
+                         if button.accessibleName() in ("Lavender", "Sea glass", "Sky", "Amber", "Rose", "Mint")]
+                self.assertEqual(len(sizes), 6)
+                self.assertEqual(len(set(sizes)), 1)
+                page.choose_accent("#6240c0")
+                self.assertEqual(page.accent_button.text().lower(), theme_palette(page.theme.currentData(), "#6240c0")["accent"])
+                self.assertIn(page.accent_button.text().lower(), page.accent_button.styleSheet())
+                page.notifications.setChecked(False)
+                page.apply()
+                window.notify("Test notice")
+                self.assertTrue(window.notice_label.isHidden())
+                self.assertFalse(db.setting("preferences")["notifications"])
+                window.navigate("Songs")
+                table = window.active_table
+                self.assertIsNotNone(table)
+                self.qt.processEvents()
+                model = table.model()
+                row = next(index for index in range(model.rowCount()) if model.track_at(index).id == first.id)
+                other = next(index for index in range(model.rowCount()) if model.track_at(index).id == second.id)
+                window.current = first
+                model.set_active(first.id)
+                table.set_playing(True)
+                self.assertEqual(model.index(row, 0).data(), str(row + 1))
+                target = table.visualRect(model.index(row, 1)).center()
+                QTest.mouseMove(table.viewport(), target)
+                self.qt.processEvents()
+                self.assertEqual(table.hover_row, row)
+                with patch.object(window, "toggle_play") as toggle, patch.object(window, "play_track") as play:
+                    QTest.mouseClick(table.viewport(), Qt.MouseButton.LeftButton,
+                                     pos=table.visualRect(model.index(row, 0)).center())
+                    toggle.assert_called_once_with()
+                    QTest.mouseClick(table.viewport(), Qt.MouseButton.LeftButton,
+                                     pos=table.visualRect(model.index(other, 0)).center())
+                    play.assert_called_once_with(second.id)
+                QApplication.sendEvent(table.viewport(), QEvent(QEvent.Type.Leave))
+                self.assertEqual(table.hover_row, -1)
+            finally:
+                self.close_window(window)
+
+    def test_play_local_copy_preserves_the_failed_remote_occurrence(self):
+        Gst.init(None)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "copy.wav"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=4", str(path)], check=True)
+            db = Catalog(root / "profile")
+            scan(db, [path], playback, lambda *_: None, lambda: False)
+            [local] = db.tracks()
+            db.write("UPDATE tracks SET title='Café',artist='Test artist',album='The Album' WHERE id=?", (local.id,))
+            profile = db.save_music_server(MusicServer("source", "Server", "https://music.example", "listener"))
+            remote, other = db.server_tracks(profile, [
+                {"id": "same", "title": "CAFE\u0301", "artist": " Test  Artist ", "album": "the album", "duration": 4},
+                {"id": "other", "title": "Some other song", "artist": "Test Artist", "album": "The Album", "duration": 4},
+            ])
+            self.assertEqual([track.id for track in db.local_copies(remote, Event())], [local.id])
+            self.assertFalse(db.local_copies(other, Event()))
+            sink = Gst.ElementFactory.make("fakesink")
+            sink.set_property("sync", True)
+            window = Window(db, AudioEngine(sink))
+            try:
+                window.queue.upcoming = [other.id, remote.id]
+                with patch.object(window, "start_server_track", side_effect=lambda *_: window.server_failed("Offline")):
+                    window.play_track(remote.id)
+                    self.assertEqual(window.failed_server_key, remote.id)
+                with patch("stoctave.lookup.fetch", side_effect=lambda _host, _provider, action, **_options: action(Event())), \
+                     patch("stoctave.lookup.choose", return_value=0):
+                    window.play_local_copy(remote)
+                self.assertTrue(window.is_playing)
+                self.assertEqual(window.current.id, local.id)
+                self.assertEqual(window.queue.current, remote.id)
+                self.assertEqual(db.setting("session")["upcoming"], [other.id, remote.id])
+                self.assertEqual(db.setting("session")["current"], remote.id)
+                window.reopen_current(playing=False, offset=1000)
+                self.assertEqual((window.current.id, window.queue.current), (local.id, remote.id))
+                self.assertEqual(db.setting("session")["offset"], 0)
+            finally:
+                self.close_window(window)
 
     def test_explore_switch_cancels_old_search_and_routes_top_query(self):
         Gst.init(None)
@@ -84,6 +181,11 @@ class WindowTests(unittest.TestCase):
                     self.wait_for(lambda: server.model is not None)
                     self.assertEqual(browse.call_args.kwargs["query"], "new query")
                     self.assertEqual(server.model.rowCount(), 1)
+                    more = next(control for control in server.findChildren(QPushButton) if control.text() == "More actions")
+                    with patch.object(window, "track_menu") as menu:
+                        more.click()
+                        self.assertEqual(menu.call_args.args, (server.listing, server.model))
+                        self.assertEqual(menu.call_args.kwargs["anchor"], more.mapToGlobal(more.rect().bottomLeft()))
             finally:
                 self.close_window(window)
 
@@ -854,7 +956,9 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(QFontInfo(first.elapsed.font()).family(), "Geist")
             mark = first.findChild(QLabel, "wordmark")
             self.assertEqual(QFontInfo(mark.font()).family(), "Geist")
-            self.assertEqual(mark.font().weight(), QFont.Weight.DemiBold)
+            self.assertEqual(mark.text(), "Stoctave")
+            self.assertGreaterEqual(mark.font().weight(), QFont.Weight.Bold)
+            self.assertLessEqual(QFontMetrics(mark.fitted_font()).horizontalAdvance(mark.text()), mark.width())
             first.import_paths([str(root)])
             self.wait_for(lambda: first.scan_thread is None and len(database.tracks()) == 2,
                           diagnostic=lambda: f"Import status: {first.notice}. {first.notice_label.toolTip()}")

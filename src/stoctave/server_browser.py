@@ -13,7 +13,7 @@ from .lookup import InlineLookup, fetch
 from .navidrome import BROWSE_VIEWS, SERVER_PAGE, Subsonic, UnsupportedBrowse, remote_text, server_url
 from .online import LookupError
 from .server_credentials import password_for
-from .ui import ActionGrid, ChoiceBox, TrackModel, WheelScroll, button, chosen, label, stack, table
+from .ui import ActionGrid, ChoiceBox, TrackModel, WheelScroll, button, chosen, label, menu_anchor, stack, table
 
 
 def sign_in(host, profile=None):
@@ -370,19 +370,20 @@ class ServerBrowser(QDialog):
             ("Add to queue", lambda: selection(self.host.enqueue)),
             ("Track details", lambda: selection(self.open_details)),
             ("Favorite", lambda: selection(lambda keys: self.host.toggle_favorite(keys[0]))),
-            ("More actions", lambda: self.open_actions(listing, model)),
         ]
         if self.page[0] == "Album" and tracks[0].remote_cover:
             actions.append(("Load cover", lambda: self.fetch_cover(tracks[0].remote_cover, items, album)))
         controls = [button(self.text(title), action, style="flat") for title, action in actions]
+        more = button(self.text("More actions"), lambda: self.open_actions(listing, model, more), style="flat")
+        controls.append(more)
         for control in controls:
             control.setAutoDefault(False)
         self.results.addWidget(ActionGrid(controls))
         listing.selectRow(0)
 
-    def open_actions(self, listing, model):
+    def open_actions(self, listing, model, control):
         if listing.currentIndex().isValid():
-            self.host.track_menu(listing, model, listing.visualRect(listing.currentIndex()).center())
+            self.host.track_menu(listing, model, anchor=menu_anchor(control))
 
     def refresh_local(self):
         if self.model:

@@ -18,6 +18,7 @@ from unittest.mock import Mock, patch
 
 from stoctave import playback
 from stoctave.library import Catalog, MusicServer, scan
+from stoctave.lyrics import parse_lyrics
 from stoctave.navidrome import SERVER_PAGE, Subsonic, UnsupportedBrowse, server_url
 from stoctave.online import LookupError
 from stoctave.playback import AudioEngine, Gst, PlayQueue
@@ -36,6 +37,53 @@ def wav_file(path):
 
 
 class NavidromeTests(unittest.TestCase):
+    def test_lyrics_lookup_prefers_attached_and_server_lyrics_before_lrclib(self):
+        from stoctave.lookup import lookup_lyrics
+
+        host, server, online = Mock(), Mock(), Mock()
+        host.server_profile.return_value = PROFILE
+        track = Mock(id=5, streamed=True)
+        online.lyrics.return_value = [("External", "External lyrics")]
+        server.lyrics.return_value = [("Home server", "Server lyrics")]
+        with patch("stoctave.server_browser.server_session", return_value=server) as connect, \
+             patch("stoctave.lookup.fetch", side_effect=lambda _host, _provider, action: action(Event())), \
+             patch("stoctave.lookup.choose", return_value=None) as picker:
+            host.db.lyrics_for.return_value = ("Attached words", "")
+            lookup_lyrics(host, online, track)
+            connect.assert_not_called()
+            host.db.lyrics_for.return_value = ("", "")
+            lookup_lyrics(host, online, track)
+            online.lyrics.assert_not_called()
+            self.assertEqual(picker.call_args.args[1:], ("Choose server lyrics", ["Home server"]))
+            server.lyrics.return_value = []
+            lookup_lyrics(host, online, track)
+            online.lyrics.assert_called_once()
+            self.assertEqual(picker.call_args.args[1:], ("Choose lyrics from LRCLIB", ["External"]))
+
+    def test_server_lyrics_preserve_millisecond_offsets_and_legacy_identity(self):
+        client = Subsonic(PROFILE, PASSWORD)
+        client.extensions = {"songLyrics": (1,)}
+        track = Mock(remote_id="abc", artist="Artist", title="Song")
+        structured = {"lyricsList": {"structuredLyrics": [{
+            "displayTitle": "Song", "lang": "eng", "offset": 120, "synced": True,
+            "line": [{"start": 20, "value": "First"}, {"start": 2345, "value": "Second"},
+                     {"start": -1, "value": "Invalid"}],
+        }]}}
+        with patch.object(client, "request", return_value=structured) as request:
+            [(caption, words)] = client.lyrics(track, Event())
+            self.assertIn("eng", caption)
+            self.assertEqual(parse_lyrics(words), [(0, "First"), (2225, "Second")])
+            self.assertEqual(request.call_args.kwargs, {"id": "abc"})
+        client.extensions = {"other": (1,)}
+        with patch.object(client, "request", return_value={"lyrics": {
+                "artist": "artist", "title": "Song", "value": "Plain lyric"}}) as request:
+            [(_, words)] = client.lyrics(track, Event())
+            self.assertEqual(parse_lyrics(words), [(None, "Plain lyric")])
+            self.assertEqual(request.call_args.args[0], "getLyrics")
+        with patch.object(client, "request", return_value={"lyrics": {
+                "artist": "Another artist", "title": "Song", "value": "Conflicting match"}}):
+            self.assertEqual(client.lyrics(track, Event()), [])
+
     def test_album_views_page_server_results_and_pass_genre_names(self):
         genres = [{"value": f"Genre {index:02d}"} for index in range(SERVER_PAGE + 2)]
         genres.insert(2, {"value": ""})

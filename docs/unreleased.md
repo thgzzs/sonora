@@ -4,7 +4,9 @@
 
 - Windows uses the `Stoctave` archive folder, `Stoctave.exe`, and a renamed bundled runtime module. Linux uses the `stoctave` command, Debian package, Python distribution, desktop entry, and icon. Existing profile locations, track keys and credential-store identifiers remain compatible.
 - The first renamed Windows ZIP requires a manual installation from 0.7.0. In-app checks from 0.7.0 can open the release page. The renamed build uses its new archive format for subsequent updates.
-- In Explore, compatible music servers can show recently added albums, most played albums, favorite albums, and albums by genre. Basic browsing remains available when an optional view is unsupported.
+- Discover replaces the Explore label. Song rows highlight across the table, and their number becomes Play or Pause while you hover. The sidebar wordmark fits the available width. Appearance shows accent swatches in a row and the active color behind its hex value. Desktop settings can mute app notices and the tray reminder.
+- In Discover, compatible music servers can show recently added albums, most played albums, favorite albums, and albums by genre. Basic browsing remains available when an optional view is unsupported.
+- **Find lyrics** checks the music server first when a server track has no local lyrics, with LRCLIB as a fallback. **Play local copy** can recover from a failed stream for the current queue occurrence using a confirmed recording ID or exact tags and close duration. It keeps the server reference saved.
 - The ListenBrainz queue stores playback start times in Unix milliseconds and converts to seconds when submitting. Existing queued timestamps migrate once. Requests still go only to the opt-in account.
 
 ## Stoctave 0.7.0
