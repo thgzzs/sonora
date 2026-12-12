@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import playback, scan_trace
+from .folders import MusicFolders
 from .brand import app_icon, brand_pixmap
 from .i18n import apply_popup_language, translate
 from .identity import APP_NAME, PROFILE_ID
@@ -51,6 +52,7 @@ QUEUE_PAGE_SIZE = 100
 
 
 class ScanThread(QThread):
+    register = Signal(object)
     update = Signal(int, int, int)
     completed = Signal(object)
 
@@ -59,11 +61,20 @@ class ScanThread(QThread):
         self.catalog = catalog
         self.paths = paths
         self.reason = reason
+        self.availability_changed = False
+        self.watched = parent.folders.watcher.directories()
+        self.roots = parent.folders.roots.copy()
+        self.register.connect(parent.folders.register, Qt.ConnectionType.BlockingQueuedConnection)
+
+    def changed(self):
+        self.availability_changed = True
 
     def run(self):
         try:
             scan_trace.mark("start", self.reason, len(self.paths))
-            result = scan(self.catalog, self.paths, playback, self.update.emit, self.isInterruptionRequested)
+            result = scan(self.catalog, self.paths, playback, self.update.emit, self.isInterruptionRequested,
+                          watched=self.watched, register=self.register.emit, roots=self.roots,
+                          targeted=self.reason == "event", on_availability=self.changed)
         except Exception as error:
             result = (0, 0, 1, [str(error)])
         scan_trace.mark("end", self.reason, len(self.paths), updated=result[0], unchanged=result[1],
@@ -216,14 +227,18 @@ class Window(QMainWindow):
         self.save_timer = QTimer(self)
         self.save_timer.timeout.connect(self.save_state)
         self.save_timer.start(5000)
+        self.folders = MusicFolders(self, self.db.directory)
+        self.folders.changed.connect(self.folder_changes)
+        self.refresh_roots()
         self.rescan_timer = QTimer(self)
         self.rescan_timer.timeout.connect(self.rescan)
-        self.rescan_timer.start(180_000)
+        self.rescan_timer.start(30 * 60_000)
+        self.folders.retry.connect(lambda paths: self.import_paths(paths, reason="recovery"))
         if sys.platform.startswith("linux") and os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
             from .mpris import Mpris
 
             self.mpris = Mpris(self)
-        if self.db.query("SELECT 1 FROM roots LIMIT 1"):
+        if self.folders.roots:
             QTimer.singleShot(1000, lambda: self.rescan("startup"))
         self.update_timer = QTimer(self)
         self.update_timer.timeout.connect(self.check_updates_background)
@@ -3199,15 +3214,27 @@ class Window(QMainWindow):
     def add_root(self, directory):
         path = str(Path(directory).resolve())
         self.db.write("INSERT OR IGNORE INTO roots(path) VALUES(?)", (path,))
+        self.refresh_roots()
         self.import_paths([path])
 
+    def refresh_roots(self):
+        self.folders.set_roots(path for (path,) in self.db.query("SELECT path FROM roots"))
+
+    def folder_changes(self, paths):
+        if self.closing or self.restoring_backup:
+            return
+        if self.scan_thread or self.maintenance:
+            self.folders.pending.update(paths)
+            return
+        self.import_paths(sorted(paths), reason="event")
+
     def rescan(self, reason="manual"):
+        if self.closing or self.restoring_backup:
+            return
         if self.sender() == self.rescan_timer:
             reason = "timer"
         paths = [path for (path,) in self.db.query("SELECT path FROM roots")]
         if paths:
-            if self.scan_thread and self.scan_thread.isRunning():
-                return
             self.import_paths(paths, reason=reason or "manual")
         elif self.sender() != self.rescan_timer:
             self.notify("Add a music folder to use rescanning.")
@@ -3233,11 +3260,13 @@ class Window(QMainWindow):
         self.pending_imports.clear()
         callbacks = self.scan_callbacks
         self.scan_callbacks = []
-        self.notify("Scanning local music…")
+        if self.scan_reasons != {"event"}:
+            self.notify("Scanning local music…")
         worker = ScanThread(self.db, paths, self, "+".join(sorted(self.scan_reasons)))
         self.scan_reasons.clear()
         self.scan_thread = worker
-        worker.update.connect(lambda added, unchanged, errors: self.notify(f"Scanning local music… {added + unchanged:,} indexed"))
+        if worker.reason != "event":
+            worker.update.connect(lambda added, unchanged, errors: self.notify(f"Scanning local music… {added + unchanged:,} indexed"))
         worker.completed.connect(lambda result: self.scan_finished(result, callbacks))
         worker.finished.connect(self.scan_idle)
         worker.start()
@@ -3246,6 +3275,8 @@ class Window(QMainWindow):
         if self.closing:
             return
         added, unchanged, failed, errors = result
+        if self.scan_thread.reason == "event" and not (added or failed or self.scan_thread.availability_changed):
+            return
         self.notify(f"{added:,} updated  ·  {unchanged:,} unchanged" + (f"  ·  {failed:,} skipped" if failed else ""))
         if errors:
             self.notice_label.setToolTip("\n".join(errors))
@@ -3261,8 +3292,15 @@ class Window(QMainWindow):
         if self.scan_thread:
             self.scan_thread.deleteLater()
             self.scan_thread = None
-        if self.pending_imports and not self.closing:
+        self.resume_library_work()
+
+    def resume_library_work(self):
+        if self.closing or self.maintenance or self.scan_thread:
+            return
+        if self.pending_imports:
             self.start_scan()
+        elif self.folders.pending and not self.folders.debounce.isActive():
+            self.folders.flush()
 
     def recovery_actions(self, menu, track):
         for title, action in self.track_recovery(track):
@@ -3395,6 +3433,8 @@ class Window(QMainWindow):
             if canceled:
                 self.notify(self.text("Relinking canceled."))
                 return
+            self.refresh_roots()
+            self.rescan("relink")
             self.render()
             self.reload_current()
             self.prepare_following()
@@ -3419,8 +3459,7 @@ class Window(QMainWindow):
                 else:
                     finish(worker.result)
             worker.deleteLater()
-            if self.pending_imports and not self.closing and self.maintenance is None and self.scan_thread is None:
-                self.start_scan()
+            self.resume_library_work()
 
         worker.progress.connect(lambda done, total: self.notify(f"{status}  {done:,} of {total:,}"))
         worker.finished.connect(release)
@@ -3453,6 +3492,7 @@ class Window(QMainWindow):
             item = entries.currentItem()
             if item:
                 self.db.write("DELETE FROM roots WHERE path=?", (item.data(Qt.ItemDataRole.UserRole),))
+                self.refresh_roots()
                 entries.takeItem(entries.currentRow())
 
         row.addWidget(button(self.text("Stop watching selected"), unwatch))
@@ -3572,6 +3612,7 @@ class Window(QMainWindow):
             self.notify("Wait for music maintenance to finish before restoring a backup.")
             return
         self.restoring_backup = True
+        self.folders.stop()
         self.audio_timer.stop()
         self.rescan_timer.stop()
         if self.listenbrainz:
@@ -3587,6 +3628,9 @@ class Window(QMainWindow):
             self.restoring_backup = False
             self.audio_timer.start()
             self.rescan_timer.start()
+            self.refresh_roots()
+            if self.folders.roots:
+                QTimer.singleShot(1000, lambda: self.rescan("restore"))
             restored, error = result
             if not restored:
                 QMessageBox.warning(parent, self.text("Restore failed"), error)
@@ -4416,6 +4460,7 @@ class Window(QMainWindow):
         self.audio_timer.stop()
         self.save_timer.stop()
         self.rescan_timer.stop()
+        self.folders.stop()
         self.update_timer.stop()
         if self.listenbrainz:
             self.listenbrainz.stop()

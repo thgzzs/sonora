@@ -87,11 +87,15 @@ def metadata_text(value):
 
 
 def submission_metadata(track, recording):
-    artist, title = metadata_text(track.artist), metadata_text(track.title)
+    return listen_payload(track.artist, track.title, track.album, recording)
+
+
+def listen_payload(artist, title, release, recording):
+    artist, title = metadata_text(artist), metadata_text(title)
     if not artist or not title:
         return None
     metadata = {"artist_name": artist, "track_name": title}
-    if album := metadata_text(track.album):
+    if album := metadata_text(release):
         metadata["release_name"] = album
     extras = {"media_player": APP_NAME, "submission_client": APP_NAME}
     try:
@@ -111,7 +115,10 @@ class ElapsedListen:
 
     def advance(self, position, now, wall_ms, duration):
         before, self.previous = self.previous, (position, now)
-        if not before or self.queued or duration < 1000:
+        if self.queued or duration < 1000:
+            self.previous = None
+            return False
+        if not before:
             return False
         moved, elapsed = position - before[0], round(1000 * (now - before[1]))
         if 0 < elapsed <= 1500 and 0 < moved <= elapsed + 120:
@@ -153,6 +160,16 @@ def deliver(catalog, account, token, client, canceled, *, clock=lambda: int(time
         seconds = started_at_ms // 1000 or entry.get("listened_at", 0)
         if type(seconds) is not int or not 0 < seconds <= 253402300799:
             raise Rejected("The listen has an invalid start time.", status=400)
+        # Rebuild even legacy entries through the allowlist before a retry.
+        metadata = entry.get("track_metadata")
+        if not isinstance(metadata, dict):
+            raise Rejected("The listen has invalid metadata.", status=400)
+        extra = metadata.get("additional_info")
+        recording = extra.get("recording_mbid") if isinstance(extra, dict) else None
+        entry = listen_payload(metadata.get("artist_name"), metadata.get("track_name"),
+                               metadata.get("release_name"), recording)
+        if entry is None:
+            raise Rejected("The listen has invalid metadata.", status=400)
         if canceled.is_set():
             return ""
         # Persist before sending. A crash or lost reply may leave an accepted submission.

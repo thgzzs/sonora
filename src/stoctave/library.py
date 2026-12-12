@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterable
 from contextlib import closing
 from dataclasses import dataclass, fields
 from difflib import SequenceMatcher, get_close_matches
+from itertools import islice
 from pathlib import Path, PureWindowsPath
 from urllib.parse import quote
 
@@ -1319,9 +1320,21 @@ def parse_search(search):
     return terms, filters
 
 
+def availability_rows(db, path, skipped):
+    """Seek past untouched subtrees using the catalog's path index."""
+    query = """SELECT id,COALESCE(NULLIF(cue_path,''),path),missing,source_path,number
+               FROM tracks WHERE path>=? AND path<?"""
+    start, end = path_range(path)
+    for low, high in sorted(map(path_range, skipped)):
+        yield from db.execute(query, (start, low))
+        start = high
+    yield from db.execute(query, (start, end))
+
+
 def update_availability(db, rows, status, stopped):
     changed = 0
-    while batch := rows.fetchmany(128):
+    rows = iter(rows)
+    while batch := list(islice(rows, 128)):
         updates = []
         for key, filename, previous, *source in batch:
             if stopped():
@@ -1366,7 +1379,8 @@ def moved_track(db, path, info, identity, stopped):
     return matches[0] if len(matches) == 1 else (() if matches else None)
 
 
-def scan(catalog: Catalog, paths: Iterable[str], gst, notify: Callable, stopped: Callable):
+def scan(catalog: Catalog, paths: Iterable[str], gst, notify: Callable, stopped: Callable, *,
+         watched=(), register=None, roots=(), targeted=False, on_availability=None):
     """Use a single background writer. Traversal errors never mark indexed files missing."""
     gst.Gst.init(None)
     discover = gst.GstPbutils.Discoverer.new(5 * gst.Gst.SECOND)
@@ -1378,6 +1392,20 @@ def scan(catalog: Catalog, paths: Iterable[str], gst, notify: Callable, stopped:
     imported = set()
     unreadable = set()
     cue_tracks = {}
+    watched = {Path(name) for name in watched}
+    requested = set()
+
+    def watch(directories):
+        if not register:
+            return
+        new = [item for item in directories if item not in watched and item not in requested
+               and any(item.is_relative_to(root) for root in roots) and not item.is_symlink()]
+        for start in range(0, len(new), 128):
+            if stopped():
+                break
+            register(new[start:start + 128])
+        requested.update(new)
+
     with closing(catalog.connect()) as db:
         def flush():
             if not (pending or restored):
@@ -1505,8 +1533,10 @@ def scan(catalog: Catalog, paths: Iterable[str], gst, notify: Callable, stopped:
                         unchanged += 1 - result.rowcount
                     numbers = tuple(item.number for item in sheet.tracks)
                     slots = ",".join("?" for _ in numbers)
-                    db.execute(f"UPDATE tracks SET missing=1 WHERE cue_path=? AND number NOT IN ({slots})",
-                               (str(path), *numbers))
+                    removed = db.execute(f"UPDATE tracks SET missing=1 WHERE cue_path=? AND missing<>1 AND number NOT IN ({slots})",
+                                         (str(path), *numbers))
+                    if removed.rowcount and on_availability:
+                        on_availability()
                 cue_tracks[path] = frozenset(numbers)
             except (OSError, ValueError, gst.GLib.Error) as exc:
                 failed += 1
@@ -1517,12 +1547,23 @@ def scan(catalog: Catalog, paths: Iterable[str], gst, notify: Callable, stopped:
             if stopped():
                 break
             path = Path(name).expanduser().resolve()
+            if targeted and (path != Path(name) or not any(path.is_relative_to(root) for root in roots)):
+                continue
             if path.is_dir():
+                watch([path])
+                # Only descend into new subtrees on an event. Existing children
+                # have their own notifications, possibly in this same batch.
+                skipped = set()
                 traversal_errors = []
                 visited = set()
                 for root, directories, names in os.walk(path, onerror=traversal_errors.append):
-                    visited.add(Path(root))
+                    folder = Path(root)
+                    visited.add(folder)
+                    if targeted and folder == path:
+                        skipped = {folder / child for child in directories if folder / child in watched}
+                        directories[:] = [child for child in directories if folder / child not in skipped]
                     directories.sort()
+                    watch([folder / child for child in directories])
                     for name in sorted(names):
                         if stopped():
                             break
@@ -1533,8 +1574,8 @@ def scan(catalog: Catalog, paths: Iterable[str], gst, notify: Callable, stopped:
                 failed += len(traversal_errors)
                 errors.extend(str(error) for error in traversal_errors[: max(0, 10 - len(errors))])
                 if not traversal_errors and not stopped():
-                    rows = db.execute("""SELECT id,COALESCE(NULLIF(cue_path,''),path),missing,source_path,number
-                        FROM tracks WHERE path>=? AND path<?""", path_range(path))
+                    rows = availability_rows(db, path, skipped)
+
                     def status(file, source, number):
                         if source:
                             if file in cue_tracks and number not in cue_tracks[file]:
@@ -1546,14 +1587,17 @@ def scan(catalog: Catalog, paths: Iterable[str], gst, notify: Callable, stopped:
                             return AVAILABLE
                         return MISSING if file.parent in visited else path_status(file)
 
-                    update_availability(db, rows, status, stopped)
+                    if update_availability(db, rows, status, stopped) and on_availability:
+                        on_availability()
             elif path.is_file():
                 index(path)
             else:
                 if db.execute("SELECT 1 FROM roots WHERE path=?", (str(path),)).fetchone():
                     with db:
-                        db.execute("UPDATE tracks SET missing=? WHERE path>=? AND path<? AND missing=0",
-                                   (OFFLINE, *path_range(path)))
+                        result = db.execute("UPDATE tracks SET missing=? WHERE path>=? AND path<? AND missing=0",
+                                            (OFFLINE, *path_range(path)))
+                        if result.rowcount and on_availability:
+                            on_availability()
                 failed += 1
                 if len(errors) < 10:
                     errors.append(f"{path.name}: location unavailable")

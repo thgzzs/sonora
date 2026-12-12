@@ -82,6 +82,30 @@ class AudioToolsTests(unittest.TestCase):
         self.assertEqual(analyze(catalog, tracks, True, lambda: False, lambda *_: None), (0, 2, [], False))
         self.assertNotIn("replaygain_track_gain", FLAC(self.first))
 
+    def test_interrupted_album_matches_uninterrupted_gain_peak_and_pcm(self):
+        Gst.init(None)
+        if not Gst.ElementFactory.find("rganalysis"):
+            self.skipTest("ReplayGain plug-in unavailable")
+        paths = [self.first, self.second]
+        original = [path.read_bytes() for path in paths]
+        measurements = []
+        for name in ("reference", "resumed"):
+            db = Catalog(self.root / name)
+            scan(db, paths, playback, lambda *_: None, lambda: False)
+            tracks = db.tracks()
+            if name == "resumed":
+                progress = []
+                result = analyze(db, tracks, True, lambda: bool(progress),
+                                 lambda done, total: progress.append((done, total)))
+                self.assertEqual(progress, [(1, 2)])
+                self.assertEqual(result, (0, 0, [], True))
+                self.assertEqual([db.replaygain(t.id) for t in tracks], [None, None])
+                db = Catalog(self.root / name)
+            self.assertEqual(analyze(db, tracks, True, lambda: False, lambda *_: None), (2, 0, [], False))
+            measurements.append([db.replaygain(t.id)[:4] for t in tracks])
+        self.assertEqual(measurements[0], measurements[1])
+        self.assertEqual([path.read_bytes() for path in paths], original)
+
     def test_vorbis_replaygain_preserves_audio_and_other_tags(self):
         target = self.root / "ReplayGain.ogg"
         subprocess.run(["ffmpeg", "-v", "error", "-i", str(self.first), "-c:a", "libvorbis", str(target)], check=True)

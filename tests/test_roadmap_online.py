@@ -105,6 +105,24 @@ class RoadmapOnlineTests(unittest.TestCase):
             self.assertFalse(db.query("SELECT event FROM listenbrainz_pending"))
             self.assertFalse(db.history_events())
 
+    def test_saved_listen_is_filtered_again_before_delivery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = Catalog(directory)
+            db.save_music_server(PROFILE)
+            track, = db.server_tracks(PROFILE, [{"id": "test", "title": "Song", "artist": "Artist", "duration": 60}])
+            event = db.mark_played(track.id)
+            queue_listen(db, "listener", event, track, 100_987)
+            payload = {"path": "/private/audio", "track_metadata": {
+                "track_name": "Song", "artist_name": "Artist", "release_name": "file:///private",
+                "additional_info": {"recording_mbid": RECORDING, "url": "https://private/?token=secret"}}}
+            db.write("UPDATE listenbrainz_pending SET payload=?", (json.dumps(payload),))
+            client = Mock()
+            self.assertEqual(deliver(db, "listener", "token", client, Event()), "sent")
+            sent = client.submit.call_args.args[1]
+            self.assertEqual(sent["listened_at"], 100)
+            self.assertIn(RECORDING, json.dumps(sent))
+            self.assertNotIn("private", json.dumps(sent))
+
     def test_listenbrainz_uses_authorization_header_and_validates_account(self):
         opener = Mock(return_value=io.BytesIO(b'{"valid":true,"user_name":"account"}'))
         self.assertEqual(ListenBrainz(opener).validate("a-private-token", Event()), "account")
