@@ -1,5 +1,9 @@
 # Development notes
 
+## Upcoming
+
+- ListenBrainz holds a pending listen for review if the service might have received it without acknowledging it. Confirmed connection failures and rate limits retain their bounded retries. The listening-history dialog can resend an individual unconfirmed listen after you check your account history.
+
 ## Stoctave 0.7.1
 
 [Release notes](release-0.7.1.md)

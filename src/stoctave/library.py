@@ -341,7 +341,8 @@ CREATE TABLE IF NOT EXISTS listenbrainz_pending(
     event INTEGER PRIMARY KEY REFERENCES listening_events(id) ON DELETE CASCADE,
     account TEXT NOT NULL, payload TEXT NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0, next_attempt INTEGER NOT NULL DEFAULT 0,
-    started_at_ms INTEGER NOT NULL DEFAULT 0
+    started_at_ms INTEGER NOT NULL DEFAULT 0,
+    delivery_unconfirmed INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS external_bookmarks(
     id INTEGER PRIMARY KEY, provider TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL UNIQUE
@@ -405,6 +406,7 @@ class Catalog:
                                "remote_album": "TEXT NOT NULL DEFAULT ''", "remote_cover": "TEXT NOT NULL DEFAULT ''"},
                     "playlists": {"folder": "TEXT NOT NULL DEFAULT ''", "cover": "TEXT NOT NULL DEFAULT ''"},
                     "playlist_undo": {"undone": "INTEGER NOT NULL DEFAULT 0"},
+                    "listenbrainz_pending": {"delivery_unconfirmed": "INTEGER NOT NULL DEFAULT 0"},
                     "online_details": {"recording_id": "TEXT NOT NULL DEFAULT ''", "attached_lyrics": "TEXT NOT NULL DEFAULT ''"},
                     "radio_stations": {"directory_id": "TEXT NOT NULL DEFAULT ''", "alternate": "TEXT NOT NULL DEFAULT ''",
                                        "rating": "INTEGER NOT NULL DEFAULT 0 CHECK(rating BETWEEN 0 AND 5)"},

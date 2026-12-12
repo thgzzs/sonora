@@ -65,6 +65,13 @@ PORTUGUESE = {
         "Apagar todo o histórico e zerar as contagens de reprodução neste dispositivo?",
     "Clearing listening history…": "Limpando o histórico de reprodução…",
     "Listening history cleared.": "Histórico de reprodução limpo.",
+    "Delivery unconfirmed": "Envio não confirmado",
+    "Invalid saved listen": "Reprodução salva inválida",
+    "Retry unconfirmed listen…": "Reenviar reprodução não confirmada…",
+    "Check your ListenBrainz history first. If the service already accepted this listen, retrying may "
+    "create a duplicate. Retry this listen?":
+        "Verifique primeiro seu histórico no ListenBrainz. Se o serviço já aceitou esta reprodução, "
+        "o reenvio pode criar uma duplicata. Reenviar esta reprodução?",
     "List view": "Visualização em lista",
     "Remove from favorites": "Remover dos favoritos",
     "Enter a station name or filter.": "Digite um nome de estação ou filtro.",

@@ -6,8 +6,8 @@ from sqlite3 import DatabaseError
 from threading import Lock, Thread
 from time import time_ns
 
-from PySide6.QtCore import QObject, QTimer
-from PySide6.QtWidgets import QDialog, QInputDialog, QLineEdit, QListWidget, QMessageBox
+from PySide6.QtCore import QObject, Qt, QTimer
+from PySide6.QtWidgets import QDialog, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QMessageBox
 
 from .listenbrainz import ElapsedListen, ListenBrainz, MAX_FAILURES, deliver, queue_listen
 from .lookup import InlineLookup, fetch
@@ -123,26 +123,65 @@ class ListenSync(QObject):
 
         def retry():
             if self.account:
-                host.db.write("UPDATE listenbrainz_pending SET attempts=0 WHERE account=? AND attempts>=?",
-                              (self.account, MAX_FAILURES))
+                host.db.write("""UPDATE listenbrainz_pending SET attempts=0
+                    WHERE account=? AND delivery_unconfirmed=0 AND attempts>=?""", (self.account, MAX_FAILURES))
                 self.flush()
                 refresh()
+
+        def selected():
+            item = pending.currentItem()
+            return item.data(Qt.ItemDataRole.UserRole) if item else None
+
+        def update_selection():
+            entry = selected()
+            retry_unconfirmed_button.setEnabled(bool(
+                entry and entry[1] == self.account and entry[2] and self.upload.pending is None))
+
+        def retry_unconfirmed():
+            entry = selected()
+            if not entry or entry[1] != self.account or not entry[2] or self.upload.pending is not None:
+                return
+            event, account, _ = entry
+            question = host.text(
+                "Check your ListenBrainz history first. If the service already accepted this listen, retrying may "
+                "create a duplicate. Retry this listen?")
+            if QMessageBox.question(dialog, "ListenBrainz", question) == QMessageBox.StandardButton.Yes:
+                if self.account == account and self.upload.pending is None:
+                    host.db.write("""UPDATE listenbrainz_pending SET attempts=0,delivery_unconfirmed=0
+                        WHERE event=? AND account=? AND delivery_unconfirmed=1""", (event, account))
+                    self.flush()
+                    refresh()
 
         def refresh():
             status.setText(host.text("Connected as {account}").format(account=self.account) if self.account
                            else host.text("Disconnected. No listens are sent."))
+            previous = selected()
             pending.clear()
-            for account, payload, attempts in host.db.query(
-                    "SELECT account,payload,attempts FROM listenbrainz_pending ORDER BY event DESC"):
-                metadata = json.loads(payload)["track_metadata"]
-                state = host.text("Needs review" if attempts >= MAX_FAILURES else "Pending")
-                pending.addItem(f"{metadata['track_name']} · {metadata['artist_name']} · {account} · {state}")
+            retryable = False
+            for event, account, payload, attempts, unconfirmed in host.db.query("""SELECT event,account,payload,attempts,
+                    delivery_unconfirmed FROM listenbrainz_pending ORDER BY event DESC"""):
+                try:
+                    track = json.loads(payload)["track_metadata"]
+                    title, artist = track["track_name"], track["artist_name"]
+                except (KeyError, TypeError, ValueError):
+                    title, artist = host.text("Invalid saved listen"), ""
+                state = host.text("Delivery unconfirmed" if unconfirmed else
+                                  "Needs review" if attempts >= MAX_FAILURES else "Pending")
+                item = QListWidgetItem(" · ".join(str(value) for value in (title, artist, account, state) if value))
+                item.setData(Qt.ItemDataRole.UserRole, (event, account, unconfirmed))
+                pending.addItem(item)
+                if previous and previous[0] == event:
+                    pending.setCurrentItem(item)
+                retryable |= account == self.account and not unconfirmed and attempts >= MAX_FAILURES
             pause.setEnabled(bool(self.account))
-            retry_button.setEnabled(bool(self.account and pending.count()))
+            retry_button.setEnabled(retryable)
+            update_selection()
 
         pause = button(host.text("Disconnect"), disconnect, style="flat")
         retry_button = button(host.text("Retry failed uploads"), retry, style="flat")
-        layout.addWidget(ActionGrid([button(host.text("Connect…"), connect), pause, retry_button,
+        retry_unconfirmed_button = button(host.text("Retry unconfirmed listen…"), retry_unconfirmed, style="flat")
+        pending.currentItemChanged.connect(update_selection)
+        layout.addWidget(ActionGrid([button(host.text("Connect…"), connect), pause, retry_button, retry_unconfirmed_button,
                                       button(host.text("Clear pending uploads…"), clear, style="flat"),
                                       button(host.text("Close"), dialog.accept, style="flat")]))
         refresh()

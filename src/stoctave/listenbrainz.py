@@ -5,8 +5,11 @@ import json
 import re
 from contextlib import closing
 from dataclasses import dataclass
+from http.client import HTTPException
+from socket import gaierror
+from ssl import SSLCertVerificationError
 from time import time
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
 from uuid import UUID
 
@@ -20,10 +23,11 @@ MAX_FAILURES = 8
 
 
 class Rejected(LookupError):
-    def __init__(self, message, *, status=0, delay=0):
+    def __init__(self, message, *, status=0, delay=0, unconfirmed=False):
         super().__init__(message)
         self.status = status
         self.delay = delay
+        self.unconfirmed = unconfirmed
 
 
 class ListenBrainz:
@@ -32,7 +36,7 @@ class ListenBrainz:
 
     def request(self, path, token, canceled, body=None):
         if canceled.is_set():
-            raise LookupError("ListenBrainz request canceled.")
+            raise Rejected("ListenBrainz request canceled.")
         if token is not None and not re.fullmatch(r"[A-Za-z0-9_-]{8,160}", token):
             raise Rejected("Enter a valid ListenBrainz user token.", status=401)
         headers = {"User-Agent": APP_AGENT, "Accept": "application/json", "Content-Type": "application/json"}
@@ -47,15 +51,19 @@ class ListenBrainz:
                 if error.code in (401, 403):
                     raise Rejected("ListenBrainz rejected the token. Connect again.", status=error.code) from None
                 delay = retry_delay(error.headers.get("Retry-After"), "ListenBrainz") if error.code in (429, 503) else 0
-                raise Rejected("ListenBrainz could not accept the listen.", status=error.code, delay=delay) from None
-        except OSError:
-            raise Rejected("ListenBrainz could not be reached. The listen is still pending.") from None
+                unconfirmed = body is not None and (error.code == 408 or error.code >= 500 and error.code != 503)
+                raise Rejected("ListenBrainz could not confirm the request.", status=error.code, delay=delay,
+                               unconfirmed=unconfirmed) from None
+        except (OSError, HTTPException) as error:
+            reason = error.reason if isinstance(error, URLError) else error
+            before_send = isinstance(reason, (gaierror, ConnectionRefusedError, SSLCertVerificationError))
+            raise Rejected("ListenBrainz could not be reached.", unconfirmed=body is not None and not before_send) from None
         try:
             if len(payload) > 65_536 or not isinstance(data := json.loads(payload), dict):
                 raise ValueError
             return data
         except (ValueError, TypeError):
-            raise Rejected("ListenBrainz returned an unreadable response.") from None
+            raise Rejected("ListenBrainz returned an unreadable response.", unconfirmed=body is not None) from None
 
     def validate(self, token, canceled):
         data = self.request("/validate-token", token, canceled)
@@ -68,7 +76,7 @@ class ListenBrainz:
         # The only transmitted fields are from this explicitly constructed payload.
         body = json.dumps({"listen_type": "single", "payload": [entry]}).encode()
         if self.request("/submit-listens", token, canceled, body).get("status") != "ok":
-            raise Rejected("ListenBrainz did not acknowledge the listen.")
+            raise Rejected("ListenBrainz did not acknowledge the listen.", unconfirmed=True)
 
 
 def metadata_text(value):
@@ -129,10 +137,12 @@ def queue_listen(catalog, account, event, track, started_at_ms):
 
 def deliver(catalog, account, token, client, canceled, *, clock=lambda: int(time())):
     selection = catalog.query("""SELECT event,payload,attempts,started_at_ms FROM listenbrainz_pending
-        WHERE account=? AND attempts<? AND next_attempt<=? ORDER BY event LIMIT 1""", (account, MAX_FAILURES, clock()))
+        WHERE account=? AND delivery_unconfirmed=0 AND attempts<? AND next_attempt<=?
+        ORDER BY event LIMIT 1""", (account, MAX_FAILURES, clock()))
     if not selection or canceled.is_set():
         return ""
     event, payload, attempts, started_at_ms = selection[0]
+    identity = event, account, started_at_ms
     try:
         try:
             entry = json.loads(payload)
@@ -143,9 +153,22 @@ def deliver(catalog, account, token, client, canceled, *, clock=lambda: int(time
         seconds = started_at_ms // 1000 or entry.get("listened_at", 0)
         if type(seconds) is not int or not 0 < seconds <= 253402300799:
             raise Rejected("The listen has an invalid start time.", status=400)
+        if canceled.is_set():
+            return ""
+        # Persist before sending. A crash or lost reply may leave an accepted submission.
+        with closing(catalog.connect()) as db, db:
+            claimed = db.execute("""UPDATE listenbrainz_pending SET delivery_unconfirmed=1,attempts=?
+                WHERE event=? AND account=? AND started_at_ms=? AND delivery_unconfirmed=0 AND attempts=?
+                AND next_attempt<=?""", (MAX_FAILURES, *identity, attempts, clock())).rowcount
+        if not claimed:
+            return ""
         client.submit(token, entry | {"listened_at": seconds}, canceled)
     except Rejected as error:
+        if error.unconfirmed:
+            return "unconfirmed"
         if error.status in (401, 403):
+            catalog.write("""UPDATE listenbrainz_pending SET delivery_unconfirmed=0,attempts=?
+                WHERE event=? AND account=? AND started_at_ms=?""", (attempts, *identity))
             return "credentials"
         attempts += 1
         if 300 <= error.status < 500 and error.status not in (408, 425, 429):
@@ -153,14 +176,14 @@ def deliver(catalog, account, token, client, canceled, *, clock=lambda: int(time
         delay = max(error.delay, min(3600, 15 * (2 ** attempts)))
         # Apply a service cooldown across this account, not just the selected event.
         with closing(catalog.connect()) as db, db:
-            db.execute("""UPDATE listenbrainz_pending SET attempts=?,next_attempt=?
+            db.execute("""UPDATE listenbrainz_pending SET delivery_unconfirmed=0,attempts=?,next_attempt=?
                 WHERE event=? AND account=? AND started_at_ms=?""",
-                       (attempts, clock() + delay, event, account, started_at_ms))
+                       (attempts, clock() + delay, *identity))
             if error.status in (429, 503):
                 db.execute("UPDATE listenbrainz_pending SET next_attempt=max(next_attempt,?) WHERE account=?",
                            (clock() + delay, account))
         return "retry"
     else:
         catalog.write("DELETE FROM listenbrainz_pending WHERE event=? AND account=? AND started_at_ms=?",
-                      (event, account, started_at_ms))
+                      identity)
         return "sent"

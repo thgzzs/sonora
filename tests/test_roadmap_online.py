@@ -3,8 +3,11 @@ import io
 import json
 import tempfile
 import unittest
+from http.client import RemoteDisconnected
 from pathlib import Path
+from socket import gaierror
 from threading import Event
+from urllib.error import URLError
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import Mock, patch
 
@@ -109,6 +112,45 @@ class RoadmapOnlineTests(unittest.TestCase):
         self.assertEqual(sent.headers["Authorization"], "Token a-private-token")
         self.assertNotIn("a-private-token", sent.full_url)
 
+    def test_listenbrainz_holds_lost_replies_across_restart_and_continues_other_listens(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = Catalog(directory)
+            db.save_music_server(PROFILE)
+            track, = db.server_tracks(PROFILE, [{"id": "track", "title": "Song", "artist": "Artist", "duration": 80}])
+            first, second = (db.mark_played(track.id) for _ in range(2))
+            queue_listen(db, "listener", first, track, 1_000_543)
+            queue_listen(db, "listener", second, track, 1_120_764)
+            stop, token = Event(), "a-private-token"
+            now = lambda: 2000
+
+            def lose_reply(request, **_):
+                self.assertEqual(db.query("SELECT delivery_unconfirmed FROM listenbrainz_pending WHERE event=?",
+                                          (first,)), [(1,)])
+                self.assertEqual(json.loads(request.data)["payload"][0]["listened_at"], 1000)
+                raise RemoteDisconnected("Reply lost after possible acceptance")
+
+            self.assertEqual(deliver(db, "listener", token, ListenBrainz(lose_reply), stop, clock=now), "unconfirmed")
+            reopened = Catalog(directory)
+            opener = Mock(return_value=io.BytesIO(b'{"status":"ok"}'))
+            client = ListenBrainz(opener)
+            self.assertEqual(deliver(reopened, "listener", token, client, stop, clock=now), "sent")
+            self.assertEqual(json.loads(opener.call_args.args[0].data)["payload"][0]["listened_at"], 1120)
+            self.assertEqual(deliver(reopened, "listener", token, client, stop, clock=now), "")
+            opener.assert_called_once()
+            self.assertEqual(reopened.query("SELECT event,started_at_ms,delivery_unconfirmed FROM listenbrainz_pending"),
+                             [(first, 1_000_543, 1)])
+
+    def test_listenbrainz_distinguishes_unsent_requests_from_lost_acknowledgments(self):
+        for response, expected in ((URLError(gaierror("No address")), False),
+                                   (URLError(ConnectionRefusedError()), False),
+                                   (TimeoutError(), True), (RemoteDisconnected(), True),
+                                   (io.BytesIO(b'{"other":"missing status"}'), True)):
+            with self.subTest(response=response):
+                opener = Mock(side_effect=[response])
+                with self.assertRaises(Rejected) as result:
+                    ListenBrainz(opener).submit("a-private-token", {"listened_at": 1000}, Event())
+                self.assertEqual(result.exception.unconfirmed, expected)
+
     def test_legacy_listen_timestamp_migrates_once_after_restart(self):
         with tempfile.TemporaryDirectory() as directory:
             db = Catalog(directory)
@@ -116,6 +158,7 @@ class RoadmapOnlineTests(unittest.TestCase):
             track, = db.server_tracks(PROFILE, [{"id": "track", "title": "Song", "artist": "Artist", "duration": 30}])
             legacy, newer = (db.mark_played(track.id) for _ in range(2))
             db.write("PRAGMA user_version=0")
+            db.write("ALTER TABLE listenbrainz_pending DROP COLUMN delivery_unconfirmed")
             entry = {"track_metadata": {"track_name": "Song", "artist_name": "Artist"}, "listened_at": 1234}
             db.write("INSERT INTO listenbrainz_pending(event,account,payload) VALUES(?,?,?)",
                      (legacy, "listener", json.dumps(entry)))
@@ -126,6 +169,7 @@ class RoadmapOnlineTests(unittest.TestCase):
                 self.assertEqual(db.query("PRAGMA user_version"), [(1,)])
                 self.assertEqual(db.query("SELECT started_at_ms FROM listenbrainz_pending ORDER BY event"),
                                  [(1_234_000,), (1_234_567,)])
+                self.assertEqual(db.query("SELECT delivery_unconfirmed FROM listenbrainz_pending"), [(0,), (0,)])
             client, stop = Mock(), Event()
             client.submit.side_effect = Rejected("Reply lost")
             self.assertEqual(deliver(db, "listener", "a-private-token", client, stop, clock=lambda: 2000), "retry")
