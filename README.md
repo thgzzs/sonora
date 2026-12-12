@@ -6,7 +6,7 @@ Stoctave is a desktop music player for local files, radio, and music servers. It
 
 ![Stoctave library with the playback inspector](docs/stoctave-library.webp)
 
-[0.7.0 release notes](docs/release-0.7.0.md) · [Development notes](docs/unreleased.md) · [Discover](docs/stoctave-explore.webp) · [Radio](docs/stoctave-radio.webp) · [Lyrics](docs/stoctave-lyrics.webp) · [Light theme](docs/stoctave-light.webp) · [Focus mode](docs/stoctave-focus.webp) · [Equalizer](docs/stoctave-equalizer.webp) · [About](docs/stoctave-about.webp) · [Brand assets](docs/brand/README.md)
+[0.7.1 release notes](docs/release-0.7.1.md) · [Development notes](docs/unreleased.md) · [Discover](docs/stoctave-explore.webp) · [Radio](docs/stoctave-radio.webp) · [Lyrics](docs/stoctave-lyrics.webp) · [Light theme](docs/stoctave-light.webp) · [Focus mode](docs/stoctave-focus.webp) · [Equalizer](docs/stoctave-equalizer.webp) · [About](docs/stoctave-about.webp) · [Brand assets](docs/brand/README.md)
 
 ## Run on Windows x64
 

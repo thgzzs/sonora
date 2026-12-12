@@ -1,7 +1,10 @@
 # Development notes
 
-## Stoctave 0.7.1 development
+## Stoctave 0.7.1
 
+[Release notes](release-0.7.1.md)
+
+- Shared Geist roles cover page headings, navigation, controls, and track metadata. Geist Mono covers timings and audio readouts. Artists gains independent grid and list views, and album artwork moves between a side column and a compact header as space changes.
 - Windows uses the `Stoctave` archive folder, `Stoctave.exe`, and a renamed bundled runtime module. Linux uses the `stoctave` command, Debian package, Python distribution, desktop entry, and icon. Existing profile locations, track keys and credential-store identifiers remain compatible.
 - The first renamed Windows ZIP requires a manual installation from 0.7.0. In-app checks from 0.7.0 can open the release page. The renamed build uses its new archive format for subsequent updates.
 - Discover replaces the Explore label. Song rows highlight across the table, and their number becomes Play or Pause while you hover. The sidebar wordmark fits the available width. Appearance shows accent swatches in a row and the active color behind its hex value. Desktop settings can mute app notices and the tray reminder.

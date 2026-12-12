@@ -347,7 +347,7 @@ class ServerBrowser(QDialog):
         tracks = self.tracks = self.host.db.server_tracks(profile, items, album)
         model = TrackModel(lambda offset, limit, count=False: len(self.tracks) if count else self.tracks[offset:offset + limit],
                            self.host.art, self.host.colors(), active=self.host.queue.current, translate=self.text,
-                           album_view=self.page[0] == "Album")
+                           album_view=self.page[0] == "Album", text_scale=self.host.settings.get("scale", 100))
         listing = self.listing = table(model, self.host.settings.get("density") == "Compact")
         self.model = model
         self.track_keys = [track.id for track in tracks]

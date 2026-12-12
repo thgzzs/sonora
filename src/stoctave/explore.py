@@ -352,7 +352,7 @@ class RadioPage(QWidget):
             return
         self.model = TrackModel(lambda offset, limit, count=False: len(tracks) if count else tracks[offset:offset + limit],
                                 self.host.art, self.host.colors(), active=self.host.queue.current, translate=self.host.text,
-                                show_track_credit=False)
+                                show_track_credit=False, text_scale=self.host.settings.get("scale", 100))
         self.listing = table(self.model, self.host.settings.get("density") == "Compact")
         self.model.setParent(self.listing)
         self.listing.setColumnHidden(2, True)

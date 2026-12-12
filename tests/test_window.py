@@ -17,14 +17,14 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import QEnterEvent, QFocusEvent, QFont, QFontInfo, QFontMetrics, QImage, QWheelEvent
 from PySide6.QtTest import QSignalSpy, QTest
-from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLabel, QPushButton, QScrollArea, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLabel, QListWidget, QPushButton, QScrollArea, QSystemTrayIcon
 
 from stoctave import playback
 from stoctave.app import Window
 from stoctave.library import OFFLINE, Catalog, MusicServer, scan
 from stoctave.lyric_view import LyricsView
 from stoctave.playback import AudioEngine, Gst
-from stoctave.ui import (QUEUE_DISPLAY, AlbumGrid, QueueList, Spectrum, THEMES, TransportSlider, WheelScroll,
+from stoctave.ui import (QUEUE_DISPLAY, AlbumCard, AlbumDetailLayout, AlbumGrid, QueueList, Spectrum, THEMES, TransportSlider, WheelScroll,
                        contrast, spectrum_levels, theme_palette)
 
 
@@ -48,6 +48,139 @@ class WindowTests(unittest.TestCase):
         window.quit_player()
         self.wait_for(lambda: window.closed)
         self.qt.processEvents()
+
+    def test_library_typography_and_detail_reflow_with_queue(self):
+        artist = "A Long Ensemble Credit with 東京, Αθήνα, القاهرة and more performers"
+        album = "An Extended Album Name With Multiple Editions · 東京 · القاهرة"
+        title = "Long track title · 東京 · Αθήνα · القاهرة"
+        Gst.init(None)
+        with tempfile.TemporaryDirectory() as directory:
+            db = Catalog(directory)
+            cover = QImage(32, 32, QImage.Format.Format_RGB32)
+            cover.fill(0xff34aa94)
+            self.assertTrue(cover.save(str(db.artwork / "cover.png")))
+            audio_path = Path(directory) / "track.wav"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                            "sine=frequency=280:duration=10", str(audio_path)], check=True)
+            for path, name, by, release, art, disc, number in (
+                (audio_path, title, artist, album, "cover.png", 1, 2),
+                (audio_path.with_name("part-two.wav"), "Part two", artist, album, "cover.png", 2, 1),
+                (audio_path.with_name("edition.wav"), "Another release", artist, "Another edition", "", 1, 1),
+                (audio_path.with_name("unknown.wav"), "Unknown credit", "", "", "", 0, 0),
+            ):
+                db.write("""INSERT INTO tracks(path,title,artist,album,album_artist,genre,year,disc,number,
+                    mtime,size,codec,duration,rate,depth,channels,bitrate,artwork,added)
+                    VALUES(?,?,?, ?,?,'Ambient','2024',?,?,0,0,'WAV',3723000,44100,16,1,0,?,0)""",
+                         (str(path), name, by, release, by, disc, number, art))
+            current = next(track for track in db.tracks() if track.title == title)
+            queued = next(track for track in db.tracks() if track.title == "Part two")
+            for theme in THEMES:
+                for scale in (85, 100, 155):
+                    with self.subTest(theme=theme, scale=scale), patch("socket.create_connection",
+                                                                        side_effect=OSError("Offline")) as network:
+                        db.configure("preferences", dict(theme=theme, scale=scale, reduce_motion=True,
+                                                        waveform=False, inspector=True))
+                        db.configure("session", {})
+                        db.configure("play_offset", 0)
+                        sink = Gst.ElementFactory.make("fakesink")
+                        sink.set_property("sync", True)
+                        window = Window(db, AudioEngine(sink))
+                        try:
+                            window.resize(1640, 900)
+                            window.show()
+                            window.play_track(current.id)
+                            self.wait_for(lambda: window.is_playing and window.position > 40)
+                            window.enqueue([queued.id, queued.id])
+                            window.show_inspector("Queue")
+                            state = window.queue.dump()
+                            window.navigate("Artists")
+                            self.qt.processEvents()
+                            heading = next(label for label in window.page.findChildren(QLabel, "heading")
+                                           if label.isVisible())
+                            self.assertEqual(heading.text(), "Artists")
+                            self.assertEqual((heading.font().pixelSize(), heading.font().weight()),
+                                             (round(24 * scale / 100), QFont.Weight.DemiBold))
+                            nav = next(control for control in window.rail.findChildren(QPushButton, "nav")
+                                       if control.isVisible() and control.text() == "Artists")
+                            self.assertTrue(nav.property("chosen"))
+                            nav.setFocus(Qt.FocusReason.TabFocusReason)
+                            self.assertTrue(nav.property("keyboardFocus"))
+                            self.assertEqual((nav.font().pixelSize(), nav.font().weight()),
+                                             (round(14 * scale / 100), QFont.Weight.Medium))
+                            cards = [card for card in window.page.findChildren(AlbumCard) if card.isVisible()]
+                            self.assertEqual(len(cards), 2)
+                            self.assertTrue(any("Unknown artist · 1 track" == card.accessibleName() for card in cards))
+                            window.toggle_artist_view()
+                            self.qt.processEvents()
+                            artists = next(view for view in window.page.findChildren(QListWidget, "collectionList")
+                                           if view.isVisible())
+                            self.assertFalse(db.setting("preferences")["artist_grid"])
+                            self.assertTrue(window.album_grid)
+                            artist_row = next(i for i in range(artists.count()) if artists.item(i).text() == artist)
+                            artists.setCurrentRow(artist_row)
+                            QTest.keyClick(artists, Qt.Key.Key_Return)
+                            self.assertEqual(window.selection, ("Group", ("artist", artist)))
+                            self.qt.processEvents()
+                            releases = next(view for view in window.page.findChildren(QListWidget, "collectionList")
+                                            if view.isVisible())
+                            self.assertEqual(releases.count(), 2)
+                            row = next(i for i in range(releases.count()) if releases.item(i).text() == album)
+                            if scale == 100:
+                                QTest.mouseClick(releases.viewport(), Qt.MouseButton.LeftButton,
+                                                 pos=releases.visualItemRect(releases.item(row)).center())
+                            else:
+                                releases.setCurrentRow(row)
+                                QTest.keyClick(releases, Qt.Key.Key_Return)
+                            self.assertEqual(window.selection, ("Album", (album, artist)))
+                            self.qt.processEvents()
+                            detail = window.page.findChild(AlbumDetailLayout)
+                            self.assertTrue(detail.wide)
+                            play = next(control for control in detail.findChildren(QPushButton)
+                                        if control.text() == "Play all")
+                            self.assertEqual((play.font().pixelSize(), play.font().weight()),
+                                             (round(13 * scale / 100), QFont.Weight.Medium))
+                            table = window.active_table
+                            model = table.model()
+                            self.assertEqual([model.index(i, 0).data() for i in range(model.rowCount())], ["1·02", "2·01"])
+                            self.assertEqual(model.index(0, 1).data(), title)
+                            self.assertEqual(model.index(0, 2).data(), artist)
+                            self.assertNotEqual(model.index(0, 1).data(Qt.ItemDataRole.ForegroundRole),
+                                                model.index(1, 1).data(Qt.ItemDataRole.ForegroundRole))
+                            for column, family, size in ((1, "Geist", 14), (2, "Geist", 13), (4, "Geist Mono", 11)):
+                                font = model.index(0, column).data(Qt.ItemDataRole.FontRole)
+                                self.assertEqual(QFontInfo(font).family(), family)
+                                self.assertEqual(font.pixelSize(), round(size * scale / 100))
+                            table.selectRow(1)
+                            window.resize(max(940, window.ui_size(747)), 720)
+                            window.show_inspector("Queue")
+                            self.qt.processEvents()
+                            self.assertFalse(detail.wide, f"Album content width: {detail.width()}")
+                            self.assertTrue(window.inspector.isVisible())
+                            self.assertIs(window.active_table, table)
+                            self.assertTrue(table.selectionModel().isRowSelected(1, table.rootIndex()))
+                            queue = next(view for view in window.inspector.findChildren(QueueList) if view.isVisible())
+                            self.assertEqual(queue.count(), 2)
+                            self.assertEqual(queue.itemDelegate().title_font.pixelSize(), round(14 * scale / 100))
+                            self.assertEqual(queue.itemDelegate().credit_font.pixelSize(), round(13 * scale / 100))
+                            self.assertEqual(QFontInfo(window.elapsed.font()).family(), "Geist Mono")
+                            self.assertEqual(QFontInfo(window.format_button.font()).family(), "Geist Mono")
+                            window.resize(820, 620)
+                            self.qt.processEvents()
+                            self.assertTrue(window.transport_mode[0])
+                            self.assertEqual(window.song_title.font().pixelSize(), round(14 * scale / 100))
+                            self.assertEqual(window.song_credit.font().pixelSize(), round(13 * scale / 100))
+                            sizes = (window.elapsed.width(), window.remaining.width(), window.seekbar.geometry())
+                            for position in (9_000, 60_000, 600_000, 3_600_000):
+                                window.show_position(position)
+                                self.qt.processEvents()
+                                self.assertEqual((window.elapsed.width(), window.remaining.width(),
+                                                  window.seekbar.geometry()), sizes)
+                            self.assertEqual(window.queue.dump(), state)
+                            self.assertEqual(window.current.id, current.id)
+                            self.assertTrue(window.is_playing)
+                            network.assert_not_called()
+                        finally:
+                            self.close_window(window)
 
     def test_discover_polish_settings_and_row_transport(self):
         Gst.init(None)
@@ -953,7 +1086,7 @@ class WindowTests(unittest.TestCase):
 
             first = make_window()
             self.assertEqual(QFontInfo(first.song_title.font()).family(), "Geist")
-            self.assertEqual(QFontInfo(first.elapsed.font()).family(), "Geist")
+            self.assertEqual(QFontInfo(first.elapsed.font()).family(), "Geist Mono")
             mark = first.findChild(QLabel, "wordmark")
             self.assertEqual(QFontInfo(mark.font()).family(), "Geist")
             self.assertEqual(mark.text(), "Stoctave")

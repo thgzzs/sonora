@@ -34,7 +34,8 @@ from .playback import AudioEngine, PlayQueue
 from .settings import SettingsPage
 from .tags import FIELDS, MULTIPLE, REPLAYGAIN_FORMATS, apply_tags, prepare_tags, validate_tags
 from .ui import (
-    ActionGrid, AlbumCard, AlbumGrid, Artwork, Canvas, ChoiceBox, ElidedLabel, FittedLabel, GlassPanel, NumberField, PageFade, PlayerMenu,
+    ActionGrid, AlbumCard, AlbumDetailLayout, AlbumGrid, Artwork, Canvas, ChoiceBox, CollectionRow, ElidedLabel,
+    FittedLabel, GlassPanel, NumberField, PageFade, PlayerMenu,
     CONTENT_MARGINS, QUEUE_DISPLAY, QueueList, Spectrum, TrackModel, TransportSlider, WheelScroll, WindowChrome, button, chosen, icon, label,
     register_fonts, rule, stack, stylesheet, table, theme_palette, widget_palette,
 )
@@ -569,7 +570,6 @@ class Window(QMainWindow):
         self.active_table = None
         self.active_scroll = None
         self.playlist_panel = None
-        self.album_cover = None
         self.feature_play = None
         self.page_lyrics = None
         if self.explore_page and self.page_layout.indexOf(self.explore_page) >= 0:
@@ -593,7 +593,9 @@ class Window(QMainWindow):
             self.song_page(self.scroll_body(), detail)
         elif view == "Albums":
             self.albums_page()
-        elif view in ("Artists", "Genres", "Folders"):
+        elif view == "Artists":
+            self.artists_page()
+        elif view in ("Genres", "Folders"):
             self.group_page_view(self.scroll_body(), view)
         else:
             self.track_page(view, detail)
@@ -848,8 +850,97 @@ class Window(QMainWindow):
         self.save_state()
         self.render()
 
+    def artists_page(self):
+        layout = self.scroll_body()
+        grid = self.settings.get("artist_grid", True)
+        caption, glyph = ("List view", "list") if grid else ("Artwork view", "grid")
+        self.heading(layout, "Artists", subtitle="Browse your local collection",
+                     control=self.control(caption, glyph, self.toggle_artist_view))
+        count = 24
+        records = self.db.groups("artist", count + 1, self.group_page * count)
+        artists = [(value, value or self.text("Unknown artist"), total) for value, total in records[:count]]
+        if not artists:
+            layout.addWidget(label(self.text("Nothing to show in this collection."), "muted"))
+        elif grid:
+            tiles = []
+            for value, name, total in artists:
+                credit = self.track_count(total)
+                tile = AlbumCard(self.colors(), self.art.backdrop(""))
+                tile.setAccessibleName(f"{name} · {credit}")
+                tile.setToolTip(name)
+                tile.setCursor(Qt.CursorShape.PointingHandCursor)
+                tile.clicked.connect(lambda _checked=False, key=value: self.navigate("Group", ("artist", key)))
+                tile.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+                inside = stack(tile, margins=(7, 7, 7, 6), spacing=4)
+                cover = self.art.widget(size=64, circle=True)
+                cover.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+                inside.addWidget(cover, 0, Qt.AlignmentFlag.AlignHCenter)
+                for text, style in ((name, "trackTitle"), (credit, "tertiary")):
+                    caption = ElidedLabel(text, style)
+                    caption.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+                    caption.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+                    inside.addWidget(caption)
+                tiles.append((tile, cover))
+            layout.addWidget(AlbumGrid(tiles, self.ui_size(118)))
+        else:
+            rows = [(key, name, "", total) for key, name, total in artists]
+            layout.addWidget(self.collection_list("Artists", rows, 10,
+                                                  lambda key: self.navigate("Group", ("artist", key))))
+        self.pager(layout, len(records) > count)
+        layout.addStretch(1)
+
+    def toggle_artist_view(self):
+        self.settings["artist_grid"] = not self.settings.get("artist_grid", True)
+        self.save_state()
+        self.render()
+
+    def track_count(self, count):
+        return f"{count:,} {self.text('track' if count == 1 else 'tracks')}"
+
+    def collection_list(self, title, rows, visible, activate, *, covers=False):
+        listing = QListWidget()
+        listing.setObjectName("collectionList")
+        listing.setItemDelegate(CollectionRow(listing))
+        listing.setAccessibleName(self.text(title))
+        listing.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        listing.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        listing.setUniformItemSizes(True)
+        WheelScroll(listing, self.motion_enabled)
+        edge = min(43, self.ui_size(32))
+        row_height = max(edge + 8 if covers else 34, self.ui_size(26))
+        for key, name, artwork, count in rows:
+            credit = self.track_count(count)
+            item = QListWidgetItem(name)
+            item.setToolTip(name)
+            item.setData(Qt.ItemDataRole.UserRole, key)
+            item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{name} · {credit}")
+            item.setSizeHint(QSize(0, row_height))
+            listing.addItem(item)
+            row = QWidget()
+            row.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            line = stack(row, horizontal=True, margins=(10, 0, 12, 0), spacing=9)
+            if covers:
+                line.addWidget(self.art.widget(artwork, name, edge), 0, Qt.AlignmentFlag.AlignVCenter)
+            line.addWidget(ElidedLabel(name, "trackTitle"), 1)
+            line.addWidget(label(credit, "tertiary"), 0, Qt.AlignmentFlag.AlignRight)
+            if covers:
+                arrow = label()
+                arrow.setPixmap(icon("forward", self.colors()["dim"], 13).pixmap(13, 13))
+                line.addWidget(arrow, 0, Qt.AlignmentFlag.AlignVCenter)
+            listing.setItemWidget(item, row)
+        listing.setFixedHeight(min(visible, len(rows)) * row_height + 2)
+
+        def open_item(item):
+            if listing.isVisible():
+                activate(item.data(Qt.ItemDataRole.UserRole))
+
+        listing.itemActivated.connect(open_item)
+        if covers:
+            listing.itemClicked.connect(open_item)
+        return listing
+
     def group_page_view(self, layout, view):
-        field = {"Artists": "artist", "Genres": "genre", "Folders": "folder"}[view]
+        field = {"Genres": "genre", "Folders": "folder"}[view]
         self.heading(layout, view, subtitle="Browse your local collection")
         records = self.db.groups(field, PAGE + 1, self.group_page * PAGE)
         listing = QListWidget()
@@ -903,6 +994,8 @@ class Window(QMainWindow):
         elif view == "Group":
             title, subtitle = detail[1] or f"Unknown {detail[0]}", detail[0].capitalize()
             filters["group"] = detail
+            if detail == ("artist", ""):
+                title = self.text("Unknown artist")
             if detail[0] == "artist" and detail[1]:
                 albums = self.db.albums(limit=6, sort="title", artist=detail[1])
         elif view == "Playlist":
@@ -931,13 +1024,10 @@ class Window(QMainWindow):
 
                 samples = reader(0, 1)
                 subtitle = self.text("Similar titles, artists, albums or paths")
-        if view == "Album" and samples:
-            track = samples[0]
-            subtitle = "  ·  ".join(value for value in (subtitle, track.year, track.genre) if value)
-            hero = self.detail_hero(layout, title, subtitle, "ALBUM", track)
-        else:
+        album_detail = view == "Album" and bool(samples)
+        artist_detail = view == "Group" and detail[0] == "artist"
+        if not (album_detail or artist_detail):
             self.heading(layout, title, subtitle=subtitle)
-            hero = None
         if view == "Search" and self.db.fts:
             tolerance = QCheckBox(self.text("Include similar matches"))
             tolerance.setChecked(self.settings.get("nearby_search", False))
@@ -951,15 +1041,16 @@ class Window(QMainWindow):
                       lambda: self.play_collection(reader(0, -1, ids=True), skip_unavailable_head=view == "Playlist"),
                       style="primary", picture="play", color=self.colors()["on_accent"])
         play.setEnabled(bool(samples) and view != "Missing")
-        if view != "Missing":
+        if view != "Missing" and not (album_detail or artist_detail):
             row.addWidget(play)
         if view == "Playlist" and found:
             row.addWidget(button(self.text("Manage playlist"), lambda: self.manage_playlist(detail), picture="more"))
             row.addWidget(self.control("Find tracks in this playlist", "search", lambda: self.filter_playlist(detail)))
-        if (view == "Album" or view == "Group" and detail[0] == "folder"
+        if (view == "Album" and not album_detail or view == "Group" and detail[0] == "folder"
                 or view == "Playlist" and found and found[0][1]):
             row.addWidget(self.pin_control(view, detail, title))
         row.addStretch(1)
+        order = None
         if view not in ("Playlist", "Album", "Missing", "Duplicates"):
             order = ChoiceBox()
             options = {"Title": "title", "Artist": "artist", "Album": "album", "Date added": "added",
@@ -969,13 +1060,24 @@ class Window(QMainWindow):
             order.setCurrentIndex(max(0, order.findData(self.sort)))
             order.currentIndexChanged.connect(lambda: self.change_sort(order.currentData()))
             order.setAccessibleName(self.text("Track sort order"))
-            row.addWidget(order)
-        if hero:
-            hero.addWidget(controls)
-            self.add_online_button(hero, track, detail)
+            if not artist_detail:
+                row.addWidget(order)
+        if album_detail:
+            self.album_detail_page(layout, title, subtitle, samples[0], detail, reader, play)
+            return
+        if artist_detail:
+            self.artist_detail_header(layout, title, samples, albums, play, order)
+            if albums:
+                self.heading(layout, "Albums")
+                releases = [((name, artist), name, artwork, count) for name, artist, artwork, count in albums]
+                visible = 2 if self.settings.get("scale", 100) >= 130 else 3
+                layout.addWidget(self.collection_list("Albums", releases, visible,
+                                                      lambda key: self.navigate("Album", key), covers=True))
+            if samples:
+                self.heading(layout, "Tracks")
         elif view != "Missing":
             layout.addWidget(controls)
-        if albums:
+        if view == "Search" and albums:
             self.heading(layout, "Albums")
             self.album_cards(layout, albums)
             self.heading(layout, "Tracks")
@@ -1002,6 +1104,43 @@ class Window(QMainWindow):
                 for key, name in names:
                     layout.addWidget(button(name, lambda _checked=False, key=key: self.navigate("Playlist", key), style="nav"))
 
+    def detail_identity(self, title, subtitle):
+        details = QWidget()
+        text = stack(details, spacing=4)
+        for value, style in ((title, "featureTitle"), (subtitle, "trackMeta")):
+            if value:
+                line = label(value, style)
+                line.setWordWrap(True)
+                line.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+                line.setToolTip(value)
+                text.addWidget(line)
+        return details
+
+    def artist_detail_header(self, layout, title, samples, albums, play, order):
+        panel = GlassPanel(self.colors(), bright=True)
+        contents = stack(panel, margins=10, spacing=7)
+        identity = QWidget()
+        row = stack(identity, horizontal=True, spacing=10)
+        artwork = next((key for _, _, key, _ in albums if key), samples[0].artwork if samples else "")
+        row.addWidget(self.art.widget(artwork, size=min(90, self.ui_size(68)), circle=True))
+        row.addWidget(self.detail_identity(title, self.text("Artist")), 1)
+        contents.addWidget(identity)
+        contents.addWidget(ActionGrid([play, order], columns=2, compact=True))
+        layout.addWidget(panel)
+
+    def album_detail_page(self, layout, title, subtitle, track, detail, reader, play):
+        header = QWidget()
+        content = stack(header, spacing=6)
+        credit = self.text(subtitle) if not detail[1] else subtitle
+        content.addWidget(self.detail_identity(title, "  ·  ".join(filter(None, (credit, track.year)))))
+        pin = self.pin_control("Album", detail, title)
+        lookup = self.online_lookup_button(track, detail)
+        content.addWidget(ActionGrid([play, pin, lookup], compact=True))
+        cover = self.art.widget(track.artwork, track.album or track.title, 75, ambient=True)
+        page = AlbumDetailLayout(header, cover, self.settings.get("scale", 100), track.genre)
+        self.track_table(page.tracks, reader, album_view=True)
+        layout.addWidget(page, 1)
+
     def playlist_summary(self, tracks, cover):
         panel = GlassPanel(self.colors(), bright=True, vertical=True)
         panel.setFixedWidth(194)
@@ -1019,18 +1158,15 @@ class Window(QMainWindow):
 
     def detail_hero(self, layout, title, subtitle, category, track):
         panel = GlassPanel(self.colors(), radius=17, bright=True)
-        album = category == "ALBUM"
-        row = stack(panel, horizontal=True, margins=10 if album else 16, spacing=13 if album else 19)
-        scale = self.album_cover_size() if album else 158 if self.center.width() >= 650 else 105
+        row = stack(panel, horizontal=True, margins=16, spacing=19)
+        scale = 158 if self.center.width() >= 650 else 105
         cover = self.art.widget(track.artwork, track.album or track.title, scale, ambient=True)
-        if album:
-            self.album_cover = cover
         row.addWidget(cover)
         column = QWidget()
         content = stack(column, spacing=7)
         content.addStretch()
         content.addWidget(label(category, "accent"))
-        headline = label(title, "featureTitle" if album else "heading")
+        headline = label(title, "heroTitle")
         headline.setWordWrap(True)
         content.addWidget(headline)
         byline = label(subtitle, "muted")
@@ -1039,9 +1175,6 @@ class Window(QMainWindow):
         row.addWidget(column, 1)
         layout.addWidget(panel)
         return content
-
-    def album_cover_size(self):
-        return max(65, min(126, round(self.center.width() * .17)))
 
     def song_page(self, layout, key):
         track = self.db.track(key)
@@ -1085,7 +1218,7 @@ class Window(QMainWindow):
         if track.server_id:
             self.server_controls(hero, track)
         else:
-            self.add_online_button(hero, track)
+            hero.addWidget(self.online_lookup_button(track), 0, Qt.AlignmentFlag.AlignLeft)
         hero.addStretch()
 
         self.heading(layout, "Lyrics", "Attach lyrics file…", lambda: self.attach_lyrics(track))
@@ -1135,11 +1268,11 @@ class Window(QMainWindow):
         else:
             self.play_track(track.id)
 
-    def add_online_button(self, layout, track, album=None):
+    def online_lookup_button(self, track, album=None):
         from .lookup import online_menu
 
         action = button(self.text("Online lookup"), lambda: online_menu(self, action, track, album), style="flat")
-        layout.addWidget(action, 0, Qt.AlignmentFlag.AlignLeft)
+        return action
 
     def track_lyrics(self, track):
         if track.live:
@@ -1190,7 +1323,7 @@ class Window(QMainWindow):
 
     def track_table(self, layout, reader, limit=None, *, album_view=False):
         model = TrackModel(reader, self.art, self.colors(), limit=limit, active=self.current.id if self.current else None,
-                           translate=self.text, album_view=album_view)
+                           translate=self.text, album_view=album_view, text_scale=self.settings.get("scale", 100))
         if not model.rowCount():
             hint = label(self.text("No matching tracks." if self.selection[0] == "Search" else "No tracks to show."), "muted")
             layout.addWidget(hint)
@@ -1423,7 +1556,7 @@ class Window(QMainWindow):
         flow = stack(titles, margins=(3, 0, 3, 0), spacing=1)
         flow.addStretch()
         self.song_title = button("", self.open_current_details, style="trackLink")
-        self.song_credit = ElidedLabel("", "muted")
+        self.song_credit = ElidedLabel("", "trackMeta")
         for title in (self.song_title, self.song_credit):
             title.setMinimumWidth(0)
             title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -1439,6 +1572,7 @@ class Window(QMainWindow):
         extra_row = stack(extra, horizontal=True, spacing=3)
         extra_row.addStretch(1)
         self.format_button = button(self.text("Audio"), lambda: self.show_inspector("Playing"), style="flat")
+        self.format_button.setProperty("readout", True)
         self.format_button.setToolTip(self.text("Source format and signal path"))
         extra_row.addWidget(self.format_button)
         extra_row.addWidget(self.control("Playback queue", "queue", lambda: self.show_inspector("Queue"), size=29))
@@ -1763,9 +1897,9 @@ class Window(QMainWindow):
             row.addWidget(self.art.widget(track.artwork, track.album or track.title, self.ui_size(43), ambient=True))
         names = QWidget()
         lines = stack(names, spacing=2)
-        lines.addWidget(ElidedLabel(track.title, "strong"))
+        lines.addWidget(ElidedLabel(track.title, "trackTitle"))
         credit = track.credit or self.text("Unknown artist")
-        lines.addWidget(ElidedLabel(" · ".join(filter(None, (credit, track.server_name))), "muted"))
+        lines.addWidget(ElidedLabel(" · ".join(filter(None, (credit, track.server_name))), "trackMeta"))
         row.addWidget(names, 1)
         return widget
 
@@ -1785,7 +1919,7 @@ class Window(QMainWindow):
         keys = self.queue.upcoming[start:start + count]
         lookup = self.db.track_map(keys)
         cover_size = min(54, self.ui_size(36)) if self.settings.get("queue_covers", True) else 0
-        listing = QueueList(self.art, cover_size)
+        listing = QueueList(self.art, cover_size, text_scale=self.settings.get("scale", 100))
         WheelScroll(listing, self.motion_enabled)
         listing.setAccessibleName(self.text("Up next"))
         listing.setAccessibleDescription(self.text("Drag tracks here. Alt+Up and Alt+Down move the selection. Delete removes it."))
@@ -2676,7 +2810,7 @@ class Window(QMainWindow):
             self.mode_art = self.art.widget(track.artwork if track else "", (track.album or track.title) if track else "",
                                             self.mode_cover_size(), ambient=True)
             inside.addWidget(self.mode_art, 0, Qt.AlignmentFlag.AlignHCenter)
-        title = label(track.title if track else self.text("Nothing playing"), "heading")
+        title = label(track.title if track else self.text("Nothing playing"), "heroTitle")
         title.setWordWrap(True)
         title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         inside.addWidget(title)
@@ -4230,8 +4364,6 @@ class Window(QMainWindow):
                 self.update_search_toolbar()
             if target is getattr(self, "center", None) and getattr(self, "playlist_panel", None):
                 self.playlist_panel.setVisible(event.size().width() >= self.ui_size(680))
-            if target is getattr(self, "center", None) and getattr(self, "album_cover", None):
-                self.album_cover.set_square(self.album_cover_size())
             if target is getattr(self, "inspector", None) and getattr(self, "inspector_cover", None):
                 self.inspector_cover.set_square(max(100, min(330, event.size().width() - 34)))
         return super().eventFilter(target, event)

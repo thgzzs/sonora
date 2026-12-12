@@ -283,7 +283,8 @@ def install_on_exit(root, directory, data_directory):
 
 
 OFFLINE_NOTES = (
-    Release("0.7.1", "The Windows launcher, desktop integration, and Linux packages now use the Stoctave name."),
+    Release("0.7.1", "Refined Geist typography, an Artists grid, and responsive artist and album layouts. "
+                    "The Windows launcher, desktop integration, and Linux packages use the Stoctave name."),
     Release("0.7.0", "Stoctave adds backup folder mapping, saved playlist undo and redo, portable playlists, "
                     "Navidrome playlist transfer, station lists, optional file identification and ListenBrainz."),
     Release("0.6.1", "Search online from the main search bar. Discover searches Audius and queues tracks "
