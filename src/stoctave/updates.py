@@ -38,7 +38,7 @@ class Release:
     @property
     def url(self):
         if self.preview:
-            return f"{REPOSITORY}/issues/11"
+            return f"{REPOSITORY}/issues/17"
         return f"{RELEASES}/tag/v{self.version}"
 
 

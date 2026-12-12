@@ -51,7 +51,7 @@ class FolderTests(unittest.TestCase):
         try:
             window.add_root(str(self.root))
             self.wait(lambda: window.scan_thread is None)
-            self.assertIn(str(self.root), window.folders.watcher.directories())
+            self.assertIn(self.root, set(map(Path, window.folders.watcher.directories())))
             album = self.root / "Artist" / "Album"
             album.mkdir(parents=True)
             song = album / "first.wav"
@@ -96,7 +96,7 @@ class FolderTests(unittest.TestCase):
             window.folders.recover()
             self.wait(lambda: window.scan_thread is None)
             self.assertEqual(self.db.track(track.id).missing, 0)
-            self.assertIn(str(self.root), window.folders.watcher.directories())
+            self.assertIn(self.root, set(map(Path, window.folders.watcher.directories())))
         finally:
             window.quit_player()
             self.wait(lambda: window.closed)

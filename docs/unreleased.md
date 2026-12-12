@@ -1,6 +1,12 @@
 # Development notes
 
-## Upcoming
+See [issue #17](https://github.com/thgzzs/stoctave-player/issues/17) for open work and acceptance checks.
+
+## Stoctave 0.8.0
+
+[Release notes](release-0.8.0.md)
+
+- Watched folders use debounced Qt directory notifications and periodic reconciliation. [Measure a scan](benchmarks.md#folder-scan-protocol)
 
 - ListenBrainz holds a pending listen for review if the service might have received it without acknowledging it. Confirmed connection failures and rate limits retain their bounded retries. The listening-history dialog can resend an individual unconfirmed listen after you check your account history.
 
@@ -29,7 +35,7 @@
 - **Explore → Radio → Station library** can rename and unsave stations or import and export versioned station lists. The export uses Radio Browser IDs or credential-free direct addresses. **Explore → Links** opens saved Bandcamp album and Mixcloud show links in the browser. Public ListenBrainz recommendation playlists use confirmed MusicBrainz IDs or exact title and artist matches from the catalog.
 - **Settings → Library → ListenBrainz** lets you opt into sharing listens from newly started tracks. A listen qualifies after half its duration or four minutes of observed playback, whichever comes first. Artist, title, album, original start time, and any confirmed recording ID go to the service. Your token stays in memory. Pending submissions survive a restart and resume for the same account when you reconnect. The queue is capped at 500 entries. Removing local plays also removes their pending submissions. Already-submitted or in-flight listens can be managed on ListenBrainz.
 
-The [issue #11 checklist](https://github.com/thgzzs/stoctave-player/issues/11) remains open. Jamendo needs confirmation that the desktop credential flow is permitted for a distributed app, plus a registered test credential to validate attribution, quotas, and streaming. Live AcoustID matching, live ListenBrainz submission still needs a consenting test account. The published 0.7.0 Windows runtime was previously verified against a profile from 0.6.1. Last.fm follows live ListenBrainz account verification. Wikimedia Commons requires per-image author, source, license and attribution, so existing cover sources stay in place. Discogs remains conditional on a demonstrated edition-matching gap. [Jamendo API terms](https://devportal.jamendo.com/api_terms_of_use) · [Commons license metadata](https://attribution.wikimedia.org/attribution-signals/license.html) · [ListenBrainz submission rules](https://listenbrainz.readthedocs.io/en/latest/users/api/core.html#post--1-submit-listens)
+The [issue #11 checklist](https://github.com/thgzzs/stoctave-player/issues/11) records earlier coverage. Jamendo needs confirmation that the desktop credential flow is permitted for a distributed app, plus a registered test credential to validate attribution, quotas, and streaming. Live AcoustID matching needs a user key. Live ListenBrainz submission needs a consenting test account. The published 0.7.0 Windows runtime was previously verified against a profile from 0.6.1. Last.fm follows live ListenBrainz account verification. Wikimedia Commons requires per-image author, source, license and attribution, so existing cover sources stay in place. Discogs remains conditional on a demonstrated edition-matching gap. [Jamendo API terms](https://devportal.jamendo.com/api_terms_of_use) · [Commons license metadata](https://attribution.wikimedia.org/attribution-signals/license.html) · [ListenBrainz submission rules](https://listenbrainz.readthedocs.io/en/latest/users/api/core.html#post--1-submit-listens)
 
 Navidrome 0.64.2 was exercised on Linux with a temporary loopback server and generated music. The connector accepted valid token authentication, rejected a wrong password, discovered extensions, paged albums, searched tracks, and fetched artwork. GStreamer opened and sought in the original stream and played a local FLAC after the server was stopped.
 

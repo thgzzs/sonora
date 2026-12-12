@@ -1,5 +1,51 @@
 # Performance and audio verification
 
+## Folder monitoring in the 0.8.0 development build
+
+On a small unchanged collection the polling build completed three timer scans per capture. The event prototype completed zero. These are single ten-minute runs per condition, with 600 one-second intervals and no dropped samples. The table shows whole-process deltas, including catalog activity and trace writes.
+
+| Ten-minute total | Polling idle | Polling playing | Events idle | Events playing |
+| --- | ---: | ---: | ---: | ---: |
+| Read operations | 346 | 36,405 | 10 | 36,103 |
+| Write operations | 1,097 | 59,504 | 35 | 58,494 |
+| Logical bytes read | 1,097,392 | 71,761,056 | 36,964 | 70,604,829 |
+| Logical bytes written | 24,347 | 4,094,845 | 17,012 | 4,095,903 |
+| Storage bytes read | 0 | 0 | 0 | 0 |
+| Storage bytes written | 1,163,264 | 19,955,712 | 73,728 | 19,013,632 |
+| Process CPU seconds | 1.13 | 25.83 | 0.92 | 24.95 |
+
+The busiest one-second polling scan windows reached 5% of one core idle and 9% during playback. Peak logical read/write rates were 353,482/2,445 bytes per second idle and 568,885/11,239 playing. The event runs had no scan windows. Metadata tracing was unavailable in this sandbox. Zero storage reads reflect the warm cache. These measurements cannot establish power savings.
+
+The host ran Debian 13 x86-64 on an AMD EPYC 9V74 with virtual ext4 storage, Python 3.13.5, PySide6 6.12.1 and GStreamer 1.26.2. Qt used a 1440 × 900 offscreen window. Each isolated profile indexed the same 15 generated FLACs, five covers and five lyric files across six directories. Playback repeated a 13-second stereo 96 kHz, 24-bit FLAC through a clocked software sink with default settings. A separate psutil process sampled each player after initial import. The runs overlapped on a shared host. The baseline used `d47f09f`. The event capture used a working tree based on it, before the final unavailable-root retry and catalog range refinements in `d2607bd`. No real-library or hardware comparison is implied.
+
+Two seven-insertion runs with the refined scanner measured 398 ms (396–432) and 399 ms (382–443) from copy completion to a refreshed Songs table and viewport capture. Each insertion copied the three-track After the Rain fixture into a fresh directory. Run `QT_QPA_PLATFORM=offscreen .venv/bin/python tools/album_latency.py /path/to/fixtures` after generating the fixtures. This repeatable burst test does not randomize insertions against the old polling timer. A separate randomized polling comparison remains open.
+
+## Folder scan protocol
+
+Use the [instrumented polling revision](https://github.com/thgzzs/stoctave-player/commit/d47f09faaa4c94bb643f0e0b8dd317ddb4c63c5d) and the candidate on the same machine with separate copies of one profile. Use the candidate’s sampler for both. Keep the trace, profile and output outside the music folders. Install psutil on the measurement host only. Run the following from a source environment, using fresh output names for each run.
+
+```sh
+.venv/bin/pip install psutil
+export STOCTAVE_SCAN_TRACE="$PWD/idle.trace"
+.venv/bin/stoctave --data-dir /path/to/isolated-profile &
+player=$!
+# After startup indexing finishes, supply the actual workload values.
+.venv/bin/python tools/scan_benchmark.py "$player" "$STOCTAVE_SCAN_TRACE" idle.jsonl \
+  --revision "$(git rev-parse HEAD)" --storage NVMe --cache warm \
+  --files 15000 --folders 1100 --playback idle --baseline
+```
+
+Remove `--baseline` on the event build. Repeat with one local lossless track on repeat, recording format, DSP, volume, sink, and visual settings in `--playback`. On Windows, set the trace environment variable before launch and use the child Python PID shown in the trace. Confirm that the PID matches the player in Task Manager. The sampler checks trace membership. Each 600-second capture has an initial reading and 600 scheduled intervals. Record skipped samples. Repeat a polling capture if it lacks three completed, successful timer passes.
+
+Each JSONL file contains metadata, monotonic sample times, cumulative process counters, scan markers and a summary. Divide deltas by the actual elapsed time. CPU is user plus system seconds. A rate of 1.0 occupies one logical core. Rates for intervals overlapping scans include other activity in that second. Linux `read_chars` and `write_chars` are logical bytes, separate from storage-layer `read_bytes` and `write_bytes`. Windows read, write and other operations and bytes describe process I/O. No process counter establishes a physical drive wakeup.
+
+Collect metadata traces separately. On Linux, use `pidstat -d -p PID 1` for storage and `strace -f -yy -e trace=getdents64,newfstatat,statx,openat -p PID` for directory and metadata calls. On Windows, map the typeperf process instance to the PID and filter Process Monitor by PID, library paths and QueryDirectory, CreateFile and metadata operations. Count database and WAL access separately. Keep raw traces private since they contain paths.
+
+For latency, copy an album into a fresh folder each trial. Measure from copy completion until all new tracks appear in Songs. Report median and range separately for each build. Randomize insertion relative to the polling timer. The 90-second polling midpoint is a theoretical expectation only.
+
+
+## Earlier development host measurements
+
 Measurements were taken on Debian 13 x86-64 with an AMD EPYC 9V74 host, Python 3.13.5, PySide6 6.10.3, and GStreamer 1.26.2. Qt used its offscreen platform. The measurements reflect a development sandbox and warm OS file caches.
 
 | Workload | Observed |

@@ -7,12 +7,19 @@
 | `app.py` | Qt window, routing, interactions, presentation of playback state and background scan coordination |
 | `ui.py` | Theme tokens, artwork cache, icons, keyboard-operable widgets and paginated table model |
 | `settings.py`, `i18n.py` | Integrated settings tabs, palette preview and offline interface translations |
+| `folders.py`, `scan_trace.py` | Qt directory events, retry timers and opt-in scan markers |
 | `library.py` | SQLite schema, search, incremental indexing, metadata reads, playlists, and backups |
 | `playback.py` | GStreamer adapter, device monitoring, DSP, bounded track playback and the transport-independent play queue |
 | `cue.py`, `loudness.py`, `tags.py` | Local CUE parsing, cached ReplayGain measurements and transactional file-tag updates |
 | `windows_media.py`, `packaging/windows-media.cpp` | Optional Windows SDK media session. A background worker publishes state and native messages return commands to Qt. |
 
 GStreamer keeps decoding, audio timing and buffer delivery in its own streaming threads. Qt polls bus events on the GUI thread. A guarded handoff supplies the next URI to `playbin3` before the current track finishes. CUE playback uses the original file with a decoder-enforced start and stop time. Rescans, relinks, tag writes and loudness analysis share a single background library worker slot. SQLite uses WAL and imports are committed in small batches. The table model requests 200 rows at a time and keeps six pages. The in-memory artwork cache is bounded by both image count and bytes.
+
+## Music folder changes
+
+Qt registers directory watches before the background worker enumerates their contents. The worker submits batches of up to 128 names to the Qt thread. The watcher waits for 350 ms of quiet, with a 1.5 second deadline for a continuous burst. An event pass skips already watched child trees in both the walk and indexed catalog ranges. New trees are traversed recursively. A separate event for an existing child still runs. An active worker retains pending paths until it finishes. Unwatching a root drops its pending events and registrations unless another root covers them.
+
+Directory notifications can miss in-place edits and remote changes. Full reconciliation runs at startup, on request and every 30 minutes. Missing watches and rejected registrations trigger a three-minute retry for the affected roots. The catalog directory itself stays out of Qt watches to avoid a feedback loop from SQLite journal activity.
 
 ## Playback foundation
 

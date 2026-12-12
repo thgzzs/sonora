@@ -17,7 +17,8 @@ def main():
     cli.add_argument("profile", type=Path)
     cli.add_argument("fixture", type=Path)
     args = cli.parse_args()
-    version = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    with (Path(__file__).resolve().parents[1] / "pyproject.toml").open("rb") as project:
+        version = tomllib.load(project)["project"]["version"]
     module = "sonora" if args.action == "seed" else "stoctave"
     playback = import_module(f"{module}.playback")
     library = import_module(f"{module}.library")

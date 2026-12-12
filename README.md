@@ -1,12 +1,10 @@
 # Stoctave
 
-Your music. Pure and simple.
+Stoctave is a desktop music player for Linux and Windows x64. It offers **local-first, lossless playback with explicit output reporting**. Play your files offline without an account, or mix them with radio and music server tracks. The player shows the source format and the audio negotiated at the GStreamer sink. Physical output depends on your system and device.
 
-Stoctave is a desktop music player for local files, radio, and music servers. It uses Qt 6 for the interface, SQLite for its catalog, and GStreamer for audio. It runs on Linux and Windows x64. Local playback requires no account or network connection. Geist and Geist Mono ship with the app.
+[Download](https://github.com/thgzzs/stoctave-player/releases/latest) · [0.8.0 release notes](docs/release-0.8.0.md) · [Screenshots](#screenshots) · [Benchmarks](docs/benchmarks.md) · [Roadmap](https://github.com/thgzzs/stoctave-player/issues/17)
 
 ![Stoctave library with the playback inspector](docs/stoctave-library.webp)
-
-[0.7.1 release notes](docs/release-0.7.1.md) · [Development notes](docs/unreleased.md) · [Discover](docs/stoctave-explore.webp) · [Radio](docs/stoctave-radio.webp) · [Lyrics](docs/stoctave-lyrics.webp) · [Light theme](docs/stoctave-light.webp) · [Focus mode](docs/stoctave-focus.webp) · [Equalizer](docs/stoctave-equalizer.webp) · [About](docs/stoctave-about.webp) · [Brand assets](docs/brand/README.md)
 
 ## Run on Windows x64
 
@@ -14,7 +12,7 @@ Download the Windows x64 ZIP or the smaller 7z archive from the [latest release]
 
 ## Install on Debian 13
 
-Build and install the Debian package from a checkout.
+Download the Debian package from the [latest release](https://github.com/thgzzs/stoctave-player/releases/latest) and run `sudo apt install ./stoctave_0.8.0_all.deb` in your download folder. To build it from a checkout, run the following commands.
 
 ```sh
 output=$(mktemp -d)
@@ -44,22 +42,34 @@ Use the system Python when creating the environment so it can see the distributi
 
 ## Use Stoctave
 
-- Choose **Add music** to import files, watch a folder, or import an M3U, M3U8, or PLS playlist. Watched folders are rescanned at startup and every three minutes. The **Music locations and backup** dialog manages folders, missing files, and database and artwork backups.
+### Library and playlists
+
+- Choose **Add music** to import files, watch a folder, or import an M3U, M3U8, or PLS playlist. Stoctave watches for directory changes, checks all folders at startup and every 30 minutes, and retries disconnected roots or failed watches every three minutes. For a missed edit or a network share, choose **Rescan music folders**. The **Music locations and backup** dialog manages folders, missing files, and database and artwork backups.
 - From a track’s context menu, play it, queue it, favorite it, add it to a playlist, or explicitly edit its file tags. Double-click a track or press Enter to play it. Ctrl+F opens local search. Use `path:"Live Demos"` to match a filename or folder, or enable **Include similar matches** to look for a near match when the exact search is empty.
 - Use the plus button beside **Playlists** to create a manual or rules-based collection. **Manage playlist** lets you rename, duplicate, export, or reorder a manual playlist. **Export portable playlist** preserves mixed sources and duplicate entries in a `.stoctave.json` file. Import it from **Add music** and use the preview to map folders or link servers. **Undo last saved playlist edit** restores the previous order and removed occurrences until you save another edit or add tracks.
+
+### Playback and appearance
+
 - The right pane switches between **Playing**, **Queue**, and **Lyrics**. Stoctave reads matching local `.lrc` and `.txt` files or supported embedded lyrics. Use **Attach lyrics file** on Song or Lyrics to select a different local file. **Find lyrics** checks a track’s server before LRCLIB.
 - **Settings** manages themes, density, accent, keyboard shortcuts, devices, ReplayGain, EQ, spectrum, balance, and preamp. The displayed source properties describe the indexed file. When available, sink caps describe what GStreamer negotiated at its sink input. They do not establish what the audio server or hardware delivers.
 - The floating transport has an output menu and a full-screen view. Click its track title to open the full song page, including local lyrics and file details. The compact transport groups additional controls in the overflow menu. Settings also opens a mini player. Playback session, position, queue, and the volume are restored on restart. Playback waits for the listener to press Play.
 - Drag the seek line to preview a time and release to seek. Hover or tab to the line to reveal its waveform. The **Equalizer** button to the left of **Audio output** opens ten vertical bands and presets. Volume and mute control Stoctave's playback independently of the equalizer. The default volume shortcuts are Ctrl+Up and Ctrl+Down. The waveform can be disabled in Settings.
 - Press **Ctrl+Shift+F** for Focus mode with blurred album art behind the player, or press **F11** for full screen. The spectrum and waveform controls are in **Settings → Appearance**.
 - Double-click a track or use its **Play** action to play it while preserving the upcoming queue. Use **Play all** to start a folder, album, or playlist in order.
+
+### Online sources and history
+
 - The Song and Album pages offer **Online lookup** for details, artwork, and lyrics. Use **Discover → Radio** to find a station or enter a direct stream or playlist URL. Select a station and choose **Check connection** to test its address. Stations play live, while the upcoming queue holds tracks. Online requests start from an explicit action.
 - Open **Settings → About** for release notes and update checks. On Windows, the portable updater verifies the published ZIP and installs after Stoctave closes. Automatic checking is opt-in.
 - Type a query in the main search bar and select **Search online**, or open **Discover → Search**. The source selector defaults to Audius and also lists connected music servers. Queuing keeps a track reference. Stoctave resolves its audio when you play it.
 - **Listening history** supports removing selected plays or clearing all history and play counts. **Settings → Library** links to history, watched folders, and backup controls.
 - Use **Discover → Music servers** to browse a Navidrome collection by album, artist, recently added, most played, favorite albums, or genre where supported. Queue its tracks beside local files, or save both in the same Stoctave playlist. Stoctave starts offline and keeps saved track references when the server is unavailable. **Play local copy** can recover from a failed stream when the library has a matching file.
 - **Import server playlist** and **Copy to music server** transfer one-way Navidrome snapshots. **Radio → Station library** imports, edits and exports saved stations. **Discover → Links** keeps album and show links and can open public ListenBrainz recommendations.
-- **Identify this file** can use an installed Chromaprint helper and an AcoustID application key. **Settings → Library → ListenBrainz** offers optional listening-history submissions and shows the pending queue.
+- **Identify this file** can use an installed Chromaprint helper and an AcoustID application key. **Settings → Library → ListenBrainz** offers optional listening-history submissions and shows the pending queue. Check your account history before retrying any listen marked unconfirmed.
+
+## Folder monitoring measurements
+
+On a Debian 13 development host (AMD EPYC 9V74, virtual ext4, warm cache), a 15-track fixture library triggered three scans in ten minutes with polling and zero with the 0.8.0 event prototype, both idle and during repeat playback. With Qt offscreen, two seven-trial runs detected a copied three-track album in a median of 398 and 399 ms (382–443 ms overall). [Workload, build details and limits](docs/benchmarks.md#folder-monitoring-in-the-080-development-build)
 
 ## Test and build
 
@@ -70,6 +80,25 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -v
 ./packaging/build-deb.sh
 ```
 
-FFmpeg generates the integration test music and is optional at runtime. The screenshots were captured from the Qt application with generated recordings and artwork. Those recordings are absent from shipping builds. [First launch](docs/stoctave-first-launch.webp) · [Song and lyrics](docs/stoctave-track.webp) · [Playlist](docs/stoctave-playlist.webp) · [Album and queue](docs/stoctave-album-queue.webp) · [Compact view](docs/stoctave-compact.webp) · [Portrait layout](docs/stoctave-portrait.webp)
+FFmpeg generates the integration test music and is optional at runtime. See [contributing](CONTRIBUTING.md), [architecture](docs/architecture.md), [development notes](docs/unreleased.md), and [remaining checks](docs/limitations.md).
 
-See [architecture](docs/architecture.md), [benchmarks](docs/benchmarks.md), [remaining work](docs/limitations.md), and [contributing](CONTRIBUTING.md). Stoctave is licensed under [GPL-3.0-or-later](LICENSE).
+## Screenshots
+
+| Library | Player | Online and settings |
+| --- | --- | --- |
+| [First launch](docs/stoctave-first-launch.webp) | [Song](docs/stoctave-track.webp) | [Discover](docs/stoctave-explore.webp) |
+| [Artists](docs/stoctave-artists.webp) | [Lyrics](docs/stoctave-lyrics.webp) | [Radio](docs/stoctave-radio.webp) |
+| [Album and queue](docs/stoctave-album-queue.webp) | [Focus](docs/stoctave-focus.webp) | [Light theme](docs/stoctave-light.webp) |
+| [Playlist](docs/stoctave-playlist.webp) | [Equalizer](docs/stoctave-equalizer.webp) | [About](docs/stoctave-about.webp) |
+| [Compact](docs/stoctave-compact.webp) | [Portrait](docs/stoctave-portrait.webp) | [Brand assets](docs/brand/README.md) |
+
+Capture these views from Qt with disposable recordings and artwork. The fixtures stay outside the shipping packages.
+
+```sh
+.venv/bin/pip install '.[screenshots]'
+fixtures=$(mktemp -d)
+.venv/bin/python tools/fixtures.py "$fixtures"
+QT_QPA_PLATFORM=offscreen .venv/bin/python tools/capture.py "$fixtures" docs
+```
+
+Stoctave uses Qt 6, SQLite, and GStreamer. Geist and Geist Mono ship with the app. Stoctave is licensed under [GPL-3.0-or-later](LICENSE).
