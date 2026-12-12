@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QSplitter, QStackedWidget, QSystemTrayIcon, QWidget,
 )
 
-from . import playback
+from . import playback, scan_trace
 from .brand import app_icon, brand_pixmap
 from .i18n import apply_popup_language, translate
 from .identity import APP_NAME, PROFILE_ID
@@ -54,16 +54,20 @@ class ScanThread(QThread):
     update = Signal(int, int, int)
     completed = Signal(object)
 
-    def __init__(self, catalog, paths, parent):
+    def __init__(self, catalog, paths, parent, reason):
         super().__init__(parent)
         self.catalog = catalog
         self.paths = paths
+        self.reason = reason
 
     def run(self):
         try:
+            scan_trace.mark("start", self.reason, len(self.paths))
             result = scan(self.catalog, self.paths, playback, self.update.emit, self.isInterruptionRequested)
         except Exception as error:
             result = (0, 0, 1, [str(error)])
+        scan_trace.mark("end", self.reason, len(self.paths), updated=result[0], unchanged=result[1],
+                        failed=result[2], canceled=self.isInterruptionRequested())
         self.completed.emit(result)
 
 
@@ -168,6 +172,7 @@ class Window(QMainWindow):
         self.media_snapshot = None
         self.scan_callbacks = []
         self.pending_imports = []
+        self.scan_reasons = set()
         self.closing = False
         self.closed = False
         self.force_quit = False
@@ -219,7 +224,7 @@ class Window(QMainWindow):
 
             self.mpris = Mpris(self)
         if self.db.query("SELECT 1 FROM roots LIMIT 1"):
-            QTimer.singleShot(1000, self.rescan)
+            QTimer.singleShot(1000, lambda: self.rescan("startup"))
         self.update_timer = QTimer(self)
         self.update_timer.timeout.connect(self.check_updates_background)
         if self.settings.get("auto_update", False):
@@ -3196,12 +3201,14 @@ class Window(QMainWindow):
         self.db.write("INSERT OR IGNORE INTO roots(path) VALUES(?)", (path,))
         self.import_paths([path])
 
-    def rescan(self):
+    def rescan(self, reason="manual"):
+        if self.sender() == self.rescan_timer:
+            reason = "timer"
         paths = [path for (path,) in self.db.query("SELECT path FROM roots")]
         if paths:
             if self.scan_thread and self.scan_thread.isRunning():
                 return
-            self.import_paths(paths)
+            self.import_paths(paths, reason=reason or "manual")
         elif self.sender() != self.rescan_timer:
             self.notify("Add a music folder to use rescanning.")
 
@@ -3211,10 +3218,11 @@ class Window(QMainWindow):
             worker.requestInterruption()
             self.notify("Stopping library work after the current file…")
 
-    def import_paths(self, paths, done=None):
+    def import_paths(self, paths, done=None, *, reason="import"):
         if self.closing:
             return
         self.pending_imports.extend(paths)
+        self.scan_reasons.add(reason)
         if done:
             self.scan_callbacks.append(done)
         if self.scan_thread is None and self.maintenance is None:
@@ -3226,7 +3234,8 @@ class Window(QMainWindow):
         callbacks = self.scan_callbacks
         self.scan_callbacks = []
         self.notify("Scanning local music…")
-        worker = ScanThread(self.db, paths, self)
+        worker = ScanThread(self.db, paths, self, "+".join(sorted(self.scan_reasons)))
+        self.scan_reasons.clear()
         self.scan_thread = worker
         worker.update.connect(lambda added, unchanged, errors: self.notify(f"Scanning local music… {added + unchanged:,} indexed"))
         worker.completed.connect(lambda result: self.scan_finished(result, callbacks))
