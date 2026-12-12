@@ -1,5 +1,6 @@
 """Open a profile from the published Windows runtime in the renamed package."""
 import argparse
+import tomllib
 from importlib import import_module
 from pathlib import Path
 from unittest.mock import patch
@@ -16,6 +17,7 @@ def main():
     cli.add_argument("profile", type=Path)
     cli.add_argument("fixture", type=Path)
     args = cli.parse_args()
+    version = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
     module = "sonora" if args.action == "seed" else "stoctave"
     playback = import_module(f"{module}.playback")
     library = import_module(f"{module}.library")
@@ -40,11 +42,11 @@ def main():
         import json
         from threading import Event
 
-        asset = "Stoctave-0.7.1-Windows-x64-portable.zip"
-        release = {"tag_name": "v0.7.1", "assets": [{"name": asset, "digest": "sha256:" + "a" * 64,
-                   "browser_download_url": f"{updates.RELEASES}/download/v0.7.1/{asset}"}]}
+        asset = f"Stoctave-{version}-Windows-x64-portable.zip"
+        release = {"tag_name": f"v{version}", "assets": [{"name": asset, "digest": "sha256:" + "a" * 64,
+                   "browser_download_url": f"{updates.RELEASES}/download/v{version}/{asset}"}]}
         candidate, = updates.published_releases(Event(), lambda *_a, **_kw: io.BytesIO(json.dumps([release]).encode()))
-        assert candidate.version == "0.7.1" and not candidate.asset and candidate.url.endswith("/tag/v0.7.1")
+        assert candidate.version == version and not candidate.asset and candidate.url.endswith(f"/tag/v{version}")
         fixture = args.fixture.resolve(strict=True)
         result = library.scan(db, [fixture], playback, lambda *_: None, lambda: False)
         assert result[:3] == (1, 0, 0), result
@@ -61,7 +63,7 @@ def main():
         db.configure("session", {"current": local, "upcoming": [remote.id, local]})
         expected.write_text(credential_identity(credentials, server), encoding="utf-8")
         return
-    assert updates.installed_version() == "0.7.1"
+    assert updates.installed_version() == version
     assert default_path == location.read_text(encoding="utf-8")
     playlist, = db.query("SELECT id FROM playlists WHERE name='Upgrade fixture'")[0]
     first, remote, last = db.tracks(playlist=playlist, limit=-1)

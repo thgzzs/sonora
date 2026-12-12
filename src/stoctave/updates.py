@@ -283,6 +283,8 @@ def install_on_exit(root, directory, data_directory):
 
 
 OFFLINE_NOTES = (
+    Release("0.8.0", "Watched music folders use local change notifications with periodic checks for missed changes. "
+                    "ListenBrainz holds unconfirmed submissions for review so you can check your history before retrying."),
     Release("0.7.1", "Refined Geist typography, an Artists grid, and responsive artist and album layouts. "
                     "The Windows launcher, desktop integration, and Linux packages use the Stoctave name."),
     Release("0.7.0", "Stoctave adds backup folder mapping, saved playlist undo and redo, portable playlists, "

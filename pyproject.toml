@@ -4,13 +4,22 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stoctave"
-version = "0.7.1"
-description = "A native desktop player for your local music library"
+version = "0.8.0"
+description = "Local-first music player with lossless playback and explicit output reporting"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 dependencies = ["PySide6-Essentials>=6.8,<7", "mutagen>=1.47,<2"]
+
+[project.optional-dependencies]
+benchmark = ["psutil>=5.9"]
+screenshots = ["Pillow>=10.1"]
+
+[project.urls]
+Homepage = "https://github.com/thgzzs/stoctave-player"
+Issues = "https://github.com/thgzzs/stoctave-player/issues"
+Changelog = "https://github.com/thgzzs/stoctave-player/releases"
 
 [project.gui-scripts]
 stoctave = "stoctave.app:main"

@@ -74,7 +74,7 @@ def generate(root, seconds=12):
                 command.extend(["-metadata", f"{tag}={value}"])
             subprocess.run([*command, str(file)], check=True)
         (folder / f"01 {titles[0]}.lrc").write_text(
-            "[00:00.00]An original Sonora test recording\n[00:03.50]Synchronized lyric fixture\n", encoding="utf-8")
+            "[00:00.00]An original Stoctave test recording\n[00:03.50]Synchronized lyric fixture\n", encoding="utf-8")
     return root
 
 

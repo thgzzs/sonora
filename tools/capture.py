@@ -57,7 +57,7 @@ def main():
         window.resize(1440, 900)
         window.show()
         capture(window, destination / "stoctave-first-launch.webp")
-        window.import_paths([str(args.fixtures.resolve())])
+        window.add_root(str(args.fixtures.resolve()))
         until(lambda: window.scan_thread is None and len(db.tracks()) > 0)
         tracks = db.tracks(group=("album", ("After the Rain", "Iona Grey")), sort="album")
         playlist_key = None
@@ -80,6 +80,8 @@ def main():
         window.notify("")
         window.render()
         capture(window, destination / "stoctave-library.webp")
+        window.navigate("Artists")
+        capture(window, destination / "stoctave-artists.webp")
         window.navigate("Track", window.current.id)
         capture(window, destination / "stoctave-track.webp")
         window.show_inspector("Lyrics")
